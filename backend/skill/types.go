@@ -1,23 +1,25 @@
 package skill
 
 import (
-	"encoding/json"
 	"time"
 )
 
 const Kind = "Skill"
 
 type Skill struct {
-	ID         string    `json:"id"`
-	ScopeID    string    `json:"scope_id"`
-	Name       string    `json:"name"`
-	Identifier string    `json:"identifier"`
-	Category   string    `json:"category"`
-	Tags       []string  `json:"tags"`
-	Maintainer string    `json:"maintainer"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID               string    `json:"id"`
+	ScopeID          string    `json:"scope_id"`
+	Name             string    `json:"name"`
+	Identifier       string    `json:"identifier"`
+	Description      string    `json:"description"`
+	Source           string    `json:"source"`
+	DefaultVersionID string    `json:"default_version_id"`
+	Category         string    `json:"category"`
+	Tags             []string  `json:"tags"`
+	Maintainer       string    `json:"maintainer"`
+	Status           string    `json:"status"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 const (
@@ -45,41 +47,50 @@ type ParsedDocument struct {
 	ContentSHA256 string      `json:"content_sha256"`
 }
 
-type ToolSpec struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"input_schema"`
-}
-
-type Manifest struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Instruction string `json:"instruction"`
-}
-
 type Version struct {
-	ID           string          `json:"id"`
-	SkillID      string          `json:"skill_id"`
-	Version      int             `json:"version"`
-	Manifest     Manifest        `json:"manifest"`
-	InputSchema  json.RawMessage `json:"input_schema"`
-	OutputSchema json.RawMessage `json:"output_schema"`
-	Tools        []ToolSpec      `json:"tools"`
-	RiskLevel    string          `json:"risk_level"`
-	Status       string          `json:"status"`
-	CreatedBy    *string         `json:"created_by,omitempty"`
-	CreatedAt    time.Time       `json:"created_at"`
-	PublishedAt  *time.Time      `json:"published_at,omitempty"`
+	ID            string         `json:"id"`
+	SkillID       string         `json:"skill_id"`
+	Version       int            `json:"version"`
+	Document      ParsedDocument `json:"document"`
+	ContentSHA256 string         `json:"content_sha256"`
+	Origin        string         `json:"origin"`
+	Issues        []PackageIssue `json:"issues"`
+	Files         []PackageFile  `json:"files"`
+	Status        string         `json:"status"`
+	CreatedBy     *string        `json:"created_by,omitempty"`
+	CreatedAt     time.Time      `json:"created_at"`
+	PublishedAt   *time.Time     `json:"published_at,omitempty"`
 }
 
 type CreateVersionInput struct {
-	SkillID      string
-	Manifest     Manifest
-	InputSchema  json.RawMessage
-	OutputSchema json.RawMessage
-	Tools        []ToolSpec
-	RiskLevel    string
-	CreatedBy    string
+	SkillID   string
+	Files     []FileInput
+	CreatedBy string
+}
+
+type FileInput struct {
+	Path    string `json:"path"`
+	Content []byte `json:"content"`
+}
+
+type ImportSelection struct {
+	Root       string `json:"root"`
+	SkillID    string `json:"skill_id,omitempty"`
+	Identifier string `json:"identifier,omitempty"`
+}
+
+type ImportInput struct {
+	ScopeID    string
+	Filename   string
+	Content    []byte
+	Selections []ImportSelection
+}
+
+type packageImport struct {
+	Package    Package
+	SkillID    string
+	Identifier string
+	Source     string
 }
 
 type Default struct {

@@ -113,6 +113,9 @@ func TestRuntimeResolvesPlanBeforeAgentRunner(t *testing.T) {
 	if err != nil || result.Output != "generic" || plan.calls != 1 || received.Instruction != "plan instruction" {
 		t.Fatalf("plan resolution result=%+v err=%v calls=%d request=%+v", result, err, plan.calls, received)
 	}
+	if received.RestrictTools {
+		t.Fatal("a skill without allowed-tools must not disable all authorized tools")
+	}
 }
 
 func TestRuntimePreservesDiagnosisContractWhenResolvingPlan(t *testing.T) {

@@ -585,19 +585,29 @@ END;
 $$;
 
 CREATE FUNCTION validate_skill_version() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
+    LANGUAGE plpgsql AS $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM skills WHERE id = NEW.skill_id AND deleted_at IS NULL) THEN
-        RAISE EXCEPTION 'skill version must belong to an active Skill' USING ERRCODE = '23514';
+    IF NOT EXISTS (SELECT 1 FROM skills WHERE id=NEW.skill_id AND deleted_at IS NULL) THEN
+        RAISE EXCEPTION 'skill version must belong to an active Skill' USING ERRCODE='23514';
     END IF;
-    IF TG_OP = 'UPDATE' AND (
-        NEW.skill_id <> OLD.skill_id OR NEW.version <> OLD.version
-        OR NEW.manifest <> OLD.manifest OR NEW.input_schema <> OLD.input_schema
-        OR NEW.output_schema <> OLD.output_schema OR NEW.tools <> OLD.tools
-        OR NEW.risk_level <> OLD.risk_level
+    IF TG_OP='UPDATE' AND (
+        NEW.skill_id IS DISTINCT FROM OLD.skill_id OR NEW.version IS DISTINCT FROM OLD.version OR
+        NEW.document IS DISTINCT FROM OLD.document OR NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR
+        NEW.origin IS DISTINCT FROM OLD.origin OR NEW.issues IS DISTINCT FROM OLD.issues
     ) THEN
-        RAISE EXCEPTION 'skill version content is immutable' USING ERRCODE = '23514';
+        RAISE EXCEPTION 'skill version content is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION validate_skill_file() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' OR NOT EXISTS (
+        SELECT 1 FROM skill_versions WHERE id=NEW.version_id AND status='draft'
+    ) THEN
+        RAISE EXCEPTION 'skill package files are immutable' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
 END;
@@ -1714,28 +1724,32 @@ CREATE TABLE skill_scope_defaults (
 CREATE TABLE skill_versions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     skill_id uuid NOT NULL,
-    version integer NOT NULL,
-    manifest jsonb NOT NULL,
-    input_schema jsonb NOT NULL,
-    output_schema jsonb NOT NULL,
-    tools jsonb DEFAULT '[]'::jsonb NOT NULL,
-    risk_level text NOT NULL,
-    status text DEFAULT 'draft'::text NOT NULL,
+    version integer NOT NULL CHECK (version > 0),
+    document jsonb NOT NULL CHECK (jsonb_typeof(document)='object'),
+    content_sha256 text NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+    origin text NOT NULL DEFAULT '',
+    issues jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(issues)='array'),
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','disabled')),
     created_by uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone NOT NULL DEFAULT now(),
     published_at timestamp with time zone,
-    CONSTRAINT skill_versions_check CHECK ((((status = 'published'::text) AND (published_at IS NOT NULL)) OR (status <> 'published'::text))),
-    CONSTRAINT skill_versions_input_schema_check CHECK ((jsonb_typeof(input_schema) = 'object'::text)),
-    CONSTRAINT skill_versions_manifest_check CHECK ((jsonb_typeof(manifest) = 'object'::text)),
-    CONSTRAINT skill_versions_manifest_name_no_whitespace CHECK (((manifest ? 'name'::text) AND ((manifest ->> 'name'::text) !~ '[[:space:]]'::text))),
-    CONSTRAINT skill_versions_output_schema_check CHECK ((jsonb_typeof(output_schema) = 'object'::text)),
-    CONSTRAINT skill_versions_risk_level_check CHECK ((risk_level = ANY (ARRAY['read_only'::text, 'controlled'::text, 'high'::text]))),
-    CONSTRAINT skill_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'disabled'::text]))),
-    CONSTRAINT skill_versions_tools_check CHECK ((jsonb_typeof(tools) = 'array'::text)),
-    CONSTRAINT skill_versions_version_check CHECK ((version > 0))
+    CHECK (status <> 'published' OR published_at IS NOT NULL)
+);
+
+CREATE TABLE skill_files (
+    version_id uuid NOT NULL,
+    path text NOT NULL,
+    size integer NOT NULL CHECK (size BETWEEN 0 AND 8388608),
+    sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    content bytea NOT NULL,
+    PRIMARY KEY (version_id,path),
+    CHECK (octet_length(content)=size),
+    CHECK (path <> '' AND path !~ '(^/|(^|/)\.\.(/|$))')
 );
 
 CREATE TABLE skills (
+    description text NOT NULL DEFAULT '',
+    source text NOT NULL DEFAULT 'user' CHECK (source IN ('user','imported','built-in')),
     id uuid NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_id uuid NOT NULL,
@@ -2071,34 +2085,7 @@ INSERT INTO roles VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'ProjectViewer
 
 INSERT INTO scopes VALUES ('2817fc61-c924-4760-84a7-06a0d3f8995f', 'default', 'platform', NULL, 'active', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL);
 
-INSERT INTO skill_versions VALUES ('9a254bbd-28d2-4147-8886-f47c75fa3097', '61e943a6-07db-4b4b-b893-b6f1cca9d17a', 2, '{"name": "Kubernetes-工作负载诊断", "description": "Kubernetes 工作负载、Pod、事件、探针和发布状态的只读诊断。", "instruction": "仅调用声明的 Kubernetes 只读工具。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations；将事实、异常和待验证假设分开。", "target_kinds": ["Application", "Kubernetes"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '[{"name": "connector_kubernetes_read", "description": "受限读取 Kubernetes 对象。", "input_schema": {"type": "object", "required": ["target_resource_id", "resource"], "properties": {"name": {"type": "string"}, "limit": {"type": "integer"}, "resource": {"type": "string"}, "namespace": {"type": "string"}, "label_selector": {"type": "string"}, "target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'published', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('563e2b5b-3fc3-4046-af8b-eb293bd660ca', 'b8a85717-7d66-4d0a-b1ff-f4375aba1ee1', 2, '{"name": "Kafka-健康诊断", "description": "Kafka Broker、Topic、分区、ISR、消费组和积压的只读诊断。", "instruction": "只调用 Kafka 固定诊断快照；不得请求管理操作。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["Kafka"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '[{"name": "connector_kafka_inspect", "description": "读取固定 Kafka 健康快照。", "input_schema": {"type": "object", "required": ["target_resource_id"], "properties": {"target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'published', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('0539e357-4073-4de0-8b33-adfe0a5da7eb', '61e943a6-07db-4b4b-b893-b6f1cca9d17a', 1, '{"name": "Kubernetes-工作负载诊断", "description": "Kubernetes 工作负载、Pod、事件、探针和发布状态的只读诊断。", "instruction": "仅调用声明的 Kubernetes 只读工具。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations；将事实、异常和待验证假设分开。", "target_kinds": ["Application", "Kubernetes"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "additionalProperties": true}', '[{"name": "connector_kubernetes_read", "description": "受限读取 Kubernetes 对象。", "input_schema": {"type": "object", "required": ["target_resource_id", "resource"], "properties": {"name": {"type": "string"}, "limit": {"type": "integer"}, "resource": {"type": "string"}, "namespace": {"type": "string"}, "label_selector": {"type": "string"}, "target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'disabled', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('66d8c5d1-5c24-472c-90b1-b85c0826a8a8', 'e79aa588-b389-4ed9-88a1-d93b2f69cd7f', 1, '{"name": "PostgreSQL-健康诊断", "description": "PostgreSQL 连接、会话、慢查询、锁、复制和容量的只读诊断。", "instruction": "只调用 PostgreSQL 固定诊断快照；不得请求写 SQL。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["PostgreSQL"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "additionalProperties": true}', '[{"name": "connector_postgresql_inspect", "description": "读取固定 PostgreSQL 健康快照。", "input_schema": {"type": "object", "required": ["target_resource_id"], "properties": {"target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'disabled', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('7324e5ee-8796-42cc-939a-26e840f1fe25', 'd2b66149-b2bc-41a4-a9b3-23d6f94835a2', 2, '{"name": "Redis-健康诊断", "description": "Redis 内存、热 Key 能力、慢命令、客户端和复制的只读诊断。", "instruction": "只调用 Redis 固定诊断快照；不得请求写命令。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["Redis"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '[{"name": "connector_redis_inspect", "description": "读取固定 Redis 健康快照。", "input_schema": {"type": "object", "required": ["target_resource_id"], "properties": {"target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'disabled', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('dfbb6aac-f7fe-46ef-936c-f9392944aec3', 'd2b66149-b2bc-41a4-a9b3-23d6f94835a2', 1, '{"name": "Redis-健康诊断", "description": "Redis 内存、热 Key 能力、慢命令、客户端和复制的只读诊断。", "instruction": "只调用 Redis 固定诊断快照；不得请求写命令。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["Redis"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "additionalProperties": true}', '[{"name": "connector_redis_inspect", "description": "读取固定 Redis 健康快照。", "input_schema": {"type": "object", "required": ["target_resource_id"], "properties": {"target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'disabled', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('7a3dbfcc-0ea2-44e8-9eaf-d1aace3e2fb9', 'b8a85717-7d66-4d0a-b1ff-f4375aba1ee1', 1, '{"name": "Kafka-健康诊断", "description": "Kafka Broker、Topic、分区、ISR、消费组和积压的只读诊断。", "instruction": "只调用 Kafka 固定诊断快照；不得请求管理操作。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["Kafka"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "additionalProperties": true}', '[{"name": "connector_kafka_inspect", "description": "读取固定 Kafka 健康快照。", "input_schema": {"type": "object", "required": ["target_resource_id"], "properties": {"target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'disabled', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('902b4b8a-1592-4c15-b724-0bbd259c029f', 'e79aa588-b389-4ed9-88a1-d93b2f69cd7f', 3, '{"name": "PostgreSQL-健康诊断", "description": "PostgreSQL 连接、会话、慢查询、锁、复制和容量的只读诊断。", "instruction": "只调用 PostgreSQL 固定诊断快照；不得请求写 SQL。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["PostgreSQL"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '[{"name": "postgresql_health", "description": "检查 PostgreSQL 健康"}, {"name": "postgresql_sessions", "description": "读取活跃会话"}, {"name": "postgresql_long_running_queries", "description": "读取长时间运行查询"}, {"name": "postgresql_locks", "description": "读取等待锁"}, {"name": "postgresql_replication", "description": "读取复制状态"}, {"name": "postgresql_capacity", "description": "读取数据库容量"}, {"name": "postgresql_tables", "description": "读取用户表统计"}, {"name": "postgresql_performance", "description": "读取性能与配置"}, {"name": "postgresql_vacuum", "description": "读取 VACUUM 配置"}, {"name": "postgresql_extensions", "description": "读取扩展信息"}, {"name": "postgresql_database_info", "description": "读取数据库概要"}, {"name": "postgresql_table_columns", "description": "读取指定用户表列信息"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:37.04565+00', '2026-10-22 01:22:37.04565+00');
-INSERT INTO skill_versions VALUES ('4b2a696d-47e8-40be-80f9-98dc6da38815', 'e79aa588-b389-4ed9-88a1-d93b2f69cd7f', 2, '{"name": "PostgreSQL-健康诊断", "description": "PostgreSQL 连接、会话、慢查询、锁、复制和容量的只读诊断。", "instruction": "只调用 PostgreSQL 固定诊断快照；不得请求写 SQL。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["PostgreSQL"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '[{"name": "connector_postgresql_inspect", "description": "读取固定 PostgreSQL 健康快照。", "input_schema": {"type": "object", "required": ["target_resource_id"], "properties": {"target_resource_id": {"type": "string"}}, "additionalProperties": false}}]', 'read_only', 'disabled', NULL, '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00');
-INSERT INTO skill_versions VALUES ('19c4aa07-6739-4a30-a55f-4262c0d0a15c', 'd2b66149-b2bc-41a4-a9b3-23d6f94835a2', 3, '{"name": "Redis-健康诊断", "description": "Redis 内存、热 Key 能力、慢命令、客户端和复制的只读诊断。", "instruction": "只调用 Redis 固定诊断快照；不得请求写命令。输出 JSON，且必须包含 facts、findings、evidence、hypotheses、confidence 和 recommendations。", "target_kinds": ["Redis"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '[{"name": "redis_health", "description": "检查 Redis 健康"}, {"name": "redis_memory", "description": "读取内存统计"}, {"name": "redis_clients", "description": "读取客户端统计"}, {"name": "redis_replication", "description": "读取复制状态"}, {"name": "redis_slowlog", "description": "读取慢日志"}, {"name": "redis_database_info", "description": "读取数据库信息"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:37.179198+00', '2026-10-22 01:22:37.179198+00');
-INSERT INTO skill_versions VALUES ('6bc5787c-da55-4e66-b50f-d7c8e2709f2a', 'f789ea56-a16d-4b3b-a288-8071cd9c20aa', 1, '{"name": "MySQL-健康诊断", "description": "MySQL 数据库状态、性能、配置和结构的只读诊断。", "instruction": "调用 MySQL 固定只读工具；不要请求或建议写 SQL。", "target_kinds": ["MySQL"]}', '{"type": "object", "required": ["facts", "findings", "evidence", "hypotheses", "confidence", "recommendations"], "properties": {"facts": {"type": "object"}, "evidence": {"type": "array"}, "findings": {"type": "array"}, "confidence": {"type": "number", "maximum": 1, "minimum": 0}, "hypotheses": {"type": "array"}, "recommendations": {"type": "array"}}, "additionalProperties": false}', '{"type": "object", "additionalProperties": true}', '[{"name": "mysql_health", "description": "检查 MySQL 健康"}, {"name": "mysql_status", "description": "读取 MySQL 状态"}, {"name": "mysql_performance", "description": "读取性能与配置"}, {"name": "mysql_tables", "description": "读取用户表信息"}, {"name": "mysql_table_columns", "description": "读取指定表列信息"}, {"name": "mysql_table_structure", "description": "读取指定表结构和索引"}, {"name": "mysql_database_info", "description": "读取数据库概要"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:37.601013+00', '2026-10-22 01:22:37.601013+00');
-INSERT INTO skill_versions VALUES ('afd50095-8671-4ddf-927f-fdccb6a9b87c', 'b8a85717-7d66-4d0a-b1ff-f4375aba1ee1', 3, '{"name": "Kafka-健康诊断", "description": "Kafka Broker、Topic、分区、ISR、消费组和积压的只读诊断。", "instruction": "调用 Kafka 固定只读工具；不要请求或建议管理操作。", "target_kinds": ["Kafka"]}', '{}', '{}', '[{"name": "kafka_health"}, {"name": "kafka_brokers"}, {"name": "kafka_topics"}, {"name": "kafka_consumer_groups"}, {"name": "kafka_consumer_lag"}, {"name": "kafka_cluster_info"}, {"name": "kafka_topic_partitions"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:37.72899+00', '2026-10-22 01:22:37.72899+00');
-INSERT INTO skill_versions VALUES ('e35ec8d3-caf4-42d9-a118-9755896b089f', '1eb3ad07-eb37-4674-b513-46b2dd73a5b3', 1, '{"name": "Elasticsearch-健康诊断", "description": "Elasticsearch 集群、节点、索引、分片和配置的只读诊断。", "instruction": "调用 Elasticsearch 固定只读工具；不要请求管理操作。", "target_kinds": ["Elasticsearch"]}', '{}', '{}', '[{"name": "elasticsearch_health"}, {"name": "elasticsearch_cluster_info"}, {"name": "elasticsearch_nodes"}, {"name": "elasticsearch_indices"}, {"name": "elasticsearch_shards"}, {"name": "elasticsearch_settings"}, {"name": "elasticsearch_index_mapping"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:37.850777+00', '2026-10-22 01:22:37.850777+00');
-INSERT INTO skill_versions VALUES ('4c75896d-72e4-44ce-a309-1c962c905db5', 'ce262bcf-ce9a-408d-8c03-30f9c3a24eb9', 1, '{"name": "Oracle-健康诊断", "description": "Oracle 数据库状态、性能、配置与表结构的只读诊断。", "instruction": "调用 Oracle 固定只读工具；不要请求或建议写入 SQL。", "target_kinds": ["Oracle"]}', '{}', '{}', '[{"name": "oracle_health"}, {"name": "oracle_status"}, {"name": "oracle_performance"}, {"name": "oracle_database_info"}, {"name": "oracle_tables"}, {"name": "oracle_table_columns"}, {"name": "oracle_table_structure"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:38.017579+00', '2026-10-22 01:22:38.017579+00');
-INSERT INTO skill_versions VALUES ('4f94c00a-a11e-41a8-9ce8-f62a2a00d732', 'fb20a40a-986c-40c8-b025-0595f1feb3fb', 1, '{"name": "RabbitMQ-健康诊断", "description": "RabbitMQ 集群、节点、队列、交换机、连接和消费者只读诊断。", "instruction": "调用 RabbitMQ Management API 固定只读工具；不要执行写操作。", "target_kinds": ["RabbitMQ"]}', '{}', '{}', '[{"name": "rabbitmq_health"}, {"name": "rabbitmq_overview"}, {"name": "rabbitmq_nodes"}, {"name": "rabbitmq_queues"}, {"name": "rabbitmq_exchanges"}, {"name": "rabbitmq_connections"}, {"name": "rabbitmq_channels"}, {"name": "rabbitmq_consumers"}, {"name": "rabbitmq_vhosts"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:38.145502+00', '2026-10-22 01:22:38.145502+00');
-INSERT INTO skill_versions VALUES ('ec326f2a-82bb-4095-a98d-6c29ce70df95', 'b1354c01-f99c-4995-8f9b-645fe1248066', 1, '{"name": "MinIO-健康诊断", "description": "MinIO 连接、存储桶、对象和桶配置的只读诊断。", "instruction": "调用 MinIO 固定只读工具；不要执行写入、删除或管理操作。", "target_kinds": ["MinIO"]}', '{}', '{}', '[{"name": "minio_health"}, {"name": "minio_buckets"}, {"name": "minio_bucket_objects"}, {"name": "minio_object_stat"}, {"name": "minio_bucket_versioning"}, {"name": "minio_bucket_lifecycle"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:38.411951+00', '2026-10-22 01:22:38.411951+00');
-INSERT INTO skill_versions VALUES ('9c696f02-b296-4bc1-91b2-3a2d70d66345', 'fd0e8fcd-7837-4cb3-959f-b7d0e047a943', 1, '{"name": "OceanBase-健康诊断", "description": "OceanBase MySQL/Oracle 模式的状态、性能、配置与表结构只读诊断。", "instruction": "调用 OceanBase 固定只读工具；不要请求或建议写入 SQL。", "target_kinds": ["OceanBase"]}', '{}', '{}', '[{"name": "oceanbase_health"}, {"name": "oceanbase_status"}, {"name": "oceanbase_performance"}, {"name": "oceanbase_database_info"}, {"name": "oceanbase_tables"}, {"name": "oceanbase_table_columns"}, {"name": "oceanbase_table_structure"}]', 'read_only', 'published', NULL, '2026-10-22 01:22:42.94243+00', '2026-10-22 01:22:42.94243+00');
 
-INSERT INTO skills VALUES ('61e943a6-07db-4b4b-b893-b6f1cca9d17a', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'Kubernetes-工作负载诊断', 'kubernetes-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL);
-INSERT INTO skills VALUES ('e79aa588-b389-4ed9-88a1-d93b2f69cd7f', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'PostgreSQL-健康诊断', 'postgresql-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL);
-INSERT INTO skills VALUES ('d2b66149-b2bc-41a4-a9b3-23d6f94835a2', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'Redis-健康诊断', 'redis-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL);
-INSERT INTO skills VALUES ('b8a85717-7d66-4d0a-b1ff-f4375aba1ee1', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'Kafka-健康诊断', 'kafka-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL);
-INSERT INTO skills VALUES ('f789ea56-a16d-4b3b-a288-8071cd9c20aa', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'MySQL-健康诊断', 'mysql-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:37.601013+00', '2026-10-22 01:22:37.601013+00', NULL);
-INSERT INTO skills VALUES ('1eb3ad07-eb37-4674-b513-46b2dd73a5b3', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'Elasticsearch-健康诊断', 'elasticsearch-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:37.850777+00', '2026-10-22 01:22:37.850777+00', NULL);
-INSERT INTO skills VALUES ('ce262bcf-ce9a-408d-8c03-30f9c3a24eb9', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'Oracle-健康诊断', 'oracle-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:38.017579+00', '2026-10-22 01:22:38.017579+00', NULL);
-INSERT INTO skills VALUES ('fb20a40a-986c-40c8-b025-0595f1feb3fb', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'RabbitMQ-健康诊断', 'rabbitmq-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:38.145502+00', '2026-10-22 01:22:38.145502+00', NULL);
-INSERT INTO skills VALUES ('b1354c01-f99c-4995-8f9b-645fe1248066', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'MinIO-健康诊断', 'minio-', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:38.411951+00', '2026-10-22 01:22:38.411951+00', NULL);
-INSERT INTO skills VALUES ('fd0e8fcd-7837-4cb3-959f-b7d0e047a943', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'OceanBase-健康诊断', 'oceanbase-health-diagnosis', 'diagnosis', '[]', 'OpsSeek builtin', 'active', '2026-10-22 01:22:42.94243+00', '2026-10-22 01:22:42.94243+00', NULL);
 
 SELECT pg_catalog.setval('diagnosis_events_id_seq', 1, false);
 
@@ -2474,6 +2461,9 @@ ALTER TABLE ONLY skill_scope_defaults
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY skill_files
+    ADD CONSTRAINT skill_files_version_fkey FOREIGN KEY(version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
+
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_skill_resource_id_version_key UNIQUE (skill_id, version);
 
@@ -2677,7 +2667,6 @@ CREATE UNIQUE INDEX skills_scope_identifier_unique ON skills USING btree (scope_
 
 CREATE INDEX skills_scope_idx ON skills USING btree (scope_id) WHERE (deleted_at IS NULL);
 
-CREATE UNIQUE INDEX skills_scope_name_unique ON skills USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
 CREATE INDEX teams_platform_id_idx ON teams USING btree (platform_id) WHERE (deleted_at IS NULL);
 
@@ -2778,6 +2767,8 @@ CREATE TRIGGER skill_scope_defaults_authorization_revision AFTER INSERT OR DELET
 CREATE TRIGGER skill_scope_defaults_validate BEFORE INSERT OR UPDATE ON skill_scope_defaults FOR EACH ROW EXECUTE FUNCTION validate_skill_scope_default();
 
 CREATE TRIGGER skill_versions_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
+
+CREATE TRIGGER skill_files_validate BEFORE INSERT OR UPDATE OR DELETE ON skill_files FOR EACH ROW EXECUTE FUNCTION validate_skill_file();
 
 CREATE TRIGGER skill_versions_validate BEFORE INSERT OR UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION validate_skill_version();
 

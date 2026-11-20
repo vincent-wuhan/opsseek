@@ -80,6 +80,7 @@ type ToolDeclaration struct {
 // execution. Skill and future plan sources may produce it, but never execute
 // it. This keeps the Agent Loop and all model/tool policy in Engine.
 type ExecutionPlan struct {
+	RestrictTools   bool              `json:"restrict_tools"`
 	SourceSkillID   string            `json:"source_skill_id,omitempty"`
 	SourceVersionID string            `json:"source_version_id,omitempty"`
 	Name            string            `json:"name"`
@@ -103,18 +104,18 @@ type PlanResolver interface {
 // carries provider credentials or an upstream URL.
 type Expert struct {
 	ExpertID        string          `json:"expert_id"`
-	ScopeID          string          `json:"scope_id"`
-	Name             string          `json:"name"`
-	Description      string          `json:"description,omitempty"`
-	Version          int             `json:"version"`
-	Instruction      string          `json:"instruction"`
-	Capabilities     []string        `json:"capabilities,omitempty"`
-	AllowedTools     []string        `json:"allowed_tools,omitempty"`
-	InputSchema      json.RawMessage `json:"input_schema,omitempty"`
-	OutputSchema     json.RawMessage `json:"output_schema,omitempty"`
-	Enabled          bool            `json:"enabled"`
-	Role             string          `json:"role,omitempty"`
-	Domain           string          `json:"domain,omitempty"`
+	ScopeID         string          `json:"scope_id"`
+	Name            string          `json:"name"`
+	Description     string          `json:"description,omitempty"`
+	Version         int             `json:"version"`
+	Instruction     string          `json:"instruction"`
+	Capabilities    []string        `json:"capabilities,omitempty"`
+	AllowedTools    []string        `json:"allowed_tools,omitempty"`
+	InputSchema     json.RawMessage `json:"input_schema,omitempty"`
+	OutputSchema    json.RawMessage `json:"output_schema,omitempty"`
+	Enabled         bool            `json:"enabled"`
+	Role            string          `json:"role,omitempty"`
+	Domain          string          `json:"domain,omitempty"`
 	WorkerExpertIDs []string        `json:"worker_expert_ids,omitempty"`
 }
 
@@ -166,7 +167,7 @@ type Request struct {
 	Context        ContextRequest  `json:"context,omitempty"`
 	SkillID        string          `json:"skill_id,omitempty"`
 	SkillVersionID string          `json:"skill_version_id,omitempty"`
-	ExpertID      string          `json:"expert_id,omitempty"`
+	ExpertID       string          `json:"expert_id,omitempty"`
 	WorkflowID     string          `json:"workflow_id,omitempty"`
 	Instruction    string          `json:"instruction,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema,omitempty"`
@@ -183,7 +184,7 @@ type Request struct {
 	// LocatorHints are server-owned external object locators derived from the
 	// selected application's bindings. They are never serialized into prompts.
 	LocatorHints    map[string]map[string]any `json:"-"`
-	ResolvedExpert *Expert                  `json:"-"`
+	ResolvedExpert  *Expert                   `json:"-"`
 	InternalTools   []Tool                    `json:"-"`
 	ObservationSink func(ToolObservation)     `json:"-"`
 }

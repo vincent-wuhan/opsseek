@@ -294,10 +294,19 @@ func (h organizationHandler) updateProject(writer http.ResponseWriter, request *
 }
 
 func decodeRequest(writer http.ResponseWriter, request *http.Request, destination any) bool {
-	request.Body = http.MaxBytesReader(writer, request.Body, maxRequestBodyBytes)
+	return decodeRequestLimit(writer, request, destination, maxRequestBodyBytes)
+}
+
+func decodeRequestLimit(writer http.ResponseWriter, request *http.Request, destination any, limit int64) bool {
+	request.Body = http.MaxBytesReader(writer, request.Body, limit)
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(writer, request, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the size limit")
+			return false
+		}
 		writeError(writer, request, http.StatusBadRequest, "invalid_json", "Request body must contain a valid JSON object")
 		return false
 	}

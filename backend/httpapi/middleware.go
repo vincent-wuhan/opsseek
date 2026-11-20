@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"golang.org/x/time/rate"
 	"opsseek/backend/observability"
+	"opsseek/backend/skill"
 )
 
 const repositoryBundleMultipartOverhead = 1 << 20
@@ -222,6 +223,12 @@ func requestBodyLimit(maxBytes, repositoryBundleMaxBytes int64) func(http.Handle
 				limit := maxBytes
 				if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/bundle") {
 					limit = bundleMaxBytes
+				}
+				if request.Method == http.MethodPost && (strings.HasSuffix(request.URL.Path, "/skills/import") || strings.HasSuffix(request.URL.Path, "/skills/import/preview")) {
+					limit = skill.MaxImportBytes + (1 << 20)
+				}
+				if request.Method == http.MethodPost && strings.Contains(request.URL.Path, "/skills/") && strings.HasSuffix(request.URL.Path, "/versions") {
+					limit = skill.MaxExpandedBytes*4/3 + (1 << 20)
 				}
 				request.Body = http.MaxBytesReader(writer, request.Body, limit)
 			}

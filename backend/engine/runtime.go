@@ -13,7 +13,7 @@ import (
 type Runtime struct {
 	runner             Runner
 	resolver           ContextResolver
-	expertResolver    ExpertResolver
+	expertResolver     ExpertResolver
 	plans              PlanResolver
 	gateway            *PolicyGateway
 	store              EventStore
@@ -199,7 +199,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		request.InputSchema = plan.InputSchema
 		request.OutputSchema = plan.OutputSchema
 		request.AllowedTools = append([]string(nil), plan.AllowedTools...)
-		request.RestrictTools = true
+		request.RestrictTools = plan.RestrictTools || len(plan.AllowedTools) > 0 || len(plan.Tools) > 0
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
 		if len(request.AllowedTools) == 0 && len(plan.Tools) > 0 {
 			request.AllowedTools = make([]string, 0, len(plan.Tools))

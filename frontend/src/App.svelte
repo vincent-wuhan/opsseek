@@ -824,6 +824,18 @@
   $: aiEngineManage =
     isPlatformAdmin ||
     actorPermissionsAtScope(selectedScopeId).includes('engine:manage');
+  $: skillManageScopes = scopeChoices.filter((scope) =>
+    getActorPermissionsAtScope(
+      scope.id,
+      currentUser?.id,
+      isPlatformAdmin,
+      roles,
+      groups,
+      groupMembers,
+      bindings,
+      scopeChoices
+    ).includes('skill:manage')
+  );
 
   function providerPermissionLabel(provider: Provider) {
     if (isPlatformAdmin) return '可管理';
@@ -1370,6 +1382,7 @@
       {:else if view === 'skill'}
         <SkillRegistryPage
           {skills}
+          manageScopes={skillManageScopes}
           scopeId={selectedScopeId}
           {scopeName}
           onReload={() => loadDomainCatalogs(selectedScopeId)}

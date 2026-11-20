@@ -13,7 +13,7 @@
   let dialogOpen = false;
 </script>
 
-{#each ['access-member-table', 'resource-expandable-table', 'application-table'] as skin}
+{#each ['access-member-table', 'resource-expandable-table', 'application-table', 'skill-list-panel'] as skin}
   <section aria-label={skin}>
     <ExpandableTable
       {columns}
@@ -49,7 +49,6 @@
 <div class="application-dependency-table" aria-label="应用依赖表格">
   <ReadonlyTable {columns} rows={[{ name: '依赖应用' }]} />
 </div>
-<article class="skill-row" tabindex="0" aria-label="技能行">技能</article>
 <div class="drawer-form">
   <FormField label="错误字段" invalid error="请输入名称">
     <TextInput ariaLabel="错误字段" />

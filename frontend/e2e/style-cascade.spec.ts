@@ -25,7 +25,8 @@ for (const theme of ['light', 'dark']) {
     for (const skin of [
       'access-member-table',
       'resource-expandable-table',
-      'application-table'
+      'application-table',
+      'skill-list-panel'
     ]) {
       const table = page.getByRole('region', { name: skin });
       await expect(table.locator('tr.selected > td').first()).toHaveCSS(
@@ -103,11 +104,6 @@ for (const theme of ['light', 'dark']) {
         await page.mouse.up();
       }
     }
-    await page.getByLabel('技能行').hover();
-    await expect(page.getByLabel('技能行')).toHaveCSS(
-      'background-color',
-      stateColor
-    );
     await expect(page.getByLabel('应用依赖表格').locator('th')).toHaveCSS(
       'font-size',
       '12px'

@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -14,8 +13,8 @@ import (
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
 	"opsseek/backend/connector"
-	"opsseek/backend/llm"
 	"opsseek/backend/expert"
+	"opsseek/backend/llm"
 	"opsseek/backend/resource"
 	"opsseek/backend/skill"
 )
@@ -45,6 +44,13 @@ type providerConnectionTestRecorder interface {
 }
 
 type skillService interface {
+	Preview(context.Context, skill.ImportInput) ([]skill.Package, error)
+	Import(context.Context, string, skill.ImportInput) ([]skill.Version, error)
+	GetVersion(context.Context, string) (skill.Version, error)
+	ReadFile(context.Context, string, string) (skill.PackageFile, error)
+	Export(context.Context, string) (string, []byte, error)
+	Copy(context.Context, string, string, string, string) (skill.Version, error)
+	Delete(context.Context, string) error
 	ListSkills(context.Context, string) ([]skill.Skill, error)
 	CreateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	ListVersions(context.Context, string) ([]skill.Version, error)
@@ -69,7 +75,7 @@ type aiHandler struct {
 	skills        skillService
 	authorization authorizationService
 	auditor       audit.Logger
-	experts      expertService
+	experts       expertService
 	checks        connectionCheckRecorder
 }
 
@@ -105,11 +111,7 @@ type updateProviderRequest struct {
 	APIKey  *string             `json:"api_key"`
 }
 type createSkillVersionRequest struct {
-	Manifest     skill.Manifest   `json:"manifest"`
-	InputSchema  json.RawMessage  `json:"input_schema"`
-	OutputSchema json.RawMessage  `json:"output_schema"`
-	Tools        []skill.ToolSpec `json:"tools"`
-	RiskLevel    string           `json:"risk_level"`
+	Files []skill.FileInput `json:"files"`
 }
 type setSkillDefaultRequest struct {
 	ScopeID        string `json:"scope_id"`
@@ -191,6 +193,13 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		}
 	}
 	if skills != nil {
+		router.With(guard(authorization.SkillManage)).Post("/skills/import/preview", h.previewSkillImport)
+		router.With(guard(authorization.SkillManage)).Post("/skills/import", h.importSkills)
+		router.With(guard(authorization.SkillRead)).Get("/skill-versions/{versionID}", h.getSkillVersion)
+		router.With(guard(authorization.SkillRead)).Get("/skill-versions/{versionID}/file", h.readSkillFile)
+		router.With(guard(authorization.SkillRead)).Get("/skill-versions/{versionID}/export", h.exportSkill)
+		router.With(guard(authorization.SkillRead)).Post("/skill-versions/{versionID}/copy", h.copySkill)
+		router.With(guard(authorization.SkillManage)).Delete("/skills/{skillID}", h.deleteSkill)
 		router.With(guard(authorization.SkillRead)).Get("/skills", func(w http.ResponseWriter, r *http.Request) {
 			items, err := skills.ListSkills(r.Context(), r.URL.Query().Get("scope_id"))
 			if err != nil {
@@ -410,10 +419,10 @@ var aiSensitiveValuePattern = regexp.MustCompile(`(?i)(authorization|api[- ]?key
 
 func (h aiHandler) createVersion(w http.ResponseWriter, r *http.Request) {
 	var body createSkillVersionRequest
-	if !decodeRequest(w, r, &body) {
+	if !decodeRequestLimit(w, r, &body, skill.MaxExpandedBytes*4/3+(1<<20)) {
 		return
 	}
-	item, err := h.skills.CreateVersion(r.Context(), currentUser(r).ID, skill.CreateVersionInput{SkillID: chi.URLParam(r, "skillID"), Manifest: body.Manifest, InputSchema: body.InputSchema, OutputSchema: body.OutputSchema, Tools: body.Tools, RiskLevel: body.RiskLevel})
+	item, err := h.skills.CreateVersion(r.Context(), currentUser(r).ID, skill.CreateVersionInput{SkillID: chi.URLParam(r, "skillID"), Files: body.Files})
 	if err != nil {
 		writeAIError(w, r, err)
 		return

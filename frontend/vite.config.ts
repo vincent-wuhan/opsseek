@@ -66,9 +66,14 @@ export default defineConfig(({ command, mode }) => {
             const feature = id.match(/\/src\/features\/([^/]+)\//)?.[1];
             if (
               feature &&
-              ['diagnosis', 'llm', 'expert', 'project', 'resource'].includes(
-                feature
-              )
+              [
+                'diagnosis',
+                'llm',
+                'expert',
+                'project',
+                'resource',
+                'skill'
+              ].includes(feature)
             ) {
               return 'feature-workbench';
             }

@@ -113,19 +113,6 @@ describe('shared style contract', () => {
       values.push(declaration.value);
     });
     expect(values).toEqual(['#fff9f4', '#2a2926']);
-    const skill = styles.find(
-      (item) => item.file === 'features/skill/skill.css'
-    )!.root;
-    skill.walkRules((rule) => {
-      if (
-        rule.selector.includes('.skill-row:hover') ||
-        rule.selector.includes('.skill-row.selected')
-      ) {
-        rule.walkDecls('background', (declaration) => {
-          expect(declaration.value).toBe('var(--theme-bg-table-row-selected)');
-        });
-      }
-    });
     const table = styles.find(
       (item) => item.file === 'components/ExpandableTable.svelte'
     )!.root;

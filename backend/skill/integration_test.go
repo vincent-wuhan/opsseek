@@ -1,0 +1,193 @@
+//go:build integration
+
+package skill
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/authorization"
+	"opsseek/backend/migrations"
+)
+
+func TestSkillPackageLifecycle(t *testing.T) {
+	url := os.Getenv("OPSK_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("OPSK_TEST_DATABASE_URL is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := fmt.Sprintf("skill_test_%d", time.Now().UnixNano())
+	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	}()
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var scope string
+	if err = pool.QueryRow(ctx, "SELECT id::text FROM scopes WHERE scope_type='platform'").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	ctx = authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope}})
+	store := NewStore(pool)
+	service := NewService(store, NewCatalog(pool), nil)
+	input := ImportInput{ScopeID: scope, Filename: "skills.zip", Content: zipSkills(t,
+		archiveEntry{"demo-skill/SKILL.md", testSkillDocument, 0},
+		archiveEntry{"demo-skill/assets/binary", "\x00\xff\r\n", 0},
+		archiveEntry{"demo-skill/scripts/check.sh", "exit 99", 0755}),
+		Selections: []ImportSelection{{Root: "demo-skill"}}}
+	if _, err = service.Preview(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	items, err := service.ListSkills(ctx, scope)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("preview changed catalog: %+v %v", items, err)
+	}
+	versions, err := service.Import(ctx, "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := versions[0]
+	if v.Version != 1 || v.Status != "draft" || len(v.Files) != 3 {
+		t.Fatalf("import: %+v", v)
+	}
+	for _, file := range v.Files {
+		stored, err := service.ReadFile(ctx, v.ID, file.Path)
+		if err != nil || len(stored.Content) != int(file.Size) {
+			t.Fatalf("read %s: %+v %v", file.Path, stored, err)
+		}
+	}
+	file, err := service.ReadFile(ctx, v.ID, "assets/binary")
+	if err != nil || !bytes.Equal(file.Content, []byte{0, 255, 13, 10}) {
+		t.Fatalf("binary changed: %x %v", file.Content, err)
+	}
+	name, exported, err := service.Export(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packages, err := ParsePackages(name, exported)
+	if err != nil || len(packages) != 1 || packages[0].SHA256 != v.ContentSHA256 {
+		t.Fatalf("export changed package: %+v %v", packages, err)
+	}
+	if _, err = service.Import(ctx, "", input); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	for _, selection := range []ImportSelection{{Root: "forged-root"}, {Root: "demo-skill", Identifier: "Invalid Identifier"}} {
+		forged := input
+		forged.Selections = []ImportSelection{selection}
+		if _, err = service.Import(ctx, "", forged); err == nil {
+			t.Fatalf("accepted forged selection: %+v", selection)
+		}
+	}
+	invalidPackage := input
+	invalidPackage.Content = []byte("not the previously previewed package")
+	invalidPackage.Filename = "SKILL.md"
+	invalidPackage.Selections = []ImportSelection{{Root: "."}}
+	if _, err = service.Import(ctx, "", invalidPackage); err == nil {
+		t.Fatal("import trusted an earlier preview instead of reparsing uploaded bytes")
+	}
+	if _, err = service.Publish(ctx, v.SkillID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := service.Resolve(ctx, scope, v.SkillID, "")
+	if err != nil || resolved.ID != v.ID {
+		t.Fatalf("resolve explicit skill: %+v %v", resolved, err)
+	}
+	for _, statement := range []string{
+		"UPDATE skill_versions SET document='{}' WHERE id=$1::uuid",
+		"UPDATE skill_files SET content='' WHERE version_id=$1::uuid",
+		"DELETE FROM skill_files WHERE version_id=$1::uuid",
+		"INSERT INTO skill_files SELECT version_id,'extra',size,sha256,content FROM skill_files WHERE version_id=$1::uuid LIMIT 1",
+	} {
+		if _, err = pool.Exec(ctx, statement, v.ID); err == nil {
+			t.Fatalf("immutable version accepted: %s", statement)
+		}
+	}
+	copy, err := service.Copy(ctx, "", v.ID, scope, "demo-copy")
+	if err != nil || copy.SkillID == v.SkillID || copy.ContentSHA256 != v.ContentSHA256 {
+		t.Fatalf("copy: %+v %v", copy, err)
+	}
+	input.Selections[0].SkillID = v.SkillID
+	updated, err := service.Import(ctx, "", input)
+	if err != nil || updated[0].Version != 2 {
+		t.Fatalf("update: %+v %v", updated, err)
+	}
+	resolved, err = service.Resolve(ctx, scope, v.SkillID, "")
+	if err != nil || resolved.ID != v.ID {
+		t.Fatalf("draft replaced published default: %+v %v", resolved, err)
+	}
+
+	// The first candidate must roll back when a later identifier conflicts.
+	multi := ImportInput{ScopeID: scope, Filename: "multi.zip", Content: zipSkills(t,
+		archiveEntry{"one/demo-skill/SKILL.md", testSkillDocument, 0},
+		archiveEntry{"two/demo-other/SKILL.md", strings.ReplaceAll(testSkillDocument, "demo-skill", "demo-other"), 0}),
+		Selections: []ImportSelection{{Root: "one/demo-skill", Identifier: "rolled-back"}, {Root: "two/demo-other", Identifier: "demo-skill"}}}
+	if _, err = service.Import(ctx, "", multi); !errors.Is(err, ErrConflict) {
+		t.Fatalf("atomic conflict: %v", err)
+	}
+	var count int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM skills WHERE identifier='rolled-back'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("partial import survived: %d %v", count, err)
+	}
+	denied := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{})
+	if _, err = service.ReadFile(denied, v.ID, "SKILL.md"); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("unauthorized read: %v", err)
+	}
+	if _, err = service.ReadFile(ctx, v.ID, "../SKILL.md"); err == nil {
+		t.Fatal("accepted traversal")
+	}
+	if _, err = service.ReadFile(ctx, v.ID, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing file: %v", err)
+	}
+
+	if _, err = pool.Exec(ctx, "UPDATE skills SET source='built-in' WHERE id=$1::uuid", v.SkillID); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func() error{
+		"import":  func() error { _, e := service.Import(ctx, "", input); return e },
+		"edit":    func() error { _, e := service.CreateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID}); return e },
+		"publish": func() error { _, e := service.Publish(ctx, v.SkillID, v.ID); return e },
+		"disable": func() error { _, e := service.Disable(ctx, v.SkillID, v.ID); return e },
+		"delete":  func() error { return service.Delete(ctx, v.SkillID) },
+	} {
+		if err = change(); !errors.Is(err, authorization.ErrForbidden) {
+			t.Fatalf("built-in %s: %v", name, err)
+		}
+	}
+	if err = service.Delete(ctx, copy.SkillID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.GetVersion(ctx, copy.ID); err != nil {
+		t.Fatalf("deletion lost historical package: %v", err)
+	}
+}

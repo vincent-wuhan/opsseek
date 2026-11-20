@@ -9,6 +9,36 @@ describe('request', () => {
     document.head.append(base);
   });
 
+  it('preserves binary download mode after session refresh', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{}', { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([0, 255, 13, 10])));
+    const blob = await api.skillFile('version', 'assets/binary');
+    const data = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(blob);
+    });
+    expect(new Uint8Array(data)).toEqual(new Uint8Array([0, 255, 13, 10]));
+    expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get('Accept')).toBe(
+      'application/octet-stream'
+    );
+    document.querySelector('base')?.remove();
+  });
+
+  it('keeps skill versions as the server array contract', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify([{ id: 'version' }]))
+    );
+    await expect(api.skillVersions('skill')).resolves.toEqual([
+      { id: 'version' }
+    ]);
+    document.querySelector('base')?.remove();
+  });
+
   it('retries an expired session after refreshing the cookie', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')

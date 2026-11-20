@@ -380,6 +380,9 @@ export interface SkillCatalogItem {
   scope_id: string;
   name: string;
   identifier: string;
+  description: string;
+  source: 'built-in' | 'imported' | 'user';
+  default_version_id: string;
   category: string;
   tags: string[];
   maintainer: string;
@@ -397,23 +400,51 @@ export interface ExpertCatalogItem {
   status: string;
 }
 
+export interface SkillDocument {
+  frontmatter: {
+    name: string;
+    description: string;
+    license?: string;
+    compatibility?: string;
+    metadata?: Record<string, string>;
+    allowed_tools?: string;
+    fields: Record<string, unknown>;
+  };
+  body: string;
+  content_sha256: string;
+}
+export interface SkillFile {
+  path: string;
+  size: number;
+  sha256: string;
+}
+export interface SkillPackageIssue {
+  severity: 'error' | 'warning';
+  path: string;
+  code: string;
+  message: string;
+}
+export interface SkillPackage {
+  root: string;
+  document: SkillDocument;
+  files: SkillFile[];
+  issues: SkillPackageIssue[];
+  sha256: string;
+}
+export interface SkillImportSelection {
+  root: string;
+  skill_id?: string;
+  identifier?: string;
+}
 export interface SkillVersion {
   id: string;
   skill_id: string;
   version: number;
-  manifest: {
-    name: string;
-    description: string;
-    instruction: string;
-  };
-  input_schema: Record<string, unknown>;
-  output_schema: Record<string, unknown>;
-  tools: Array<{
-    name: string;
-    description: string;
-    input_schema: Record<string, unknown>;
-  }>;
-  risk_level: string;
+  document: SkillDocument;
+  content_sha256: string;
+  origin: string;
+  issues: SkillPackageIssue[];
+  files: SkillFile[];
   status: string;
   created_at: string;
   published_at?: string;
@@ -906,7 +937,8 @@ async function refreshSession(): Promise<boolean> {
 export async function request<T>(
   path: string,
   init: RequestInit = {},
-  retry = true
+  retry = true,
+  responseType: 'json' | 'blob' = 'json'
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (
@@ -916,7 +948,10 @@ export async function request<T>(
   ) {
     headers.set('Content-Type', 'application/json');
   }
-  headers.set('Accept', 'application/json');
+  headers.set(
+    'Accept',
+    responseType === 'blob' ? 'application/octet-stream' : 'application/json'
+  );
   let response: Response;
   try {
     response = await fetch(appURL(path), {
@@ -934,7 +969,7 @@ export async function request<T>(
 
   if (response.status === 401 && retry && !path.includes('/auth/')) {
     if (await refreshSession()) {
-      return request<T>(path, init, false);
+      return request<T>(path, init, false, responseType);
     }
   }
 
@@ -952,6 +987,7 @@ export async function request<T>(
     throw new ApiError(response.status, detail);
   }
   if (response.status === 204) return undefined as T;
+  if (responseType === 'blob') return (await response.blob()) as T;
   return (await response.json()) as T;
 }
 
@@ -1337,6 +1373,44 @@ export const api = {
   }) => request<AIConnectionResult>('api/v1/providers/test-draft', json(body)),
   skillVersions: (skillId: string) =>
     request<SkillVersion[]>(`api/v1/skills/${skillId}/versions`),
+  skillVersion: (versionId: string) =>
+    request<SkillVersion>(`api/v1/skill-versions/${versionId}`),
+  skillFile: (versionId: string, path: string, signal?: AbortSignal) =>
+    request<Blob>(
+      `api/v1/skill-versions/${versionId}/file?path=${encodeURIComponent(path)}`,
+      { signal },
+      true,
+      'blob'
+    ),
+  exportSkill: (versionId: string) =>
+    request<Blob>(
+      `api/v1/skill-versions/${versionId}/export`,
+      {},
+      true,
+      'blob'
+    ),
+  previewSkillImport: (scopeId: string, body: FormData, signal?: AbortSignal) =>
+    request<{ items: SkillPackage[] }>(
+      `api/v1/skills/import/preview?scope_id=${encodeURIComponent(scopeId)}`,
+      { method: 'POST', body, signal }
+    ),
+  importSkills: (scopeId: string, body: FormData) =>
+    request<{ items: SkillVersion[] }>(
+      `api/v1/skills/import?scope_id=${encodeURIComponent(scopeId)}`,
+      { method: 'POST', body }
+    ),
+  copySkill: (versionId: string, scopeId: string, identifier: string) =>
+    request<SkillVersion>(
+      `api/v1/skill-versions/${versionId}/copy`,
+      json({ scope_id: scopeId, identifier })
+    ),
+  deleteSkill: (skillId: string) =>
+    request<void>(`api/v1/skills/${skillId}`, { method: 'DELETE' }),
+  disableSkillVersion: (skillId: string, versionId: string) =>
+    request<SkillVersion>(
+      `api/v1/skills/${skillId}/versions/${versionId}/disable`,
+      { method: 'POST' }
+    ),
   createSkillVersion: (skillId: string, body: Record<string, unknown>) =>
     request<SkillVersion>(`api/v1/skills/${skillId}/versions`, json(body)),
   publishSkillVersion: (skillId: string, versionId: string) =>
