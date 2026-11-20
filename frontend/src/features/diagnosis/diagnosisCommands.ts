@@ -19,7 +19,7 @@ type DiagnosisSessionActions = {
     body: {
       content: string;
       skill_id?: string;
-      persona_id?: string;
+      expert_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }
@@ -38,7 +38,7 @@ type DiagnosisSessionActions = {
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
-    persona_id?: string;
+    expert_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -64,7 +64,7 @@ export type DiagnosisCommandState = {
   snapshot: DiagnosisSnapshot | null;
   composerText: string;
   skillID: string;
-  personaID: string;
+  expertID: string;
   links: string[];
   attachments: DiagnosisAttachment[];
   targetIDs: string[];
@@ -131,7 +131,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
             provider_id: state.providerID || undefined,
             model_name: state.modelName || undefined,
             skill_id: state.skillID || undefined,
-            persona_id: state.personaID || undefined,
+            expert_id: state.expertID || undefined,
             links: state.links,
             attachments: state.attachments,
             collaboration: state.collaborationExplicit
@@ -196,7 +196,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
           options.session.askDiagnosis(state.selectedSessionID, {
             content,
             skill_id: state.skillID || undefined,
-            persona_id: state.personaID || undefined,
+            expert_id: state.expertID || undefined,
             links: state.links,
             attachments: state.attachments
           })
@@ -245,7 +245,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     setComposerText('');
     options.updateState({
       skillID: '',
-      personaID: '',
+      expertID: '',
       links: [],
       attachments: []
     });
@@ -294,7 +294,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       collaborationExplicit: false,
       composerText: '',
       skillID: '',
-      personaID: '',
+      expertID: '',
       links: [],
       attachments: [],
       targetIDs: [],

@@ -5,20 +5,20 @@ ALTER TABLE engine_execution_tool_calls RENAME TO ai_execution_tool_calls;
 ALTER INDEX engine_execution_events_order_idx RENAME TO ai_execution_events_order_idx;
 ALTER TABLE engine_execution_events RENAME TO ai_execution_events;
 
-ALTER TABLE inspection_policies RENAME COLUMN persona_id TO agent_profile_resource_id;
-ALTER TABLE inspection_policies DROP CONSTRAINT IF EXISTS inspection_policies_persona_id_fkey;
+ALTER TABLE inspection_policies RENAME COLUMN expert_id TO agent_profile_resource_id;
+ALTER TABLE inspection_policies DROP CONSTRAINT IF EXISTS inspection_policies_expert_id_fkey;
 ALTER TABLE inspection_policies ADD CONSTRAINT inspection_policies_agent_profile_resource_id_fkey FOREIGN KEY (agent_profile_resource_id) REFERENCES resources(id) ON DELETE SET NULL;
 
 ALTER TABLE diagnosis_sessions RENAME COLUMN provider_id TO provider_resource_id;
 ALTER TABLE diagnosis_sessions DROP CONSTRAINT IF EXISTS diagnosis_sessions_provider_id_fkey;
 ALTER TABLE diagnosis_sessions ADD CONSTRAINT diagnosis_sessions_provider_resource_id_fkey FOREIGN KEY (provider_resource_id) REFERENCES resources(id) ON DELETE SET NULL;
 
-ALTER TABLE persona_versions RENAME COLUMN persona_id TO agent_profile_resource_id;
-ALTER TABLE persona_versions DROP CONSTRAINT IF EXISTS persona_versions_persona_id_fkey;
-ALTER TABLE persona_versions ADD CONSTRAINT agent_profile_versions_agent_profile_resource_id_fkey FOREIGN KEY (agent_profile_resource_id) REFERENCES resources(id) ON DELETE CASCADE;
-ALTER INDEX persona_versions_persona_idx RENAME TO agent_profile_versions_profile_idx;
-ALTER INDEX persona_versions_published_idx RENAME TO agent_profile_versions_published_idx;
-ALTER TABLE persona_versions RENAME TO agent_profile_versions;
+ALTER TABLE expert_versions RENAME COLUMN expert_id TO agent_profile_resource_id;
+ALTER TABLE expert_versions DROP CONSTRAINT IF EXISTS expert_versions_expert_id_fkey;
+ALTER TABLE expert_versions ADD CONSTRAINT agent_profile_versions_agent_profile_resource_id_fkey FOREIGN KEY (agent_profile_resource_id) REFERENCES resources(id) ON DELETE CASCADE;
+ALTER INDEX expert_versions_expert_idx RENAME TO agent_profile_versions_profile_idx;
+ALTER INDEX expert_versions_published_idx RENAME TO agent_profile_versions_published_idx;
+ALTER TABLE expert_versions RENAME TO agent_profile_versions;
 
 ALTER TABLE skill_scope_defaults RENAME COLUMN skill_id TO skill_resource_id;
 ALTER TABLE skill_scope_defaults DROP CONSTRAINT IF EXISTS skill_scope_defaults_skill_id_fkey;
@@ -37,12 +37,12 @@ ON CONFLICT (scope_id, tag) DO UPDATE SET
     updated_at = EXCLUDED.updated_at;
 
 DROP TRIGGER IF EXISTS providers_authorization_revision ON providers;
-DROP TRIGGER IF EXISTS personas_authorization_revision ON personas;
+DROP TRIGGER IF EXISTS experts_authorization_revision ON experts;
 DROP TRIGGER IF EXISTS skills_authorization_revision ON skills;
 DROP TRIGGER IF EXISTS provider_scope_bindings_authorization_revision ON provider_scope_bindings;
 DROP TRIGGER IF EXISTS provider_scope_bindings_validate ON provider_scope_bindings;
 DROP FUNCTION IF EXISTS validate_provider_scope_binding();
 DROP TABLE IF EXISTS provider_scope_bindings;
 DROP TABLE IF EXISTS skills;
-DROP TABLE IF EXISTS personas;
+DROP TABLE IF EXISTS experts;
 DROP TABLE IF EXISTS providers;

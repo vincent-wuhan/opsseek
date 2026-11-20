@@ -10,7 +10,7 @@ VALUES
     ('工具调用', 'Tool Calling'),
     ('工具网关', 'Tool Gateway'),
     ('技能编排', 'Skill Orchestration'),
-    ('专家路由', 'Persona Routing'),
+    ('专家路由', 'Expert Routing'),
     ('结构化输出', 'Structured Output'),
     ('检索增强', 'RAG Retrieval'),
     ('工作流编排', 'Workflow Orchestration'),
@@ -34,7 +34,7 @@ UPDATE engines
 SET config = jsonb_set(
     config,
     '{capabilities}',
-    '["Agent Loop", "Context Orchestration", "Tool Calling", "Tool Gateway", "Skill Orchestration", "Persona Routing", "Structured Output", "RAG Retrieval", "Workflow Orchestration", "Streaming Events"]'::jsonb,
+    '["Agent Loop", "Context Orchestration", "Tool Calling", "Tool Gateway", "Skill Orchestration", "Expert Routing", "Structured Output", "RAG Retrieval", "Workflow Orchestration", "Streaming Events"]'::jsonb,
     true
 )
 WHERE config->'capabilities' = '["智能体循环", "上下文编排", "工具调用", "工具网关", "技能编排", "专家路由", "结构化输出", "检索增强", "工作流编排", "流式事件"]'::jsonb;

@@ -98,11 +98,11 @@ type PlanResolver interface {
 	ResolvePlan(context.Context, string, string, string) (ExecutionPlan, error)
 }
 
-// Persona is a versioned expert prompt contract. It
+// Expert is a versioned expert prompt contract. It
 // narrows the tools and model capabilities an execution may use; it never
 // carries provider credentials or an upstream URL.
-type Persona struct {
-	PersonaID        string          `json:"persona_id"`
+type Expert struct {
+	ExpertID        string          `json:"expert_id"`
 	ScopeID          string          `json:"scope_id"`
 	Name             string          `json:"name"`
 	Description      string          `json:"description,omitempty"`
@@ -115,13 +115,13 @@ type Persona struct {
 	Enabled          bool            `json:"enabled"`
 	Role             string          `json:"role,omitempty"`
 	Domain           string          `json:"domain,omitempty"`
-	WorkerPersonaIDs []string        `json:"worker_persona_ids,omitempty"`
+	WorkerExpertIDs []string        `json:"worker_expert_ids,omitempty"`
 }
 
-// PersonaResolver resolves and authorizes a persona for an execution
+// ExpertResolver resolves and authorizes a expert for an execution
 // scope. Implementations should return only active, permitted profiles.
-type PersonaResolver interface {
-	Resolve(context.Context, string, string) (Persona, error)
+type ExpertResolver interface {
+	Resolve(context.Context, string, string) (Expert, error)
 }
 
 type Requirements struct {
@@ -166,7 +166,7 @@ type Request struct {
 	Context        ContextRequest  `json:"context,omitempty"`
 	SkillID        string          `json:"skill_id,omitempty"`
 	SkillVersionID string          `json:"skill_version_id,omitempty"`
-	PersonaID      string          `json:"persona_id,omitempty"`
+	ExpertID      string          `json:"expert_id,omitempty"`
 	WorkflowID     string          `json:"workflow_id,omitempty"`
 	Instruction    string          `json:"instruction,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema,omitempty"`
@@ -183,7 +183,7 @@ type Request struct {
 	// LocatorHints are server-owned external object locators derived from the
 	// selected application's bindings. They are never serialized into prompts.
 	LocatorHints    map[string]map[string]any `json:"-"`
-	ResolvedPersona *Persona                  `json:"-"`
+	ResolvedExpert *Expert                  `json:"-"`
 	InternalTools   []Tool                    `json:"-"`
 	ObservationSink func(ToolObservation)     `json:"-"`
 }
@@ -211,7 +211,7 @@ func (r *Request) Normalize() error {
 	r.Task = strings.TrimSpace(r.Task)
 	r.SkillID = strings.TrimSpace(r.SkillID)
 	r.SkillVersionID = strings.TrimSpace(r.SkillVersionID)
-	r.PersonaID = strings.TrimSpace(r.PersonaID)
+	r.ExpertID = strings.TrimSpace(r.ExpertID)
 	r.WorkflowID = strings.TrimSpace(r.WorkflowID)
 	if r.ScopeID == "" {
 		return &ValidationError{Message: "scope_id is required"}

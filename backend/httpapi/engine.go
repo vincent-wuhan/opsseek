@@ -29,7 +29,7 @@ type executeEngineRequest struct {
 	Context         engine.ContextRequest `json:"context,omitempty"`
 	SkillID         string                `json:"skill_id,omitempty"`
 	SkillVersionID  string                `json:"skill_version_id,omitempty"`
-	PersonaID       string                `json:"persona_id,omitempty"`
+	ExpertID       string                `json:"expert_id,omitempty"`
 	WorkflowID      string                `json:"workflow_id,omitempty"`
 	Requirements    engine.Requirements   `json:"requirements,omitempty"`
 	MaxIterations   int                   `json:"max_iterations,omitempty"`
@@ -170,7 +170,7 @@ func (h engineHandler) execute(w http.ResponseWriter, r *http.Request) {
 		Purpose: body.Purpose, ProviderID: body.ProviderID, ModelName: body.ModelName, Profile: body.Profile, Task: body.Task,
 		Messages: body.Messages, Input: body.Input, Context: body.Context,
 		SkillID: body.SkillID, SkillVersionID: body.SkillVersionID,
-		PersonaID: body.PersonaID, WorkflowID: body.WorkflowID,
+		ExpertID: body.ExpertID, WorkflowID: body.WorkflowID,
 		Requirements: body.Requirements, Stream: body.Stream,
 		Budget: engine.Budget{MaxIterations: body.MaxIterations, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens, MaxOutputTokens: body.MaxOutputTokens, MaxOutputBytes: body.MaxOutputBytes, Timeout: time.Duration(body.TimeoutSeconds) * time.Second},
 	}

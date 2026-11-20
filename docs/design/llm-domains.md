@@ -6,16 +6,16 @@
 
 ## 边界
 
-Provider（厂商）、Skill（技能）和 Persona（专家）是独立于通用 Resource 的领域对象；Engine（引擎）是统一的大模型运行时，不是可配置的 Resource。
+Provider（厂商）、Skill（技能）和 Expert（专家）是独立于通用 Resource 的领域对象；Engine（引擎）是统一的大模型运行时，不是可配置的 Resource。
 
 - Provider 保存上游模型服务配置、模型目录和加密凭据。
 - Skill 保存可版本化的执行计划、输入输出契约和工具白名单。
-- Persona 保存可版本化的专家指令和输出契约。
+- Expert 保存可版本化的专家指令和输出契约。
 - Engine 统一负责模型调用、上下文、工具调用、预算、取消、流式事件和审计。
 
-Provider、Skill、Persona 都使用 `scope_id` 归属平台、团队或项目，并沿用 Scope RBAC 的继承和可见性规则；不增加专用 `resource_level` 字段，也不把级别或归属编码进 identifier。维护人使用具体用户标识字段。
+Provider、Skill、Expert 都使用 `scope_id` 归属平台、团队或项目，并沿用 Scope RBAC 的继承和可见性规则；不增加专用 `resource_level` 字段，也不把级别或归属编码进 identifier。维护人使用具体用户标识字段。
 
-通用资源页面不包含 Provider、Skill 或 Persona。历史资源行由 0067 硬切迁移清理；新的管理入口分别位于“大模型”（渠道、引擎）、“技能”和“专家”页面。
+通用资源页面不包含 Provider、Skill 或 Expert。历史资源行由 0067 硬切迁移清理；新的管理入口分别位于“大模型”（渠道、引擎）、“技能”和“专家”页面。
 
 ## 权限
 
@@ -26,13 +26,13 @@ Provider、Skill、Persona 都使用 `scope_id` 归属平台、团队或项目�
 | Engine | `engine:read` | `engine:manage` | `engine:use` |
 | Provider | `provider:read` | `provider:manage` | `provider:use` |
 | Skill | `skill:read` | `skill:manage` | `skill:execute` |
-| Persona | `persona:read` | `persona:manage` | `persona:use` |
+| Expert | `expert:read` | `expert:manage` | `expert:use` |
 
 首版权限仍由平台、团队、项目角色通过 Scope 继承授予，不新增对象级授权表。版本记录从属于各自的独立对象，执行时固定已发布版本并写入 Engine 审计。
 
 ## API 与数据
 
-独立目录接口为 `/api/v1/engines`、`/api/v1/providers`、`/api/v1/skills` 和 `/api/v1/personas`；版本接口分别使用对应对象 ID。数据库中的独立主表为 `engines`、`providers`、`skills` 和 `personas`，绑定表为 `engine_scope_bindings`、`provider_scope_bindings`，版本表为 `skill_versions` 和 `persona_versions`。
+独立目录接口为 `/api/v1/engines`、`/api/v1/providers`、`/api/v1/skills` 和 `/api/v1/experts`；版本接口分别使用对应对象 ID。数据库中的独立主表为 `engines`、`providers`、`skills` 和 `experts`，绑定表为 `engine_scope_bindings`、`provider_scope_bindings`，版本表为 `skill_versions` 和 `expert_versions`。
 
 ## 大模型工作区
 

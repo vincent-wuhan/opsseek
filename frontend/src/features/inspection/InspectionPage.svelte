@@ -10,7 +10,7 @@
     type InspectionPolicy,
     type InspectionRun,
     type Application,
-    type PersonaCatalogItem,
+    type ExpertCatalogItem,
     type Resource
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
@@ -18,7 +18,7 @@
   export let scopeId = '';
   export let executableTargets: Resource[] = [];
   let applicationTargets: Application[] = [];
-  export let personas: PersonaCatalogItem[] = [];
+  export let experts: ExpertCatalogItem[] = [];
   export let scopeName: (id: string) => string;
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
@@ -31,7 +31,7 @@
   let timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   let targetIds: string[] = [];
   let targetApplicationIds: string[] = [];
-  let personaId = '';
+  let expertId = '';
   let targetLabels = '{}';
   let timeoutSeconds = 120;
   let retries = 1;
@@ -40,7 +40,7 @@
   let maxTokens = 20000;
   let busy = false;
   let loadedScopeId = '';
-  $: personaOptions = personas
+  $: expertOptions = experts
     .filter((item) => item.status === 'active')
     .map((profile) => ({
       value: profile.id,
@@ -128,7 +128,7 @@
         target_resource_ids: targetIds,
         target_application_ids: targetApplicationIds,
         target_labels: JSON.parse(targetLabels),
-        persona_id: personaId || undefined,
+        expert_id: expertId || undefined,
         timeout_seconds: timeoutSeconds,
         retries,
         max_concurrent: maxConcurrent,
@@ -250,12 +250,12 @@
             </p>{/each}
         </div>
       </fieldset>
-      <FormField label="解释 Persona（可选）" asLabel={false}
+      <FormField label="解释 Expert（可选）" asLabel={false}
         ><DropdownSelect
-          bind:value={personaId}
-          options={personaOptions}
-          placeholder="使用内置巡检解释 Persona"
-          ariaLabel="解释 Persona"
+          bind:value={expertId}
+          options={expertOptions}
+          placeholder="使用内置巡检解释 Expert"
+          ariaLabel="解释 Expert"
         /></FormField
       >
       <button

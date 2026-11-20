@@ -616,8 +616,8 @@ func archiveScopes(ctx context.Context, tx pgx.Tx, scopeIDs []string, parentScop
 	if _, err := tx.Exec(ctx, `UPDATE engines SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive engines: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE personas SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
-		return fmt.Errorf("archive personas: %w", err)
+	if _, err := tx.Exec(ctx, `UPDATE experts SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+		return fmt.Errorf("archive experts: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE skills SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive skills: %w", err)

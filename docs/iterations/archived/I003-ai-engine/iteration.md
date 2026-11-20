@@ -15,14 +15,14 @@
 |---|---|---|---|
 | T01 | Engine 统一执行内核 | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T02 | 上下文工具层 | 已完成 | 用户确认陆续完成；本轮未重验 |
-| T03 | Skill 与 Persona | 已完成 | 用户确认陆续完成；本轮未重验 |
+| T03 | Skill 与 Expert | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T04 | 流式事件与工具调用审计 | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T05 | 知识库与工作流编排 | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T06 | AI 诊断页面接入 Engine | 已完成 | 用户确认陆续完成；本轮未重验 |
 
 ## 归档前记录（历史，非当前状态）
 
-> 历史说明：I003 的历史验收和迁移证据保留原始名称以便追溯。当前运行时和领域模型以 `backend/engine`、独立 Provider/Skill/Persona 表及 `docs/design/llm-domains.md` 为准，不再使用历史的 Agent Profile 资源方案。
+> 历史说明：I003 的历史验收和迁移证据保留原始名称以便追溯。当前运行时和领域模型以 `backend/engine`、独立 Provider/Skill/Expert 表及 `docs/design/llm-domains.md` 为准，不再使用历史的 Agent Profile 资源方案。
 
 **迭代编号：** I003
 **目录标识：** I003-ai-engine
@@ -63,7 +63,7 @@ Engine 必须同时支持交互式 AI 对话/故障诊断和后台自动监控�
 |---|---|---|---|---|
 | T01 | Engine 统一执行内核 | 统一 Request、Result、Event、Agent Loop、预算、取消和执行 Profile | 无 | 已完成 |
 | T02 | 上下文工具层 | 自动解析上下文资源，接入 Connector 和远程 MCP Tool Gateway | T01 | 已完成 |
-| T03 | Skill 与 Persona | 支持指定 Skill、专家 Persona 和组合执行 | T01-T02 | 已完成 |
+| T03 | Skill 与 Expert | 支持指定 Skill、专家 Expert 和组合执行 | T01-T02 | 已完成 |
 | T04 | 流式事件与工具调用审计 | 完整记录流式输出、工具入参出参、错误、耗时和恢复 | T01-T03 | 已完成 |
 | T05 | 知识库与工作流编排 | 支持知识检索、引用、DAG、并行、审批和断点恢复 | T01-T04 | 已完成 |
 | T06 | AI 诊断页面接入 Engine | 前端可选择 Provider/模型，通过 Engine 完成真实诊断并展示状态、证据和错误 | T01-T04 | 已完成 |

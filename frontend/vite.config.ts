@@ -66,7 +66,7 @@ export default defineConfig(({ command, mode }) => {
             const feature = id.match(/\/src\/features\/([^/]+)\//)?.[1];
             if (
               feature &&
-              ['diagnosis', 'llm', 'persona', 'project', 'resource'].includes(
+              ['diagnosis', 'llm', 'expert', 'project', 'resource'].includes(
                 feature
               )
             ) {

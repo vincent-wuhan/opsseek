@@ -15,7 +15,7 @@ import (
 	"opsseek/backend/authorization"
 	"opsseek/backend/connector"
 	"opsseek/backend/llm"
-	"opsseek/backend/persona"
+	"opsseek/backend/expert"
 	"opsseek/backend/resource"
 	"opsseek/backend/skill"
 )
@@ -54,14 +54,14 @@ type skillService interface {
 	Resolve(context.Context, string, string, string) (skill.Version, error)
 }
 
-type personaService interface {
-	ListPersonas(context.Context, string) ([]persona.Persona, error)
-	CreatePersona(context.Context, persona.PersonaInput) (persona.Persona, error)
-	UpdatePersona(context.Context, string, persona.PersonaPatch) (persona.Persona, error)
-	CreateVersion(context.Context, string, string, map[string]any) (persona.PersonaVersion, error)
-	ListVersions(context.Context, string) ([]persona.PersonaVersion, error)
-	PublishVersion(context.Context, string, string) (persona.PersonaVersion, error)
-	DisableVersion(context.Context, string, string) (persona.PersonaVersion, error)
+type expertService interface {
+	ListExperts(context.Context, string) ([]expert.Expert, error)
+	CreateExpert(context.Context, expert.ExpertInput) (expert.Expert, error)
+	UpdateExpert(context.Context, string, expert.ExpertPatch) (expert.Expert, error)
+	CreateVersion(context.Context, string, string, map[string]any) (expert.ExpertVersion, error)
+	ListVersions(context.Context, string) ([]expert.ExpertVersion, error)
+	PublishVersion(context.Context, string, string) (expert.ExpertVersion, error)
+	DisableVersion(context.Context, string, string) (expert.ExpertVersion, error)
 }
 
 type aiHandler struct {
@@ -69,7 +69,7 @@ type aiHandler struct {
 	skills        skillService
 	authorization authorizationService
 	auditor       audit.Logger
-	personas      personaService
+	experts      expertService
 	checks        connectionCheckRecorder
 }
 
@@ -116,10 +116,10 @@ type setSkillDefaultRequest struct {
 	SkillID        string `json:"skill_id"`
 	SkillVersionID string `json:"skill_version_id"`
 }
-type createPersonaVersionRequest struct {
+type createExpertVersionRequest struct {
 	Config map[string]any `json:"config"`
 }
-type createPersonaRequest struct {
+type createExpertRequest struct {
 	ScopeID     string         `json:"scope_id"`
 	Identifier  string         `json:"identifier"`
 	Name        string         `json:"name"`
@@ -128,13 +128,13 @@ type createPersonaRequest struct {
 	Config      map[string]any `json:"config"`
 	Status      string         `json:"status"`
 }
-type updatePersonaRequest struct {
+type updateExpertRequest struct {
 	Description *string   `json:"description"`
 	Tags        *[]string `json:"tags"`
 }
 
-func registerAIRoutes(router chi.Router, llms llmService, skills skillService, personas personaService, authorizer authorizationService, auditor audit.Logger, checks connectionCheckRecorder, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
-	h := aiHandler{llms: llms, skills: skills, personas: personas, authorization: authorizer, auditor: auditor, checks: checks}
+func registerAIRoutes(router chi.Router, llms llmService, skills skillService, experts expertService, authorizer authorizationService, auditor audit.Logger, checks connectionCheckRecorder, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+	h := aiHandler{llms: llms, skills: skills, experts: experts, authorization: authorizer, auditor: auditor, checks: checks}
 	if bindings, ok := llms.(providerBindingService); ok {
 		registerProviderBindingRoutes(router, bindings, requirePermission)
 	}
@@ -200,17 +200,17 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, p
 			writeJSON(w, http.StatusOK, map[string]any{"items": items})
 		})
 	}
-	if personas != nil {
-		router.With(guard(authorization.PersonaRead)).Get("/personas", func(w http.ResponseWriter, r *http.Request) {
-			items, err := personas.ListPersonas(r.Context(), r.URL.Query().Get("scope_id"))
+	if experts != nil {
+		router.With(guard(authorization.ExpertRead)).Get("/experts", func(w http.ResponseWriter, r *http.Request) {
+			items, err := experts.ListExperts(r.Context(), r.URL.Query().Get("scope_id"))
 			if err != nil {
 				writeAIError(w, r, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"items": items})
 		})
-		router.With(guard(authorization.PersonaManage)).Post("/personas", h.createPersona)
-		router.With(guard(authorization.PersonaManage)).Patch("/personas/{personaID}", h.updatePersona)
+		router.With(guard(authorization.ExpertManage)).Post("/experts", h.createExpert)
+		router.With(guard(authorization.ExpertManage)).Patch("/experts/{expertID}", h.updateExpert)
 	}
 	if llms != nil {
 		router.With(guard(authorization.ProviderUse)).Post("/providers/{providerID}/test", h.testProvider)
@@ -224,20 +224,20 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, p
 		router.With(guard(authorization.SkillManage)).Put("/skill-defaults", h.setSkillDefault)
 		router.With(guard(authorization.SkillRead)).Get("/skill-defaults", h.resolveSkillDefault)
 	}
-	if personas != nil {
-		router.With(guard(authorization.PersonaManage)).Post("/personas/{personaID}/versions", h.createPersonaVersion)
-		router.With(guard(authorization.PersonaRead)).Get("/personas/{personaID}/versions", h.listPersonaVersions)
-		router.With(guard(authorization.PersonaManage)).Post("/personas/{personaID}/versions/{versionID}/publish", h.publishPersonaVersion)
-		router.With(guard(authorization.PersonaManage)).Post("/personas/{personaID}/versions/{versionID}/disable", h.disablePersonaVersion)
+	if experts != nil {
+		router.With(guard(authorization.ExpertManage)).Post("/experts/{expertID}/versions", h.createExpertVersion)
+		router.With(guard(authorization.ExpertRead)).Get("/experts/{expertID}/versions", h.listExpertVersions)
+		router.With(guard(authorization.ExpertManage)).Post("/experts/{expertID}/versions/{versionID}/publish", h.publishExpertVersion)
+		router.With(guard(authorization.ExpertManage)).Post("/experts/{expertID}/versions/{versionID}/disable", h.disableExpertVersion)
 	}
 }
 
-func (h aiHandler) createPersona(w http.ResponseWriter, r *http.Request) {
-	var body createPersonaRequest
+func (h aiHandler) createExpert(w http.ResponseWriter, r *http.Request) {
+	var body createExpertRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.personas.CreatePersona(r.Context(), persona.PersonaInput{
+	item, err := h.experts.CreateExpert(r.Context(), expert.ExpertInput{
 		ScopeID: body.ScopeID, Identifier: body.Identifier, Name: body.Name,
 		Description: body.Description, Tags: body.Tags, Config: body.Config, Status: body.Status,
 	})
@@ -245,16 +245,16 @@ func (h aiHandler) createPersona(w http.ResponseWriter, r *http.Request) {
 		writeAIError(w, r, err)
 		return
 	}
-	h.record(r, "persona.create", "persona", item.ID, item.ScopeID)
+	h.record(r, "expert.create", "expert", item.ID, item.ScopeID)
 	writeJSON(w, http.StatusCreated, item)
 }
 
-func (h aiHandler) updatePersona(w http.ResponseWriter, r *http.Request) {
-	var body updatePersonaRequest
+func (h aiHandler) updateExpert(w http.ResponseWriter, r *http.Request) {
+	var body updateExpertRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.personas.UpdatePersona(r.Context(), chi.URLParam(r, "personaID"), persona.PersonaPatch{
+	item, err := h.experts.UpdateExpert(r.Context(), chi.URLParam(r, "expertID"), expert.ExpertPatch{
 		Description: body.Description,
 		Tags:        body.Tags,
 	})
@@ -262,26 +262,26 @@ func (h aiHandler) updatePersona(w http.ResponseWriter, r *http.Request) {
 		writeAIError(w, r, err)
 		return
 	}
-	h.record(r, "persona.update", "persona", item.ID, item.ScopeID)
+	h.record(r, "expert.update", "expert", item.ID, item.ScopeID)
 	writeJSON(w, http.StatusOK, item)
 }
 
-func (h aiHandler) createPersonaVersion(w http.ResponseWriter, r *http.Request) {
-	var body createPersonaVersionRequest
+func (h aiHandler) createExpertVersion(w http.ResponseWriter, r *http.Request) {
+	var body createExpertVersionRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.personas.CreateVersion(r.Context(), currentUser(r).ID, chi.URLParam(r, "personaID"), body.Config)
+	item, err := h.experts.CreateVersion(r.Context(), currentUser(r).ID, chi.URLParam(r, "expertID"), body.Config)
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
-	h.record(r, "persona.version.create", "persona_version", item.ID, chi.URLParam(r, "personaID"))
+	h.record(r, "expert.version.create", "expert_version", item.ID, chi.URLParam(r, "expertID"))
 	writeJSON(w, http.StatusCreated, item)
 }
 
-func (h aiHandler) listPersonaVersions(w http.ResponseWriter, r *http.Request) {
-	items, err := h.personas.ListVersions(r.Context(), chi.URLParam(r, "personaID"))
+func (h aiHandler) listExpertVersions(w http.ResponseWriter, r *http.Request) {
+	items, err := h.experts.ListVersions(r.Context(), chi.URLParam(r, "expertID"))
 	if err != nil {
 		writeAIError(w, r, err)
 		return
@@ -289,23 +289,23 @@ func (h aiHandler) listPersonaVersions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
-func (h aiHandler) publishPersonaVersion(w http.ResponseWriter, r *http.Request) {
-	item, err := h.personas.PublishVersion(r.Context(), chi.URLParam(r, "personaID"), chi.URLParam(r, "versionID"))
+func (h aiHandler) publishExpertVersion(w http.ResponseWriter, r *http.Request) {
+	item, err := h.experts.PublishVersion(r.Context(), chi.URLParam(r, "expertID"), chi.URLParam(r, "versionID"))
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
-	h.record(r, "persona.version.publish", "persona_version", item.ID, chi.URLParam(r, "personaID"))
+	h.record(r, "expert.version.publish", "expert_version", item.ID, chi.URLParam(r, "expertID"))
 	writeJSON(w, http.StatusOK, item)
 }
 
-func (h aiHandler) disablePersonaVersion(w http.ResponseWriter, r *http.Request) {
-	item, err := h.personas.DisableVersion(r.Context(), chi.URLParam(r, "personaID"), chi.URLParam(r, "versionID"))
+func (h aiHandler) disableExpertVersion(w http.ResponseWriter, r *http.Request) {
+	item, err := h.experts.DisableVersion(r.Context(), chi.URLParam(r, "expertID"), chi.URLParam(r, "versionID"))
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
-	h.record(r, "persona.version.disable", "persona_version", item.ID, chi.URLParam(r, "personaID"))
+	h.record(r, "expert.version.disable", "expert_version", item.ID, chi.URLParam(r, "expertID"))
 	writeJSON(w, http.StatusOK, item)
 }
 

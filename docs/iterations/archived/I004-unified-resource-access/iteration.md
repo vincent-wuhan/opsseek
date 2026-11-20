@@ -56,7 +56,7 @@
 - 建立 Direct/MCP 一致性测试和真实资源集成验证；
 - 按优先级迁移 Kafka、Prometheus、Loki、RabbitMQ、Elasticsearch、MySQL、Oracle、OceanBase、TongRDS 等资源。
 
-不在本迭代范围内：把 MCP Server 分成 managed/external 两种运行时类型；让模型指定连接地址或凭据；开放任意命令、写 SQL 或未审批的资源变更；把 Provider、MCPServer、Skill、Persona 当作诊断资源工具集；为兼容旧工具名长期保留重复实现。
+不在本迭代范围内：把 MCP Server 分成 managed/external 两种运行时类型；让模型指定连接地址或凭据；开放任意命令、写 SQL 或未审批的资源变更；把 Provider、MCPServer、Skill、Expert 当作诊断资源工具集；为兼容旧工具名长期保留重复实现。
 
 ## 3. 需求清单
 

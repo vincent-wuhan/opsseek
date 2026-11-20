@@ -19,7 +19,7 @@ OpsSeek 以业务项目为最终运维对象，以团队为基础设施和共享
 - 部署在 Kubernetes 上的业务应用和工作负载。
 - 可接入部署在任意环境中的 PostgreSQL、Redis、Kafka 等外部中间件资源。
 - Prometheus、Loki、Tempo、Elastic 等外部可观测平台。
-- Provider、MCP Server、Skill、Persona 等大模型运维能力。
+- Provider、MCP Server、Skill、Expert 等大模型运维能力。
 - 平台、团队和项目三级用户、角色及授权关系。
 
 首版按单平台部署设计，数据模型预留 `tenant_id`，但不在首版暴露多租户能力。
@@ -35,7 +35,7 @@ Platform
     └── Project B1
 ```
 
-- 平台：全局治理边界，承载公共 Provider、Engine、Skill、Persona、监控平台和平台管理员。
+- 平台：全局治理边界，承载公共 Provider、Engine、Skill、Expert、监控平台和平台管理员。
 - 团队：人员及基础设施共享边界，通常拥有独立 Kubernetes 集群、共享中间件和监控数据源。
 - 项目：业务系统边界，承载业务应用、服务、工作负载及其依赖关系。
 - 一个项目只能直属一个团队。资源归属层级由资源实例的共享范围决定，而不是由资源类型硬编码决定。
@@ -54,7 +54,7 @@ flowchart LR
     API --> Cache[Cache: Memory / PostgreSQL]
     Scheduler[Inspection Scheduler] --> Jobs[PostgreSQL Job Queue]
     Jobs --> Worker[Worker Pool]
-    Worker --> Profiles[Persona Resolver]
+    Worker --> Profiles[Expert Resolver]
     AI --> Gateway[Engine Tool Gateway]
     Gateway --> K8S[Kubernetes APIs]
     Gateway --> Middleware[Middleware APIs]
@@ -102,7 +102,7 @@ flowchart LR
 | Authorization | 三级 Scope RBAC、资源角色、权限继承和数据范围校验 | 已实现，T04-T05；T08 增加具体资源授权 |
 | Resource Catalog | 资源、连接密文、关系、标签、状态和拓扑查询 | 已实现，T06-T08 |
 | Provider Catalog | Provider、Model、连接凭据、场景默认绑定和连接测试 | 已实现，I003/I005 独立领域拆分 |
-| Persona Registry | Persona、版本和 Scope 可见性 | 已实现，I005 独立领域拆分 |
+| Expert Registry | Expert、版本和 Scope 可见性 | 已实现，I005 独立领域拆分 |
 | Connector | Kubernetes、Prometheus、Loki 能力适配和连接检查 | 已实现并验收，T09；中间件 Connector 保持资源边界 |
 | Skill Registry | Skill 定义、Scope、不可变版本、Schema、工具白名单和风险级别 | 基础对象和管理页已实现；标准正文、依赖执行和智能巡检暂缓，见 I005 |
 | Engine Runtime | Scope 默认解析、唯一 Agent Loop、受控 Tool Calling、预算、执行事件和高风险审批 | 已实现，T10-T14 |
@@ -129,7 +129,7 @@ flowchart LR
 | 资源中心 | 按平台/团队/项目范围浏览、创建、测试和同步资源 |
 | 模型中心 | Engine 目录、Provider 渠道、Model 能力、场景默认绑定和连接测试 |
 | 技能中心 | Skill 元数据、正文、版本和工具契约（智能巡检扩展暂缓） |
-| 专家中心 | Persona 配置、版本和模型能力契约 |
+| 专家中心 | Expert 配置、版本和模型能力契约 |
 | AI 诊断 | 流式对话、资源选择、执行时间线、证据和审批 |
 | Skill 中心 | Skill 版本、适用目标、工具权限和测试记录 |
 | 巡检中心 | 策略、执行历史、异常、健康评分和通知 |
@@ -158,7 +158,7 @@ flowchart LR
 | `/opsseek/api/v1/engines`、`/opsseek/api/v1/engine-bindings` | 已实现，Engine 独立管理和场景绑定 |
 | `/opsseek/api/v1/providers`、`/opsseek/api/v1/providers/{id}/test` | 已实现，Provider 渠道和模型配置、异步连接测试 |
 | `/opsseek/api/v1/skills/{id}/versions`、`/opsseek/api/v1/skill-defaults` | 基础接口保留；标准 Skill 执行和智能巡检扩展暂缓 |
-| `/opsseek/api/v1/personas`、`/opsseek/api/v1/personas/{id}/versions` | 已实现，Persona 独立管理和版本接口 |
+| `/opsseek/api/v1/experts`、`/opsseek/api/v1/experts/{id}/versions` | 已实现，Expert 独立管理和版本接口 |
 | `/opsseek/api/v1/providers/{id}/test` | Provider 与指定模型的连接测试 |
 
 资源 ID 不代表访问权限。每个读取和写入请求都必须根据资源的实际作用域重新执行授权判断，禁止仅依赖前端或 URL 中的团队、项目参数。

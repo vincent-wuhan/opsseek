@@ -2,13 +2,13 @@
 
 ## 文档状态
 
-资源目录、凭据密文边界、关系约束、默认解析和有限拓扑查询已实现；资源管理控制台、Project/Application 映射、具体资源授权、Kubernetes/Prometheus/Loki Connector 和受控执行记录已实现。Provider、Engine、Skill、Persona 已从通用资源目录中拆分为独立领域对象，边界见[大模型领域对象](llm-domains.md)。Kubernetes Discovery 和受控 Operation 已由 0068 迁移移除。
+资源目录、凭据密文边界、关系约束、默认解析和有限拓扑查询已实现；资源管理控制台、Project/Application 映射、具体资源授权、Kubernetes/Prometheus/Loki Connector 和受控执行记录已实现。Provider、Engine、Skill、Expert 已从通用资源目录中拆分为独立领域对象，边界见[大模型领域对象](llm-domains.md)。Kubernetes Discovery 和受控 Operation 已由 0068 迁移移除。
 
 ## 1. 设计原则
 
 资源的类型和作用域是两个独立维度。例如：
 
-- 独立领域对象通常是平台级，但团队可以维护团队专属 Provider、Engine、Skill 或 Persona，项目也可拥有项目级对象。
+- 独立领域对象通常是平台级，但团队可以维护团队专属 Provider、Engine、Skill 或 Expert，项目也可拥有项目级对象。
 - Kubernetes 集群通常是团队级，但公共基础设施集群可以是平台级，项目独占集群可以是项目级。
 - Redis 通常是团队共享资源，但也可以是平台公共服务或项目独享实例。
 - 可观测平台通常是平台级或团队级，也允许项目拥有独立监控平台。
@@ -82,7 +82,7 @@ resources {
 | 开发交付 | Repository、Artifact |
 | 运维支撑 | NotificationChannel、Runbook |
 
-Kubernetes 的 Namespace 映射为 Project，Deployment、StatefulSet、DaemonSet、Job 和 CronJob 映射为 Application。Pod 副本映射为 Application 内的 Instance；Service、Ingress 和 Endpoint 信息也聚合在 Application 配置中。这些 Kubernetes 对象都不单独登记或维护为资源。Provider、Engine、Skill、Persona 和 LLM 的具体 Model 都不登记为资源；Model 是 Provider 的配置字段，Provider 的连接密文保存在独立 `providers` 表中。资源连接密文直接保存在资源行中，不把 Credential 当作资源登记。
+Kubernetes 的 Namespace 映射为 Project，Deployment、StatefulSet、DaemonSet、Job 和 CronJob 映射为 Application。Pod 副本映射为 Application 内的 Instance；Service、Ingress 和 Endpoint 信息也聚合在 Application 配置中。这些 Kubernetes 对象都不单独登记或维护为资源。Provider、Engine、Skill、Expert 和 LLM 的具体 Model 都不登记为资源；Model 是 Provider 的配置字段，Provider 的连接密文保存在独立 `providers` 表中。资源连接密文直接保存在资源行中，不把 Credential 当作资源登记。
 
 Kubernetes 来源的 Application 在 `kubernetes.workload_kind` 中保留 Deployment、StatefulSet、DaemonSet、Job 或 CronJob 类型。该字段描述来源工作负载，不改变资源类型，也不产生新的权限层级。
 
@@ -162,7 +162,7 @@ resource_relations {
 | `exposes` | Service/Ingress 暴露应用 |
 | `served_by_mcp` | Skill 通过 MCP Server 获取能力 |
 
-创建关系时必须验证目标资源是否处于源资源允许引用的可见链上。Provider、Engine、Skill、Persona 不进入资源关系图；它们通过独立 API、Scope 默认绑定和执行快照引用资源上下文。自动发现的推测关系保存为 `confirmed=false`，并记录来源和置信度。
+创建关系时必须验证目标资源是否处于源资源允许引用的可见链上。Provider、Engine、Skill、Expert 不进入资源关系图；它们通过独立 API、Scope 默认绑定和执行快照引用资源上下文。自动发现的推测关系保存为 `confirmed=false`，并记录来源和置信度。
 
 ## 6. 同名资源和覆盖规则
 
@@ -174,7 +174,7 @@ redis-shared [团队: 支付团队]
 prometheus-main [平台]
 ```
 
-模型与 Skill/Persona 选择遵循显式指定优先，其次才是作用域默认配置：项目默认 > 团队默认 > 平台默认。AI 默认项固定 Scope + 场景标签对应的 Provider，执行时解析并固定模型；Skill 和 Persona 只提供可选 Prompt、工具和契约来源。巡检策略未指定 Persona 时使用内置巡检契约。每次执行再次把最终解析结果写入执行记录，后续默认配置变化不影响历史审计。
+模型与 Skill/Expert 选择遵循显式指定优先，其次才是作用域默认配置：项目默认 > 团队默认 > 平台默认。AI 默认项固定 Scope + 场景标签对应的 Provider，执行时解析并固定模型；Skill 和 Expert 只提供可选 Prompt、工具和契约来源。巡检策略未指定 Expert 时使用内置巡检契约。每次执行再次把最终解析结果写入执行记录，后续默认配置变化不影响历史审计。
 
 ## 7. 主要数据表
 
@@ -190,10 +190,10 @@ providers
 engines
 engine_scope_bindings
 skills
-personas
+experts
 skill_versions
-persona_versions
-inspection_policies (可选 persona_id)
+expert_versions
+inspection_policies (可选 expert_id)
 provider_scope_bindings
 skill_scope_defaults
 scope_defaults（仅保留资源默认项）

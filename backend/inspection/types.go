@@ -30,7 +30,7 @@ type Policy struct {
 	TargetResourceIDs    []string            `json:"target_resource_ids"`
 	TargetApplicationIDs []string            `json:"target_application_ids"`
 	TargetLabels         map[string]string   `json:"target_labels"`
-	PersonaID            string              `json:"persona_id,omitempty"`
+	ExpertID            string              `json:"expert_id,omitempty"`
 	Timeout              time.Duration       `json:"timeout"`
 	TimeoutSeconds       int                 `json:"timeout_seconds"`
 	Retries              int                 `json:"retries"`

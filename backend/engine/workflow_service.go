@@ -124,7 +124,7 @@ func (s *WorkflowService) model(ctx context.Context, run WorkflowRun, node Workf
 		Context:        config.Context,
 		SkillID:        config.SkillID,
 		SkillVersionID: config.SkillVersionID,
-		PersonaID:      config.PersonaID,
+		ExpertID:      config.ExpertID,
 		Requirements:   config.Requirements,
 		Budget:         config.Budget,
 		Stream:         config.Stream,
@@ -185,7 +185,7 @@ type workflowModelConfig struct {
 	Context        ContextRequest `json:"context,omitempty"`
 	SkillID        string         `json:"skill_id,omitempty"`
 	SkillVersionID string         `json:"skill_version_id,omitempty"`
-	PersonaID      string         `json:"persona_id,omitempty"`
+	ExpertID      string         `json:"expert_id,omitempty"`
 	Requirements   Requirements   `json:"requirements,omitempty"`
 	Budget         Budget         `json:"budget,omitempty"`
 	Stream         bool           `json:"stream,omitempty"`

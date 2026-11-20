@@ -12,7 +12,7 @@ import (
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 	"opsseek/backend/notification"
-	"opsseek/backend/persona"
+	"opsseek/backend/expert"
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
 )
@@ -21,8 +21,8 @@ type ResourceReader interface {
 	Get(context.Context, string) (resource.Resource, error)
 }
 
-type PersonaReader interface {
-	GetPersona(context.Context, string) (persona.Persona, error)
+type ExpertReader interface {
+	GetExpert(context.Context, string) (expert.Expert, error)
 }
 
 type Service struct {
@@ -33,7 +33,7 @@ type Service struct {
 		DiagnosticContext(context.Context, string, string) (application.DiagnosticContext, error)
 		DiagnosticCandidates(context.Context, string) ([]application.Application, error)
 	}
-	personas  PersonaReader
+	experts  ExpertReader
 	cipher    secret.Cipher
 	providers notification.ProviderRegistry
 	tester    NotificationTester
@@ -82,10 +82,10 @@ type policyStore interface {
 	ListPolicies(context.Context, string) ([]Policy, error)
 }
 
-func NewService(store policyStore, resources ResourceReader, personas ...PersonaReader) *Service {
+func NewService(store policyStore, resources ResourceReader, experts ...ExpertReader) *Service {
 	service := &Service{store: store, resources: resources, providers: notification.DefaultProviderRegistry(), tester: NotifySender{}}
-	if len(personas) > 0 {
-		service.personas = personas[0]
+	if len(experts) > 0 {
+		service.experts = experts[0]
 	}
 	return service
 }
@@ -128,16 +128,16 @@ func (s *Service) CreatePolicy(ctx context.Context, input Policy, actorID string
 			}
 		}
 	}
-	if policy.PersonaID != "" {
-		if s.personas != nil {
-			item, readErr := s.personas.GetPersona(ctx, policy.PersonaID)
+	if policy.ExpertID != "" {
+		if s.experts != nil {
+			item, readErr := s.experts.GetExpert(ctx, policy.ExpertID)
 			if readErr != nil {
 				return Policy{}, readErr
 			}
 			if !allowsScope(ctx, item.ScopeID) {
 				return Policy{}, authorization.ErrForbidden
 			}
-		} else if err := s.validateResource(ctx, policy.ScopeID, policy.PersonaID, "Persona"); err != nil {
+		} else if err := s.validateResource(ctx, policy.ScopeID, policy.ExpertID, "Expert"); err != nil {
 			return Policy{}, err
 		}
 	}
@@ -479,7 +479,7 @@ func (s *Service) validateResource(ctx context.Context, scopeID, id, kind string
 		return authorization.ErrForbidden
 	}
 	if kind != "" && item.Kind != kind {
-		return invalid("policy Persona is not an Persona resource")
+		return invalid("policy Expert is not an Expert resource")
 	}
 	if filter, ok := authorization.ResourceFilterFromContext(ctx); ok && !filter.Allows(item.ScopeID, item.ID) {
 		return authorization.ErrForbidden

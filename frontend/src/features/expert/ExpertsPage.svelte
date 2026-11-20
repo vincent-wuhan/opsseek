@@ -17,8 +17,8 @@
   } from 'lucide-svelte';
   import {
     api,
-    type PersonaCatalogItem,
-    type PersonaVersion
+    type ExpertCatalogItem,
+    type ExpertVersion
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import SearchInput from '../../components/SearchInput.svelte';
@@ -29,7 +29,7 @@
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import { resourceDomainKinds } from '../../lib/resources';
 
-  export let profiles: PersonaCatalogItem[] = [];
+  export let profiles: ExpertCatalogItem[] = [];
   export let scopeId = '';
   export let scopeName: (id: string) => string;
   export let formatDate: (value: string) => string;
@@ -40,14 +40,14 @@
   let query = '';
   let selectedProfileId = '';
   let selectedVersionId = '';
-  let versions: PersonaVersion[] = [];
+  let versions: ExpertVersion[] = [];
   let profileInstruction = '';
   let profileCapabilities = 'text, tool_calling, stream';
   let profileAllowedTools = '';
   let profileRole = 'worker';
   let profileDomainValue = '';
   let profileTags = '';
-  let profileWorkerPersonaIds: string[] = [];
+  let profileWorkerExpertIds: string[] = [];
   let profileInputSchema = '{"type":"object","additionalProperties":true}';
   let profileOutputSchema = '{"type":"object","additionalProperties":true}';
   let detailTab: 'overview' | 'versions' | 'contract' = 'overview';
@@ -55,19 +55,19 @@
   let busy = false;
   let loading = false;
   let favoriteIds: string[] = [];
-  let personaFilter: 'all' | 'manager' | 'worker' = 'all';
-  let createPersonaOpen = false;
-  let createPersonaBusy = false;
+  let expertFilter: 'all' | 'manager' | 'worker' = 'all';
+  let createExpertOpen = false;
+  let createExpertBusy = false;
   let createIdentifier = '';
   let createName = '';
   let createDescription = '';
   let createTags = '';
   let createRole: 'worker' | 'manager' = 'worker';
   let createDomain = '';
-  let createWorkerPersonaIds: string[] = [];
+  let createWorkerExpertIds: string[] = [];
   let createInstruction = '';
   const domainSuggestions = [...resourceDomainKinds];
-  const personaTagSuggestions = [
+  const expertTagSuggestions = [
     '内置',
     '只读',
     '跨域',
@@ -87,8 +87,8 @@
   );
   $: visibleProfiles = filteredProfiles.filter(
     (profile) =>
-      personaFilter === 'all' ||
-      profileType(profile).toLowerCase() === personaFilter
+      expertFilter === 'all' ||
+      profileType(profile).toLowerCase() === expertFilter
   );
   $: selectedProfile =
     profiles.find((profile) => profile.id === selectedProfileId) ?? null;
@@ -112,7 +112,7 @@
     const value = selectedConfig(key, fallback);
     return Array.isArray(value) ? value.join(', ') : String(value ?? fallback);
   }
-  function profileType(profile: PersonaCatalogItem) {
+  function profileType(profile: ExpertCatalogItem) {
     const role = String(profile.config?.role ?? '').toLowerCase();
     if (role === 'manager') return 'Manager';
     if (role === 'worker') return 'Worker';
@@ -122,34 +122,34 @@
       ? 'Manager'
       : 'Worker';
   }
-  function profileEngine(profile: PersonaCatalogItem) {
+  function profileEngine(profile: ExpertCatalogItem) {
     return String(
       profile.config?.engine ??
         profile.config?.provider ??
         (profileType(profile) === 'Manager' ? 'Anthropic AI SDK' : '默认引擎')
     );
   }
-  function profileDomain(profile: PersonaCatalogItem) {
+  function profileDomain(profile: ExpertCatalogItem) {
     return String(
       profile.config?.domain ??
         profile.config?.resource_kind ??
         (profile.name.replace(/专家|协同|审计|诊断|优化/g, '').trim() || '通用')
     );
   }
-  function profileCapabilitiesText(profile: PersonaCatalogItem) {
+  function profileCapabilitiesText(profile: ExpertCatalogItem) {
     return String(
       profile.config?.capabilities ??
         profile.config?.skills ??
         (profileType(profile) === 'Manager' ? '理解 · 分派 · 汇总' : '资源诊断')
     );
   }
-  function profileDisplayTags(profile: PersonaCatalogItem) {
+  function profileDisplayTags(profile: ExpertCatalogItem) {
     const tags = [...profile.tags];
     if (profile.status === 'active' && !tags.includes('内置'))
       tags.unshift('内置');
     return tags;
   }
-  function profileVersionLabel(profile: PersonaCatalogItem) {
+  function profileVersionLabel(profile: ExpertCatalogItem) {
     const version = profile.config?.version;
     return version === undefined || version === null || version === ''
       ? '版本待定'
@@ -164,7 +164,7 @@
     if (!profileID) return;
     loading = true;
     try {
-      versions = await api.personaVersions(profileID);
+      versions = await api.expertVersions(profileID);
       selectedVersionId =
         versions.find((item) => item.status === 'published')?.id ||
         versions[0]?.id ||
@@ -175,12 +175,12 @@
         editorOpen = false;
       }
     } catch (error) {
-      onError(describeError(error, 'Persona 版本加载失败'));
+      onError(describeError(error, 'Expert 版本加载失败'));
     } finally {
       loading = false;
     }
   }
-  function selectProfile(profile: PersonaCatalogItem) {
+  function selectProfile(profile: ExpertCatalogItem) {
     selectedProfileId = profile.id;
     void loadVersions(profile.id, true);
   }
@@ -188,7 +188,7 @@
     await onReload();
     if (selectedProfileId) await loadVersions();
   }
-  async function openEdit(profile: PersonaCatalogItem) {
+  async function openEdit(profile: ExpertCatalogItem) {
     await loadVersions(profile.id, true);
     resetEditor(versions.find((item) => item.id === selectedVersionId));
     editorOpen = true;
@@ -210,8 +210,8 @@
     );
     profileDomainValue = String(config.domain ?? config.resource_kind ?? '');
     profileTags = selectedProfile?.tags?.join(', ') ?? '';
-    profileWorkerPersonaIds = Array.isArray(config.worker_persona_ids)
-      ? config.worker_persona_ids.map(String)
+    profileWorkerExpertIds = Array.isArray(config.worker_expert_ids)
+      ? config.worker_expert_ids.map(String)
       : [];
     profileInputSchema = JSON.stringify(
       config.input_schema ?? { type: 'object', additionalProperties: true },
@@ -229,13 +229,13 @@
     createName = '';
     createDescription = '';
     createTags = '';
-    createRole = personaFilter === 'manager' ? 'manager' : 'worker';
+    createRole = expertFilter === 'manager' ? 'manager' : 'worker';
     createDomain = '';
-    createWorkerPersonaIds = [];
+    createWorkerExpertIds = [];
     createInstruction = '';
-    createPersonaOpen = true;
+    createExpertOpen = true;
   }
-  async function createPersona() {
+  async function createExpert() {
     if (
       !scopeId ||
       !createIdentifier.trim() ||
@@ -243,7 +243,7 @@
       !createInstruction.trim()
     )
       return;
-    createPersonaBusy = true;
+    createExpertBusy = true;
     onError('');
     try {
       const config = {
@@ -254,13 +254,13 @@
         allowed_tools: [],
         role: createRole,
         domain: createRole === 'worker' ? createDomain.trim() : '',
-        worker_persona_ids:
-          createRole === 'manager' ? createWorkerPersonaIds : [],
+        worker_expert_ids:
+          createRole === 'manager' ? createWorkerExpertIds : [],
         input_schema: { type: 'object', additionalProperties: true },
         output_schema: { type: 'object', additionalProperties: true },
         enabled: true
       };
-      const item = await api.createPersona({
+      const item = await api.createExpert({
         scope_id: scopeId,
         identifier: createIdentifier.trim(),
         name: createName.trim(),
@@ -272,7 +272,7 @@
         config,
         status: 'active'
       });
-      createPersonaOpen = false;
+      createExpertOpen = false;
       await onReload();
       selectedProfileId = item.id;
       await loadVersions(item.id, true);
@@ -280,7 +280,7 @@
     } catch (error) {
       onError(describeError(error, '新增专家失败'));
     } finally {
-      createPersonaBusy = false;
+      createExpertBusy = false;
     }
   }
   function startEdit() {
@@ -308,14 +308,14 @@
             : [],
         role: profileRole,
         domain: profileRole === 'worker' ? profileDomainValue.trim() : '',
-        worker_persona_ids:
-          profileRole === 'manager' ? profileWorkerPersonaIds : [],
+        worker_expert_ids:
+          profileRole === 'manager' ? profileWorkerExpertIds : [],
         input_schema: JSON.parse(profileInputSchema),
         output_schema: JSON.parse(profileOutputSchema),
         enabled: true
       };
       if (selectedProfile) {
-        await api.updatePersona(selectedProfile.id, {
+        await api.updateExpert(selectedProfile.id, {
           description: selectedProfile.description,
           tags: profileTags
             .split(',')
@@ -323,7 +323,7 @@
             .filter(Boolean)
         });
       }
-      const version = await api.createPersonaVersion(selectedProfileId, config);
+      const version = await api.createExpertVersion(selectedProfileId, config);
       selectedVersionId = version.id;
       versions = [version, ...versions];
       editorOpen = false;
@@ -340,11 +340,11 @@
     busy = true;
     onError('');
     try {
-      await api.publishPersonaVersion(selectedProfileId, selectedVersionId);
+      await api.publishExpertVersion(selectedProfileId, selectedVersionId);
       await loadVersions();
-      onNotice('Persona 版本已发布');
+      onNotice('Expert 版本已发布');
     } catch (error) {
-      onError(describeError(error, '发布 Persona 版本失败'));
+      onError(describeError(error, '发布 Expert 版本失败'));
     } finally {
       busy = false;
     }
@@ -357,10 +357,10 @@
   }
 </script>
 
-<section class="persona-page">
-  <header class="persona-page-header">
+<section class="expert-page">
+  <header class="expert-page-header">
     <div>
-      <div class="persona-title">
+      <div class="expert-title">
         <Shield size={21} aria-hidden="true" />
         <h1>专家库</h1>
       </div>
@@ -369,7 +369,7 @@
         Agent 负责拆解与汇总，资源 Agent 执行域内诊断。
       </p>
     </div>
-    <div class="persona-header-actions">
+    <div class="expert-header-actions">
       <button class="secondary" type="button" on:click={refreshProfiles}
         ><RefreshCw size={15} />刷新</button
       ><button class="primary" type="button" on:click={startCreate}
@@ -377,7 +377,7 @@
       >
     </div>
   </header>
-  <div class="persona-toolbar">
+  <div class="expert-toolbar">
     <SearchInput
       bind:value={query}
       width="min(288px, 100%)"
@@ -385,49 +385,49 @@
       placeholder="搜索名称 / 领域 / 提示词"
       ariaLabel="搜索专家"
     />
-    <div class="persona-type-filters" aria-label="专家类型">
+    <div class="expert-type-filters" aria-label="专家类型">
       <button
-        class:active={personaFilter === 'all'}
+        class:active={expertFilter === 'all'}
         type="button"
-        on:click={() => (personaFilter = 'all')}>全部</button
+        on:click={() => (expertFilter = 'all')}>全部</button
       >
       <button
-        class:active={personaFilter === 'manager'}
+        class:active={expertFilter === 'manager'}
         type="button"
-        on:click={() => (personaFilter = 'manager')}>职能专家</button
+        on:click={() => (expertFilter = 'manager')}>职能专家</button
       >
       <button
-        class:active={personaFilter === 'worker'}
+        class:active={expertFilter === 'worker'}
         type="button"
-        on:click={() => (personaFilter = 'worker')}>资源专家</button
+        on:click={() => (expertFilter = 'worker')}>资源专家</button
       >
     </div>
-    <span class="persona-toolbar-count"
+    <span class="expert-toolbar-count"
       >{favoriteIds.length} 个收藏 · {visibleProfiles.length} / {profiles.length}
       个专家</span
     >
   </div>
-  {#if createPersonaOpen}
+  {#if createExpertOpen}
     <ModalDialog
       title="新增专家"
       description="创建一个可用于诊断编排的职能专家或资源专家。"
       confirmLabel="创建"
-      confirmForm="create-persona-form"
-      busy={createPersonaBusy}
+      confirmForm="create-expert-form"
+      busy={createExpertBusy}
       confirmDisabled={!scopeId ||
         !createIdentifier.trim() ||
         !createName.trim() ||
         !createInstruction.trim() ||
         (createRole === 'worker' && !createDomain.trim()) ||
-        (createRole === 'manager' && createWorkerPersonaIds.length === 0)}
-      onCancel={() => (createPersonaOpen = false)}
+        (createRole === 'manager' && createWorkerExpertIds.length === 0)}
+      onCancel={() => (createExpertOpen = false)}
     >
       <form
-        id="create-persona-form"
-        class="persona-editor-form"
-        on:submit|preventDefault={createPersona}
+        id="create-expert-form"
+        class="expert-editor-form"
+        on:submit|preventDefault={createExpert}
       >
-        <div class="persona-editor-grid">
+        <div class="expert-editor-grid">
           <FormField label="唯一标识" required
             ><TextInput
               bind:value={createIdentifier}
@@ -445,7 +445,7 @@
             /></FormField
           >
         </div>
-        <div class="persona-editor-grid">
+        <div class="expert-editor-grid">
           <FormField label="专家职责" required asLabel={false}
             ><DropdownSelect
               bind:value={createRole}
@@ -471,7 +471,7 @@
               /></FormField
             >{:else}<FormField label="可委派资源专家" required asLabel={false}
               ><DropdownSelect
-                bind:value={createWorkerPersonaIds}
+                bind:value={createWorkerExpertIds}
                 options={profiles
                   .filter(
                     (profile) =>
@@ -496,7 +496,7 @@
             bind:value={createTags}
             tagged
             tagSeparators={[',']}
-            suggestions={personaTagSuggestions}
+            suggestions={expertTagSuggestions}
             placeholder="选择或输入标签，回车确认"
             ariaLabel="专家标签"
           /></FormField
@@ -519,17 +519,17 @@
       </form>
     </ModalDialog>
   {/if}
-  {#if visibleProfiles.length === 0}<div class="persona-empty panel">
+  {#if visibleProfiles.length === 0}<div class="expert-empty panel">
       <Bot size={28} /><strong>没有匹配的专家</strong><span
         >请调整搜索条件，或选择一个已有专家创建版本。</span
       >
     </div>{/if}
-  {#if visibleProfiles.length > 0}<div class="persona-card-grid">
+  {#if visibleProfiles.length > 0}<div class="expert-card-grid">
       {#each visibleProfiles as profile}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions a11y_no_noninteractive_element_to_interactive_role -->
         <article
           class:selected={selectedProfileId === profile.id}
-          class="persona-card persona-band-card"
+          class="expert-card expert-band-card"
           on:click={() => selectProfile(profile)}
           role="button"
           tabindex="0"
@@ -537,17 +537,17 @@
             (event.key === 'Enter' || event.key === ' ') &&
             selectProfile(profile)}
         >
-          <div class="persona-card-band">
-            <div class="persona-card-band-main">
+          <div class="expert-card-band">
+            <div class="expert-card-band-main">
               <Bot size={16} aria-hidden="true" />
-              <div class="persona-card-name">
+              <div class="expert-card-name">
                 <h2>{profile.name}</h2>
                 <small>{profile.identifier}</small>
               </div>
             </div>
-            <div class="persona-card-band-meta">
+            <div class="expert-card-band-meta">
               <span
-                class={`persona-card-type ${profileType(profile).toLowerCase()}`}
+                class={`expert-card-type ${profileType(profile).toLowerCase()}`}
                 >{profileType(profile) === 'Manager'
                   ? '职能专家'
                   : '资源专家'}</span
@@ -566,30 +566,30 @@
               >
             </div>
           </div>
-          <div class="persona-card-body">
-            <div class="persona-card-domain">
+          <div class="expert-card-body">
+            <div class="expert-card-domain">
               <span>资源领域</span><strong>{profileDomain(profile)}</strong>
             </div>
             <TagList
               tags={profileDisplayTags(profile)}
-              className="persona-card-tags"
+              className="expert-card-tags"
               ariaLabel="专家标签"
               maxItems={4}
             />
-            <p class="persona-card-description">
+            <p class="expert-card-description">
               {profile.description ||
                 (profileType(profile) === 'Manager'
                   ? '负责拆解问题、委派资源专家并汇总诊断结论。'
                   : '负责指定资源领域的只读诊断与证据分析。')}
             </p>
           </div>
-          <div class="persona-card-footer">
-            <div class="persona-card-status">
+          <div class="expert-card-footer">
+            <div class="expert-card-status">
               <span class:active={profile.status === 'active'}
                 >{profile.status === 'active' ? '已启用' : profile.status}</span
               ><small>{profileVersionLabel(profile)}</small>
             </div>
-            <div class="persona-card-actions">
+            <div class="expert-card-actions">
               <button
                 class="primary"
                 type="button"
@@ -606,10 +606,10 @@
           </div>
         </article>{/each}
     </div>{/if}
-  {#if selectedProfile}<aside class="persona-detail-panel panel">
-      <div class="persona-detail-header">
+  {#if selectedProfile}<aside class="expert-detail-panel panel">
+      <div class="expert-detail-header">
         <div>
-          <p class="eyebrow">PERSONA PROFILE</p>
+          <p class="eyebrow">EXPERT PROFILE</p>
           <h2>{selectedProfile.name}</h2>
           <small
             >{profileType(selectedProfile)} · {scopeName(
@@ -624,8 +624,8 @@
           on:click={closeDetail}><X size={17} /></button
         >
       </div>
-      <div class="persona-detail-meta">
-        <span class="persona-built-in"
+      <div class="expert-detail-meta">
+        <span class="expert-built-in"
           >{selectedProfile.status === 'active'
             ? '内置'
             : selectedProfile.status}</span
@@ -634,9 +634,9 @@
         >
       </div>
       <Tabs
-        className="persona-detail-tabs"
+        className="expert-detail-tabs"
         value={detailTab}
-        ariaLabel="Persona 详情"
+        ariaLabel="Expert 详情"
         items={[
           { value: 'overview', label: '概览' },
           { value: 'contract', label: '配置契约' },
@@ -644,26 +644,26 @@
         ]}
         onChange={(value) => (detailTab = value as typeof detailTab)}
       />
-      <div class="persona-detail-scroll">
-        {#if loading}<div class="persona-detail-empty">
+      <div class="expert-detail-scroll">
+        {#if loading}<div class="expert-detail-empty">
             正在加载版本...
           </div>{:else if detailTab === 'overview'}<section
-            class="persona-detail-section"
+            class="expert-detail-section"
           >
             <h3>说明</h3>
             <p>{selectedProfile.description || '暂无专家说明。'}</p>
           </section>
-          <section class="persona-detail-section">
+          <section class="expert-detail-section">
             <h3>专家能力</h3>
-            <div class="persona-detail-chips">
+            <div class="expert-detail-chips">
               <span>{profileType(selectedProfile)}</span><span
                 >{profileDomain(selectedProfile)}</span
               ><span>{profileCapabilitiesText(selectedProfile)}</span>
             </div>
           </section>
-          <section class="persona-detail-section">
+          <section class="expert-detail-section">
             <h3>当前版本</h3>
-            <div class="persona-version-summary">
+            <div class="expert-version-summary">
               <strong
                 >{selectedVersion
                   ? `v${selectedVersion.version}`
@@ -682,7 +682,7 @@
                 : '请在右下角创建第一个版本。'}
             </p>
           </section>{:else if detailTab === 'contract'}<section
-            class="persona-detail-section"
+            class="expert-detail-section"
           >
             <h3>模型能力</h3>
             <pre>{JSON.stringify(
@@ -693,7 +693,7 @@
                 2
               )}</pre>
           </section>
-          <section class="persona-detail-section">
+          <section class="expert-detail-section">
             <h3>允许工具</h3>
             <pre>{JSON.stringify(
                 selectedVersion?.config.allowed_tools ??
@@ -702,8 +702,8 @@
                 null,
                 2
               )}</pre>
-          </section>{:else}<section class="persona-detail-section">
-            <div class="persona-version-list">
+          </section>{:else}<section class="expert-detail-section">
+            <div class="expert-version-list">
               {#each versions as version}<button
                   class:selected={version.id === selectedVersionId}
                   on:click={() => (selectedVersionId = version.id)}
@@ -720,7 +720,7 @@
             </div>
           </section>{/if}
       </div>
-      <FormActions className="persona-detail-footer">
+      <FormActions className="expert-detail-footer">
         <button
           class="secondary"
           type="button"
@@ -737,14 +737,14 @@
           title="新增专家版本"
           description={`为“${selectedProfile.name}”创建新的专家版本草稿。`}
           confirmLabel="创建"
-          confirmForm="persona-version-form"
+          confirmForm="expert-version-form"
           {busy}
           confirmDisabled={!selectedProfileId}
           onCancel={() => (editorOpen = false)}
         >
           <form
-            id="persona-version-form"
-            class="persona-editor-form"
+            id="expert-version-form"
+            class="expert-editor-form"
             on:submit|preventDefault={createVersion}
           >
             <FormField label="专家指令" required
@@ -755,7 +755,7 @@
                 placeholder="描述诊断范围、判断原则和输出要求"
               /></FormField
             >
-            <div class="persona-editor-grid">
+            <div class="expert-editor-grid">
               <FormField label="模型能力"
                 ><TextInput
                   bind:value={profileCapabilities}
@@ -770,7 +770,7 @@
                   /></FormField
                 >{/if}
             </div>
-            <div class="persona-editor-grid">
+            <div class="expert-editor-grid">
               <FormField label="专家职责" asLabel={false}
                 ><DropdownSelect
                   bind:value={profileRole}
@@ -799,7 +799,7 @@
                   required
                   asLabel={false}
                   ><DropdownSelect
-                    bind:value={profileWorkerPersonaIds}
+                    bind:value={profileWorkerExpertIds}
                     options={profiles
                       .filter(
                         (profile) =>
@@ -828,12 +828,12 @@
                 bind:value={profileTags}
                 tagged
                 tagSeparators={[',']}
-                suggestions={personaTagSuggestions}
+                suggestions={expertTagSuggestions}
                 placeholder="选择或输入标签，回车确认"
                 ariaLabel="专家标签"
               /></FormField
             >
-            <div class="persona-editor-grid">
+            <div class="expert-editor-grid">
               <FormField label="输入 Schema"
                 ><TextArea
                   bind:value={profileInputSchema}

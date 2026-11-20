@@ -62,7 +62,7 @@
   import TooltipPortal from './components/TooltipPortal.svelte';
   import DiagnosisPage from './features/diagnosis/DiagnosisPage.svelte';
   import LLMPage from './features/llm/LLMPage.svelte';
-  import PersonasPage from './features/persona/PersonasPage.svelte';
+  import ExpertsPage from './features/expert/ExpertsPage.svelte';
   import SkillRegistryPage from './features/skill/SkillRegistryPage.svelte';
   import ProfilePage from './features/profile/ProfilePage.svelte';
   import AuthGate from './features/auth/AuthGate.svelte';
@@ -90,9 +90,9 @@
     type RoleDefinition,
     type Team,
     type SkillVersion,
-    type PersonaVersion,
+    type ExpertVersion,
     type SkillCatalogItem,
-    type PersonaCatalogItem,
+    type ExpertCatalogItem,
     type User,
     type UserPreferences,
     type Provider
@@ -109,7 +109,7 @@
     | 'resource'
     | 'llm'
     | 'skill'
-    | 'persona'
+    | 'expert'
     | 'diagnosis'
     | 'inspection'
     | 'notification'
@@ -134,7 +134,7 @@
   let mockErrorBusy = false;
   let providers: Provider[] = [];
   let skills: SkillCatalogItem[] = [];
-  let personas: PersonaCatalogItem[] = [];
+  let experts: ExpertCatalogItem[] = [];
   let catalogScopeID = '';
   let activeMessage = '';
   let activeMessageTone: 'success' | 'error' = 'success';
@@ -407,12 +407,12 @@
       selectedScopeId = initialSelection.scopeId;
       const providerResult = await api.providers(selectedScopeId);
       providers = providerResult.items;
-      const [skillResult, personaResult] = await Promise.all([
+      const [skillResult, expertResult] = await Promise.all([
         api.skills(selectedScopeId),
-        api.personas(selectedScopeId)
+        api.experts(selectedScopeId)
       ]);
       skills = skillResult.items;
-      personas = personaResult.items;
+      experts = expertResult.items;
       catalogScopeID = selectedScopeId;
     } catch (error) {
       errorMessage = describeError(error, '工作区数据加载失败');
@@ -425,15 +425,15 @@
 
   async function loadDomainCatalogs(scopeID: string) {
     try {
-      const [providerResult, skillResult, personaResult] = await Promise.all([
+      const [providerResult, skillResult, expertResult] = await Promise.all([
         api.providers(scopeID),
         api.skills(scopeID),
-        api.personas(scopeID)
+        api.experts(scopeID)
       ]);
       if (selectedScopeId !== scopeID) return;
       providers = providerResult.items;
       skills = skillResult.items;
-      personas = personaResult.items;
+      experts = expertResult.items;
       catalogScopeID = scopeID;
     } catch (error) {
       errorMessage = describeError(error, '大模型与技能目录加载失败');
@@ -938,9 +938,9 @@
         >
         <button
           aria-label="专家"
-          class:active={view === 'persona'}
+          class:active={view === 'expert'}
           class="nav-item"
-          on:click={() => chooseView('persona')}
+          on:click={() => chooseView('expert')}
           data-tooltip={sidebarCompact ? '专家' : undefined}
           ><UserRoundCog size={18} strokeWidth={1.8} aria-hidden="true" /><span
             class="nav-item-label">专家</span
@@ -1085,7 +1085,7 @@
           scopeId={selectedScopeId}
           {providers}
           {skills}
-          {personas}
+          {experts}
           organizationTeamCount={overviewTeamCount}
           organizationMemberCount={overviewMemberCount}
           {resourceSchemaName}
@@ -1314,7 +1314,7 @@
         <InspectionPage
           scopeId={selectedScopeId}
           {executableTargets}
-          {personas}
+          {experts}
           {scopeName}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
@@ -1354,12 +1354,12 @@
           {scopeName}
           {scopeType}
           {skills}
-          {personas}
+          {experts}
           currentUserId={currentUser?.id ?? ''}
         />
-      {:else if view === 'persona'}
-        <PersonasPage
-          profiles={personas}
+      {:else if view === 'expert'}
+        <ExpertsPage
+          profiles={experts}
           scopeId={selectedScopeId}
           {scopeName}
           {formatDate}

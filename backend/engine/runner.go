@@ -340,8 +340,8 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 	if request.Requirements.StructuredOut {
 		requiredCapabilities = append(requiredCapabilities, "structured_output")
 	}
-	if request.ResolvedPersona != nil {
-		requiredCapabilities = append(requiredCapabilities, request.ResolvedPersona.Capabilities...)
+	if request.ResolvedExpert != nil {
+		requiredCapabilities = append(requiredCapabilities, request.ResolvedExpert.Capabilities...)
 	}
 	if missing := missingCapabilities(modelResult.Capabilities, requiredCapabilities); len(missing) > 0 {
 		return Result{}, fmt.Errorf("selected model lacks capabilities: %s", strings.Join(missing, ", "))
@@ -349,8 +349,8 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 
 	instruction := request.Instruction
 	if strings.TrimSpace(instruction) == "" {
-		if request.ResolvedPersona != nil && strings.TrimSpace(request.ResolvedPersona.Instruction) != "" {
-			instruction = request.ResolvedPersona.Instruction
+		if request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
+			instruction = request.ResolvedExpert.Instruction
 		} else {
 			instruction = "你是一个受控的 OpsSeek AI 助手。只基于授权上下文回答问题，不执行未授权的写操作。"
 		}
@@ -359,7 +359,7 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 	instruction = strings.TrimSpace(instruction) + `
 
 		执行约束：根据任务逐步调查；仅在有助于用户理解进展时，用自然、简短的语言说明核验目的、需要获取的信息或新观察，不播报工具名、参数名或“已确认需要调用”等执行术语，不展示隐藏推理。只调用当前轮函数定义中明确提供、当前所需且已授权的工具；系统管理计划和进度，不存在可调用的计划更新工具，也不得猜测或杜撰工具名。依据工具结果决定后续步骤；互不依赖的调用可并行，存在依赖的调用应等待前序结果。错误、无结果或部分结果应如实处理，不得臆造结论，也不得暴露隐藏思维链、凭据或敏感 Prompt。`
-	if len(request.OutputSchema) > 0 || request.ResolvedPersona != nil && len(request.ResolvedPersona.OutputSchema) > 0 {
+	if len(request.OutputSchema) > 0 || request.ResolvedExpert != nil && len(request.ResolvedExpert.OutputSchema) > 0 {
 		instruction += "\n\n输出格式约束：本轮要求机器可读的结构化输出。最终输出必须是符合指定 Schema 的完整 JSON 对象，不得添加 Markdown、代码围栏或说明文字。"
 	}
 	prompt, err := executionPrompt(request)
@@ -374,9 +374,9 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 		if err := validateJSON(request.InputSchema, encodedInput); err != nil {
 			return Result{}, fmt.Errorf("validate execution plan input: %w", err)
 		}
-	} else if request.ResolvedPersona != nil && len(request.ResolvedPersona.InputSchema) > 0 {
-		if err := validateJSON(request.ResolvedPersona.InputSchema, encodedInput); err != nil {
-			return Result{}, fmt.Errorf("validate Persona input: %w", err)
+	} else if request.ResolvedExpert != nil && len(request.ResolvedExpert.InputSchema) > 0 {
+		if err := validateJSON(request.ResolvedExpert.InputSchema, encodedInput); err != nil {
+			return Result{}, fmt.Errorf("validate Expert input: %w", err)
 		}
 	}
 
@@ -926,8 +926,8 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 		return partialResult(StatusFailed, "output_budget", "output budget exceeded"), errors.New("output budget exceeded")
 	}
 	outputSchema := request.OutputSchema
-	if len(outputSchema) == 0 && request.ResolvedPersona != nil {
-		outputSchema = request.ResolvedPersona.OutputSchema
+	if len(outputSchema) == 0 && request.ResolvedExpert != nil {
+		outputSchema = request.ResolvedExpert.OutputSchema
 	}
 	if len(outputSchema) > 0 {
 		if err := validateJSON(outputSchema, []byte(text)); err != nil {
@@ -1005,7 +1005,7 @@ func (r *AgentRunner) agentTools(ctx context.Context, request Request, calls, it
 			if definition.Name == "" || definition.ResourceID == "" {
 				continue
 			}
-			if !agentToolAllowed(request.ResolvedPersona, request.AllowedTools, request.RestrictTools, definition.Name) {
+			if !agentToolAllowed(request.ResolvedExpert, request.AllowedTools, request.RestrictTools, definition.Name) {
 				continue
 			}
 			var inputSchema *adkjsonschema.Schema
@@ -1284,7 +1284,7 @@ func emitModelResumed(sink EventSink, executionID string, iteration int, observa
 	_ = sink(Event{ExecutionID: executionID, Type: "model.resumed", Status: StatusRunning, Payload: payload})
 }
 
-func agentToolAllowed(profile *Persona, declared []string, restricted bool, name string) bool {
+func agentToolAllowed(profile *Expert, declared []string, restricted bool, name string) bool {
 	if len(declared) > 0 {
 		allowed := false
 		for _, item := range declared {

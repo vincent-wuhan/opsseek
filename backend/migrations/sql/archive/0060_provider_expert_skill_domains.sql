@@ -1,4 +1,4 @@
--- Separate LLM providers, personas and skills from the generic resource catalog.
+-- Separate LLM providers, experts and skills from the generic resource catalog.
 -- Existing UUIDs are deliberately retained so historical executions and links
 -- remain addressable during the transition. Resource rows are kept for the
 -- compatibility resource view until the dedicated pages are fully deployed.
@@ -25,7 +25,7 @@ SELECT id, tenant_id, scope_id, name, config, status, credential_ciphertext, cre
   FROM resources WHERE kind = 'AIProvider'
 ON CONFLICT (id) DO NOTHING;
 
-CREATE TABLE personas (
+CREATE TABLE experts (
     id uuid PRIMARY KEY,
     tenant_id text NOT NULL DEFAULT 'default',
     scope_id uuid NOT NULL REFERENCES scopes(id),
@@ -37,10 +37,10 @@ CREATE TABLE personas (
     updated_at timestamptz NOT NULL DEFAULT now(),
     deleted_at timestamptz
 );
-CREATE INDEX personas_scope_idx ON personas(scope_id) WHERE deleted_at IS NULL;
-CREATE UNIQUE INDEX personas_scope_name_unique ON personas(scope_id, lower(name)) WHERE deleted_at IS NULL;
+CREATE INDEX experts_scope_idx ON experts(scope_id) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX experts_scope_name_unique ON experts(scope_id, lower(name)) WHERE deleted_at IS NULL;
 
-INSERT INTO personas (id, tenant_id, scope_id, name, description, config, status, created_at, updated_at, deleted_at)
+INSERT INTO experts (id, tenant_id, scope_id, name, description, config, status, created_at, updated_at, deleted_at)
 SELECT id, tenant_id, scope_id, name, COALESCE(config->>'description', ''), config, status, created_at, updated_at, deleted_at
   FROM resources WHERE kind = 'AgentProfile'
 ON CONFLICT (id) DO NOTHING;
@@ -113,20 +113,20 @@ ALTER TABLE skill_scope_defaults RENAME COLUMN skill_resource_id TO skill_id;
 ALTER TABLE skill_scope_defaults DROP CONSTRAINT IF EXISTS skill_scope_defaults_skill_resource_id_fkey;
 ALTER TABLE skill_scope_defaults ADD CONSTRAINT skill_scope_defaults_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE RESTRICT;
 
-ALTER TABLE agent_profile_versions RENAME TO persona_versions;
-ALTER TABLE persona_versions RENAME COLUMN agent_profile_resource_id TO persona_id;
-ALTER TABLE persona_versions DROP CONSTRAINT IF EXISTS agent_profile_versions_agent_profile_resource_id_fkey;
-ALTER TABLE persona_versions ADD CONSTRAINT persona_versions_persona_id_fkey FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE RESTRICT;
-ALTER INDEX agent_profile_versions_profile_idx RENAME TO persona_versions_persona_idx;
-ALTER INDEX agent_profile_versions_published_idx RENAME TO persona_versions_published_idx;
+ALTER TABLE agent_profile_versions RENAME TO expert_versions;
+ALTER TABLE expert_versions RENAME COLUMN agent_profile_resource_id TO expert_id;
+ALTER TABLE expert_versions DROP CONSTRAINT IF EXISTS agent_profile_versions_agent_profile_resource_id_fkey;
+ALTER TABLE expert_versions ADD CONSTRAINT expert_versions_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE RESTRICT;
+ALTER INDEX agent_profile_versions_profile_idx RENAME TO expert_versions_expert_idx;
+ALTER INDEX agent_profile_versions_published_idx RENAME TO expert_versions_published_idx;
 
 ALTER TABLE diagnosis_sessions RENAME COLUMN provider_resource_id TO provider_id;
 ALTER TABLE diagnosis_sessions DROP CONSTRAINT IF EXISTS diagnosis_sessions_provider_resource_id_fkey;
 ALTER TABLE diagnosis_sessions ADD CONSTRAINT diagnosis_sessions_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES providers(id) ON DELETE SET NULL;
 
-ALTER TABLE inspection_policies RENAME COLUMN agent_profile_resource_id TO persona_id;
+ALTER TABLE inspection_policies RENAME COLUMN agent_profile_resource_id TO expert_id;
 ALTER TABLE inspection_policies DROP CONSTRAINT IF EXISTS inspection_policies_agent_profile_resource_id_fkey;
-ALTER TABLE inspection_policies ADD CONSTRAINT inspection_policies_persona_id_fkey FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE SET NULL;
+ALTER TABLE inspection_policies ADD CONSTRAINT inspection_policies_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE SET NULL;
 
 INSERT INTO role_permissions (role_id, permission)
 SELECT roles.id, permissions.permission
@@ -134,25 +134,25 @@ SELECT roles.id, permissions.permission
   JOIN (VALUES
     ('PlatformAdmin', 'provider:read'), ('PlatformAdmin', 'provider:manage'), ('PlatformAdmin', 'provider:use'),
     ('PlatformAdmin', 'skill:read'), ('PlatformAdmin', 'skill:manage'), ('PlatformAdmin', 'skill:execute'),
-    ('PlatformAdmin', 'persona:read'), ('PlatformAdmin', 'persona:manage'), ('PlatformAdmin', 'persona:use'),
+    ('PlatformAdmin', 'expert:read'), ('PlatformAdmin', 'expert:manage'), ('PlatformAdmin', 'expert:use'),
     ('PlatformOperator', 'provider:read'), ('PlatformOperator', 'provider:use'),
     ('PlatformOperator', 'skill:read'), ('PlatformOperator', 'skill:execute'),
-    ('PlatformOperator', 'persona:read'), ('PlatformOperator', 'persona:use'),
-    ('PlatformViewer', 'provider:read'), ('PlatformViewer', 'skill:read'), ('PlatformViewer', 'persona:read'),
+    ('PlatformOperator', 'expert:read'), ('PlatformOperator', 'expert:use'),
+    ('PlatformViewer', 'provider:read'), ('PlatformViewer', 'skill:read'), ('PlatformViewer', 'expert:read'),
     ('TeamAdmin', 'provider:read'), ('TeamAdmin', 'provider:manage'), ('TeamAdmin', 'provider:use'),
     ('TeamAdmin', 'skill:read'), ('TeamAdmin', 'skill:manage'), ('TeamAdmin', 'skill:execute'),
-    ('TeamAdmin', 'persona:read'), ('TeamAdmin', 'persona:manage'), ('TeamAdmin', 'persona:use'),
+    ('TeamAdmin', 'expert:read'), ('TeamAdmin', 'expert:manage'), ('TeamAdmin', 'expert:use'),
     ('TeamOperator', 'provider:read'), ('TeamOperator', 'provider:use'),
     ('TeamOperator', 'skill:read'), ('TeamOperator', 'skill:execute'),
-    ('TeamOperator', 'persona:read'), ('TeamOperator', 'persona:use'),
-    ('TeamViewer', 'provider:read'), ('TeamViewer', 'skill:read'), ('TeamViewer', 'persona:read'),
+    ('TeamOperator', 'expert:read'), ('TeamOperator', 'expert:use'),
+    ('TeamViewer', 'provider:read'), ('TeamViewer', 'skill:read'), ('TeamViewer', 'expert:read'),
     ('ProjectAdmin', 'provider:read'), ('ProjectAdmin', 'provider:manage'), ('ProjectAdmin', 'provider:use'),
     ('ProjectAdmin', 'skill:read'), ('ProjectAdmin', 'skill:manage'), ('ProjectAdmin', 'skill:execute'),
-    ('ProjectAdmin', 'persona:read'), ('ProjectAdmin', 'persona:manage'), ('ProjectAdmin', 'persona:use'),
+    ('ProjectAdmin', 'expert:read'), ('ProjectAdmin', 'expert:manage'), ('ProjectAdmin', 'expert:use'),
     ('ProjectOperator', 'provider:read'), ('ProjectOperator', 'provider:use'),
     ('ProjectOperator', 'skill:read'), ('ProjectOperator', 'skill:execute'),
-    ('ProjectOperator', 'persona:read'), ('ProjectOperator', 'persona:use'),
-    ('ProjectViewer', 'provider:read'), ('ProjectViewer', 'skill:read'), ('ProjectViewer', 'persona:read')
+    ('ProjectOperator', 'expert:read'), ('ProjectOperator', 'expert:use'),
+    ('ProjectViewer', 'provider:read'), ('ProjectViewer', 'skill:read'), ('ProjectViewer', 'expert:read')
   ) AS permissions(role_name, permission) ON permissions.role_name = roles.name
 ON CONFLICT DO NOTHING;
 
@@ -176,8 +176,8 @@ FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 CREATE TRIGGER providers_authorization_revision
 AFTER INSERT OR UPDATE OR DELETE ON providers
 FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
-CREATE TRIGGER personas_authorization_revision
-AFTER INSERT OR UPDATE OR DELETE ON personas
+CREATE TRIGGER experts_authorization_revision
+AFTER INSERT OR UPDATE OR DELETE ON experts
 FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 CREATE TRIGGER skills_authorization_revision
 AFTER INSERT OR UPDATE OR DELETE ON skills

@@ -386,7 +386,7 @@ export interface SkillCatalogItem {
   status: string;
 }
 
-export interface PersonaCatalogItem {
+export interface ExpertCatalogItem {
   id: string;
   scope_id: string;
   identifier: string;
@@ -419,9 +419,9 @@ export interface SkillVersion {
   published_at?: string;
 }
 
-export interface PersonaVersion {
+export interface ExpertVersion {
   id: string;
-  persona_id: string;
+  expert_id: string;
   version: number;
   config: Record<string, unknown>;
   status: string;
@@ -439,7 +439,7 @@ export interface InspectionPolicy {
   target_resource_ids: string[];
   target_application_ids: string[];
   target_labels: Record<string, string>;
-  persona_id?: string;
+  expert_id?: string;
   timeout: number;
   timeout_seconds?: number;
   retries: number;
@@ -641,7 +641,7 @@ export interface DiagnosisMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   skill_id?: string;
-  persona_id?: string;
+  expert_id?: string;
   links?: string[];
   attachments?: DiagnosisAttachment[];
   created_at: string;
@@ -1432,11 +1432,11 @@ export const api = {
     request<{ items: SkillCatalogItem[] }>(
       `api/v1/skills?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  personas: (scopeId: string) =>
-    request<{ items: PersonaCatalogItem[] }>(
-      `api/v1/personas?scope_id=${encodeURIComponent(scopeId)}`
+  experts: (scopeId: string) =>
+    request<{ items: ExpertCatalogItem[] }>(
+      `api/v1/experts?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  createPersona: (body: {
+  createExpert: (body: {
     scope_id: string;
     identifier: string;
     name: string;
@@ -1444,33 +1444,33 @@ export const api = {
     tags?: string[];
     config: Record<string, unknown>;
     status?: string;
-  }) => request<PersonaCatalogItem>('api/v1/personas', json(body)),
-  updatePersona: (
-    personaId: string,
+  }) => request<ExpertCatalogItem>('api/v1/experts', json(body)),
+  updateExpert: (
+    expertId: string,
     body: { description?: string; tags?: string[] }
   ) =>
-    request<PersonaCatalogItem>(
-      `api/v1/personas/${encodeURIComponent(personaId)}`,
+    request<ExpertCatalogItem>(
+      `api/v1/experts/${encodeURIComponent(expertId)}`,
       {
         ...json(body),
         method: 'PATCH'
       }
     ),
-  personaVersions: (personaId: string) =>
-    request<PersonaVersion[]>(`api/v1/personas/${personaId}/versions`),
-  createPersonaVersion: (personaId: string, config: Record<string, unknown>) =>
-    request<PersonaVersion>(
-      `api/v1/personas/${personaId}/versions`,
+  expertVersions: (expertId: string) =>
+    request<ExpertVersion[]>(`api/v1/experts/${expertId}/versions`),
+  createExpertVersion: (expertId: string, config: Record<string, unknown>) =>
+    request<ExpertVersion>(
+      `api/v1/experts/${expertId}/versions`,
       json({ config })
     ),
-  publishPersonaVersion: (personaId: string, versionId: string) =>
-    request<PersonaVersion>(
-      `api/v1/personas/${personaId}/versions/${versionId}/publish`,
+  publishExpertVersion: (expertId: string, versionId: string) =>
+    request<ExpertVersion>(
+      `api/v1/experts/${expertId}/versions/${versionId}/publish`,
       { method: 'POST' }
     ),
-  disablePersonaVersion: (personaId: string, versionId: string) =>
-    request<PersonaVersion>(
-      `api/v1/personas/${personaId}/versions/${versionId}/disable`,
+  disableExpertVersion: (expertId: string, versionId: string) =>
+    request<ExpertVersion>(
+      `api/v1/experts/${expertId}/versions/${versionId}/disable`,
       { method: 'POST' }
     ),
   setSkillDefault: (body: {
@@ -1494,7 +1494,7 @@ export const api = {
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
-    persona_id?: string;
+    expert_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -1525,7 +1525,7 @@ export const api = {
     body: {
       content: string;
       skill_id?: string;
-      persona_id?: string;
+      expert_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }

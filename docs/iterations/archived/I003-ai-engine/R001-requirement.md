@@ -15,14 +15,14 @@
 |---|---|---|---|
 | T01 | Engine 统一执行内核 | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T02 | 上下文工具层 | 已完成 | 用户确认陆续完成；本轮未重验 |
-| T03 | Skill 与 Persona | 已完成 | 用户确认陆续完成；本轮未重验 |
+| T03 | Skill 与 Expert | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T04 | 流式事件与工具调用审计 | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T05 | 知识库与工作流编排 | 已完成 | 用户确认陆续完成；本轮未重验 |
 | T06 | AI 诊断页面接入 Engine | 已完成 | 用户确认陆续完成；本轮未重验 |
 
 ## 归档前记录（历史，非当前状态）
 
-> 历史说明：本文件记录 I003 的历史需求。当前代码和领域模型以 `Engine`、`Persona`、`Provider` 和 `Skill` 的独立实现为准；历史迁移名、旧包名和验收证据只用于追溯，不代表当前 API 或数据模型。
+> 历史说明：本文件记录 I003 的历史需求。当前代码和领域模型以 `Engine`、`Expert`、`Provider` 和 `Skill` 的独立实现为准；历史迁移名、旧包名和验收证据只用于追溯，不代表当前 API 或数据模型。
 
 **迭代：** I003-ai-engine
 **归档前需求状态：** 已完成
@@ -47,7 +47,7 @@
 - 指定 Skill、专家 Agent、知识库和工作流；
 - 工具调用过程、输入输出、错误和证据的可追溯记录；
 - 权限、预算、取消、超时、失败恢复和敏感信息保护；
-- 将 Skill 作为可选的 Prompt/工具/契约适配器接入 Engine；Diagnosis、Inspection 和 Workflow 直接使用统一 Agent Runtime。巡检策略不强制绑定 Skill，可选绑定 Persona。
+- 将 Skill 作为可选的 Prompt/工具/契约适配器接入 Engine；Diagnosis、Inspection 和 Workflow 直接使用统一 Agent Runtime。巡检策略不强制绑定 Skill，可选绑定 Expert。
 - AI 诊断页面可选择具备诊断能力的 Provider 和模型，并通过 Engine 完成实际故障诊断。
 - 诊断页面展示执行状态、受控工具动作、证据链、模型错误原因和中断状态。
 
@@ -124,7 +124,7 @@
 |---|---|---|---|---|
 | T01 | Engine 统一执行内核 | Request、Result、Event、Profile、预算、取消和统一 Runtime | 无 | 已完成 |
 | T02 | 上下文工具层 | Context Resolver、Tool Registry、Policy Gateway、Connector/MCP 工具 | T01 | 已完成 |
-| T03 | Skill 与 Persona | Skill 版本、专家 Persona、组合 Prompt 和契约校验 | T01-T02 | 已完成 |
+| T03 | Skill 与 Expert | Skill 版本、专家 Expert、组合 Prompt 和契约校验 | T01-T02 | 已完成 |
 | T04 | 流式事件与工具调用审计 | 事件持久化、SSE 续读、Tool Call 脱敏审计 | T01-T03 | 已完成 |
 | T05 | 知识库与工作流编排 | 知识检索、引用、持久化 DAG、审批和恢复 | T01-T04 | 已完成 |
 | T06 | AI 诊断页面接入 Engine | Provider/模型选择、真实诊断执行、流式状态和证据展示 | T01-T04 | 已完成 |

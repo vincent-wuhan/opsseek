@@ -11,7 +11,7 @@
 
 ## 归档前记录（历史，非当前状态）
 
-> 历史验收说明：本报告记录 I003 实施期间的验证证据。当前实现已将运行时迁移到 `backend/engine`，Provider、Skill、Persona 已是独立领域对象；文中保留的历史迁移名仅用于追溯，不代表当前数据库或 API 仍使用旧 Resource 方案。
+> 历史验收说明：本报告记录 I003 实施期间的验证证据。当前实现已将运行时迁移到 `backend/engine`，Provider、Skill、Expert 已是独立领域对象；文中保留的历史迁移名仅用于追溯，不代表当前数据库或 API 仍使用旧 Resource 方案。
 
 **迭代：** I003-ai-engine
 **需求：** R001 Engine 执行框架设计与实现
@@ -26,7 +26,7 @@
 - 诊断页面按当前 Scope 调用 `GET /api/v1/providers/available?purpose=diagnosis`，只展示具备诊断所需能力的 Provider 和模型；接口失败时明确显示错误，不绕过能力筛选读取资源目录。
 - 选择的 `provider_id` 和 `model_name` 会随诊断会话创建请求提交；后端诊断编排固定使用该 Provider/模型。
 - 未指定持久化 Skill 时，诊断编排使用内置“故障诊断 Agent”配置，直接提交给 `engine.Engine`；通用 Agent Loop、模型调用、工具和证据采集均由 `backend/engine.AgentRunner` 执行。
-- 自动巡检不再要求 Skill 资源；巡检策略可选绑定 Persona，未绑定时使用内置“巡检解释 Agent”配置，确定性检查和 AI 解释均通过 `engine.Engine` 执行。
+- 自动巡检不再要求 Skill 资源；巡检策略可选绑定 Expert，未绑定时使用内置“巡检解释 Agent”配置，确定性检查和 AI 解释均通过 `engine.Engine` 执行。
 - 诊断会话继续通过既有 SSE 事件、证据链和错误字段展示执行过程，不改变权限、审计和脱敏边界。
 
 验收结论：通过。
@@ -58,7 +58,7 @@
 
 - Diagnosis、Inspection、Workflow 和交互执行统一进入 `backend/engine.AgentRunner`；Skill 仅作为可选的 Prompt、工具声明和输入/输出契约来源。
 - 删除独立 Skill Runner、Skill 执行存储和 `/skill-executions` API；新增迁移 `0028_remove_skill_execution_store` 删除废弃执行表。
-- 巡检策略移除强制 Skill 依赖，改为可选 Persona；未指定时使用内置巡检解释 Agent；新增迁移 `0029_inspection_agent_profile`。
+- 巡检策略移除强制 Skill 依赖，改为可选 Expert；未指定时使用内置巡检解释 Agent；新增迁移 `0029_inspection_agent_profile`。
 - Resource 配置改用完整 JSON Schema 校验，覆盖嵌套对象、数组、`required`、长度、枚举、正则和额外属性约束。
 - MCP 调用统一使用规范化 Endpoint，并在每次调用前重新发现并校验工具；服务依赖缺失时返回明确错误，不执行潜在的空依赖路径。
 - 删除前端组织图标旧值映射，所有新建组织使用当前 Lucide 图标名称；活动代码、前端源码和 E2E 夹具不再引用已废弃的 AI/Endpoint/Skill Runner 概念。
@@ -171,10 +171,10 @@ T02 的上下文解析、Connector/MCP 工具接入、权限策略和第一阶�
 
 本任务已完成第一版 Skill/Agent 组合执行链：
 
-- 新增独立 Persona 领域对象及版本表；配置包含版本、专家指令、模型能力要求、工具白名单和输入/输出 Schema；历史迁移 `0024_agent_profiles` 仅作为链路证据保留；
-- Persona 使用独立的 `persona:read`、`persona:use` 和 `persona:manage` 权限，并复用平台 Scope 过滤；
-- Engine Runtime 根据 `persona_id` 在执行前解析并授权 Persona，发出 `persona.resolved` 事件；Persona 不可用、未授权、禁用或契约非法时在模型调用前失败；
-- 支持只使用 Skill、只使用 Persona、以及 Skill + Persona 组合；组合时专家指令和 Skill 指令按固定顺序编排，输入和输出 Schema 均校验；
+- 新增独立 Expert 领域对象及版本表；配置包含版本、专家指令、模型能力要求、工具白名单和输入/输出 Schema；历史迁移 `0024_agent_profiles` 仅作为链路证据保留；
+- Expert 使用独立的 `expert:read`、`expert:use` 和 `expert:manage` 权限，并复用平台 Scope 过滤；
+- Engine Runtime 根据 `expert_id` 在执行前解析并授权 Expert，发出 `expert.resolved` 事件；Expert 不可用、未授权、禁用或契约非法时在模型调用前失败；
+- 支持只使用 Skill、只使用 Expert、以及 Skill + Expert 组合；组合时专家指令和 Skill 指令按固定顺序编排，输入和输出 Schema 均校验；
 - Profile 声明的模型能力与 Purpose 能力要求取并集，模型能力不足时返回缺失能力；Profile 工具白名单作为最终工具限制；
 - Agent-only 执行不伪造 Skill 版本或 Skill 执行外键记录，但继续使用 Engine 的模型解析、上下文工具策略、生命周期事件和审计链路；
 - Skill 执行不再暴露独立 `/skill-executions` API；需要执行 Skill 的请求统一使用 `/ai-executions` 并由 Runtime 解析计划。
@@ -182,14 +182,14 @@ T02 的上下文解析、Connector/MCP 工具接入、权限策略和第一阶�
 验证记录：
 
 - `cd backend && go test -count=1 ./...`：通过；
-- Persona 解析器测试：通过，覆盖有效配置、资源权限、禁用状态和工具契约校验；
+- Expert 解析器测试：通过，覆盖有效配置、资源权限、禁用状态和工具契约校验；
 - Engine Profile 注入测试：通过，确认 Profile 在 Runner 前解析并产生生命周期事件；
 - Agent-only Engine 测试：通过，确认无 Skill 时可完成模型执行并返回结果；
-- 历史 `0024_agent_profiles` 迁移加载及校验测试：通过；当前独立 Persona 迁移由 0060 及后续迁移维护。
+- 历史 `0024_agent_profiles` 迁移加载及校验测试：通过；当前独立 Expert 迁移由 0060 及后续迁移维护。
 - `0025_agent_profile_versions` 迁移加载、版本发布表结构和 Resolver 读取已发布版本测试：通过。
-- Persona 管理 API（创建/查询/发布/停用版本）已接入 Resource 权限边界；前端 Agent 专家管理页面 E2E：通过。
+- Expert 管理 API（创建/查询/发布/停用版本）已接入 Resource 权限边界；前端 Agent 专家管理页面 E2E：通过。
 
-T03 增强项已完成：新增 Persona 版本表、版本发布/停用 API、运行时优先读取已发布版本，并在前端增加 Agent 专家独立管理页面。Resource 元数据仍通过统一 Resource API 管理。
+T03 增强项已完成：新增 Expert 版本表、版本发布/停用 API、运行时优先读取已发布版本，并在前端增加 Agent 专家独立管理页面。Resource 元数据仍通过统一 Resource API 管理。
 
 ## T04 流式事件与工具调用审计
 
@@ -250,8 +250,8 @@ Connector、LLM 和权限相关测试通过；迁移包中的项目成员历史�
 - `make llm-provider-test` 使用 `.env` 中的 GLM-4-Flash 通过普通和 SSE 两种模式完成真实文本生成，均返回有效输出和 token 用量。
 - 直接向同一 Provider 发送函数声明，模型返回 `finish_reason=tool_calls` 和有效函数参数，确认模型支持 Tool Calling。
 - 通过 API 登录管理员 `admin`，登记真实 MCP 资源 `http://127.0.0.1:3100/mcp`，发现并调用 `docker:list_containers` 成功，返回当前 Docker 容器清单。
-- 真实 Engine 请求使用 `provider_id`、`model_name`、Persona 和 MCP 上下文执行；事件顺序包含 `execution.started`、`persona.resolved`、`context.loaded`、`tool.requested`、`tool.started`、`tool.completed` 及终态事件，工具完成事件包含实际 `duration_ms`。
+- 真实 Engine 请求使用 `provider_id`、`model_name`、Expert 和 MCP 上下文执行；事件顺序包含 `execution.started`、`expert.resolved`、`context.loaded`、`tool.requested`、`tool.started`、`tool.completed` 及终态事件，工具完成事件包含实际 `duration_ms`。
 - `GET /api/v1/ai-executions/{id}/tool-calls` 返回审计记录，包含 Provider ID、`GLM-4-Flash`、MCP Resource ID、工具名、`started_at`、`completed_at`、`duration_ms`、脱敏后的参数和出参；未出现 API Key 或其他凭证。
 - `GET /api/v1/ai-executions/{id}/events?after=3` 只返回序号 4 之后的事件并在终态后关闭；`Last-Event-ID: 5` 只返回序号 6、7，确认断线续读不重复发送历史事件。
-- 一次真实执行的模型输出未满足 Persona JSON Schema，Runtime 正确记录 `execution.failed` / `output_schema`；工具调用本身仍成功并完整入审计，说明工具失败与最终输出校验失败可区分追踪。
+- 一次真实执行的模型输出未满足 Expert JSON Schema，Runtime 正确记录 `execution.failed` / `output_schema`；工具调用本身仍成功并完整入审计，说明工具失败与最终输出校验失败可区分追踪。
 - 增加回归测试，确保上下文 Tool 的 `BeforeToolCallback` 返回 `nil` 继续执行 ADK 函数工具；此前返回参数会短路真实 MCP 调用。

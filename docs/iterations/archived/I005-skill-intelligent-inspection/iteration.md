@@ -34,7 +34,7 @@
 
 ## 1. 迭代目标
 
-把 Skill 从“数据库中的简短指令和工具白名单”收敛为可查看、可复制、可版本化、可执行的独立技能对象，并让巡检策略以 Skill、资源上下文和固定模型版本为输入执行可追溯的智能巡检。本分支先交付 Provider、Engine、Skill、Persona 的独立领域拆分、Scope/RBAC 和管理页面；标准 Skill 正文执行与 Skill 驱动智能巡检暂缓，待后续迭代单独实施。
+把 Skill 从“数据库中的简短指令和工具白名单”收敛为可查看、可复制、可版本化、可执行的独立技能对象，并让巡检策略以 Skill、资源上下文和固定模型版本为输入执行可追溯的智能巡检。本分支先交付 Provider、Engine、Skill、Expert 的独立领域拆分、Scope/RBAC 和管理页面；标准 Skill 正文执行与 Skill 驱动智能巡检暂缓，待后续迭代单独实施。
 
 本迭代复用 Resource 作为目标上下文、Scope/RBAC、Engine、Connector/MCP、PostgreSQL Job Queue 和 Finding；Skill 自身通过独立目录和权限管理，不进入资源目录。通知渠道、规则、模板、队列和投递的权威设计已拆分到 [I006 通知机制](../I006-notification-mechanism/iteration.md)，巡检策略与通知规则的关联也由 I006 负责，避免在本迭代重复定义通知领域。
 
@@ -53,8 +53,8 @@
 
 已交付：
 
-- Provider、Engine、Skill、Persona 独立表、API、Scope 归属和独立权限前缀；
-- 通用资源页移除 Provider、Skill、Persona 等旧资源类型；
+- Provider、Engine、Skill、Expert 独立表、API、Scope 归属和独立权限前缀；
+- 通用资源页移除 Provider、Skill、Expert 等旧资源类型；
 - “模型”页面中的 Engine 目录、Provider 渠道、模型能力、场景默认绑定和连接测试；
 - 技能、专家和统一权限管理页面的基础管理体验；
 - Engine Runtime、Provider/Model 解析、图标命名空间和旧发现/受控操作入口清理。

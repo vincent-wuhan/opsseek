@@ -27,7 +27,7 @@ type DiagnosisSessionAPI = {
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
-    persona_id?: string;
+    expert_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -46,7 +46,7 @@ type DiagnosisSessionAPI = {
     body: {
       content: string;
       skill_id?: string;
-      persona_id?: string;
+      expert_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }

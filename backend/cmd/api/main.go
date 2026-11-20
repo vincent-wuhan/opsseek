@@ -34,7 +34,7 @@ import (
 	"opsseek/backend/notification"
 	"opsseek/backend/observability"
 	"opsseek/backend/organization"
-	"opsseek/backend/persona"
+	"opsseek/backend/expert"
 	repositorysvc "opsseek/backend/repository"
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
@@ -186,11 +186,11 @@ func run(logger *slog.Logger, cfg config.Config) error {
 	llmService := llm.NewService(llm.NewStore(pool), llm.NewProviderStore(pool, credentialEncryptor))
 	skillStore := skill.NewStore(pool)
 	skillService := skill.NewService(skillStore, skill.NewCatalog(pool), resourceService)
-	personaVersions := persona.NewVersionStore(pool)
-	personaCatalog := persona.NewPersonaCatalog(pool)
-	personaService := persona.NewService(personaVersions, personaCatalog)
-	personaResolver := persona.NewResolver(personaCatalog, personaVersions)
-	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, personaCatalog).WithApplications(applicationService).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
+	expertVersions := expert.NewVersionStore(pool)
+	expertCatalog := expert.NewExpertCatalog(pool)
+	expertService := expert.NewService(expertVersions, expertCatalog)
+	expertResolver := expert.NewResolver(expertCatalog, expertVersions)
+	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, expertCatalog).WithApplications(applicationService).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
 	mcpService := mcp.NewServiceWithSecurity(resourceService, mcp.NewStore(pool), cfg.MCPEnhancedSecurity)
 	connectorProvider := connectorService.EngineProvider()
 	mcpProvider := mcpService.EngineProvider()
@@ -228,7 +228,7 @@ func run(logger *slog.Logger, cfg config.Config) error {
 		return engine.ModelBuildResult{Client: client, ProviderID: resolved.Provider.ID, ModelName: resolved.Model.Name, Capabilities: resolved.Model.Capabilities, ContextWindowTokens: resolved.Model.ContextWindowTokens, MaxOutputTokens: resolved.Model.MaxOutputTokens, Temperature: resolved.Model.Temperature}, nil
 	}
 	engineRuntime := engine.NewWithContextAndStore(engine.NewAgentRunner(modelBuilder), contextTooling.Resolver, contextTooling.Gateway, aiStore).
-		WithPersonaResolver(personaResolver).
+		WithExpertResolver(expertResolver).
 		WithPlanResolver(skillService)
 	engineCatalog := engine.NewCatalogService(engine.NewCatalogStore(pool))
 	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, 0).
@@ -252,7 +252,7 @@ func run(logger *slog.Logger, cfg config.Config) error {
 			Connectors:               connectorService,
 			LLMs:                     llmService,
 			Skills:                   skillService,
-			Personas:                 personaService,
+			Experts:                 expertService,
 			Engine:                   engineRuntime,
 			EngineCatalog:            engineCatalog,
 			EngineEvents:             aiStore,

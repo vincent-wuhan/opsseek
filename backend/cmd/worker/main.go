@@ -23,7 +23,7 @@ import (
 	"opsseek/backend/logging"
 	"opsseek/backend/mcp"
 	"opsseek/backend/observability"
-	"opsseek/backend/persona"
+	"opsseek/backend/expert"
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
 	"opsseek/backend/skill"
@@ -90,8 +90,8 @@ func main() {
 	mcpProvider := mcpService.EngineProvider()
 	llmService := llm.NewService(llm.NewStore(pool), llm.NewProviderStore(pool, encryptor))
 	skillService := skill.NewService(skill.NewStore(pool), skill.NewCatalog(pool), resourceService)
-	personaVersions := persona.NewVersionStore(pool)
-	personaResolver := persona.NewResolver(persona.NewPersonaCatalog(pool), personaVersions)
+	expertVersions := expert.NewVersionStore(pool)
+	expertResolver := expert.NewResolver(expert.NewExpertCatalog(pool), expertVersions)
 	contextTooling := engine.NewContextTooling(engine.ResourceServiceReader{Reader: resourceService}, connectorProvider, mcpProvider)
 	aiStore := engine.NewPostgresStore(pool)
 	contextTooling.Gateway.AuditStore = aiStore
@@ -103,7 +103,7 @@ func main() {
 		return engine.ModelBuildResult{Client: client, ProviderID: resolved.Provider.ID, ModelName: resolved.Model.Name, Capabilities: resolved.Model.Capabilities, ContextWindowTokens: resolved.Model.ContextWindowTokens, MaxOutputTokens: resolved.Model.MaxOutputTokens, Temperature: resolved.Model.Temperature}, nil
 	}
 	engineRuntime := engine.NewWithContextAndStore(engine.NewAgentRunner(modelBuilder), contextTooling.Resolver, contextTooling.Gateway, aiStore).
-		WithPersonaResolver(personaResolver).
+		WithExpertResolver(expertResolver).
 		WithPlanResolver(skillService)
 	worker := inspection.NewWorker(store, connectorChecker{resources: resourceService, service: connectors}, inspectionExplainer{engine: engineRuntime, store: store, applications: applicationService}, serviceName+":"+hostname(), cfg.InspectionLeaseDuration)
 	notifier := inspection.NotificationWorker{Store: store, Cipher: encryptor, Owner: serviceName + ":notification:" + hostname(), LeaseDuration: cfg.InspectionLeaseDuration}
@@ -342,8 +342,8 @@ func (e inspectionExplainer) Explain(ctx context.Context, run inspection.Run, po
 			return
 		}
 		result, executeErr := e.engine.Execute(ctx, engine.Request{
-			ScopeID: policy.ScopeID, Profile: engine.ProfileInspection, PersonaID: policy.PersonaID,
-			ResolvedPersona: inspectionPersona(policy),
+			ScopeID: policy.ScopeID, Profile: engine.ProfileInspection, ExpertID: policy.ExpertID,
+			ResolvedExpert: inspectionExpert(policy),
 			Instruction:     "仅基于确定性巡检 Finding 和所给应用拓扑解释异常。需要时按实例运行时逐个检查，并检查关联资源；存在代码仓库时可按应用绑定目录读取源码验证。区分事实与推断，不执行写操作。",
 			Input:           input, Context: engine.ContextRequest{ResourceIDs: resourceIDs, ResourceBindings: bindings},
 			Budget: engine.Budget{MaxToolCalls: remainingTools, MaxTokens: remainingTokens, Timeout: policy.Timeout},
@@ -423,12 +423,12 @@ func (e inspectionExplainer) Explain(ctx context.Context, run inspection.Run, po
 	return nil
 }
 
-func inspectionPersona(policy inspection.Policy) *engine.Persona {
-	if policy.PersonaID != "" {
+func inspectionExpert(policy inspection.Policy) *engine.Expert {
+	if policy.ExpertID != "" {
 		return nil
 	}
-	return &engine.Persona{
-		PersonaID: "builtin:inspection-persona", ScopeID: policy.ScopeID, Name: "巡检解释专家", Version: 1, Enabled: true,
+	return &engine.Expert{
+		ExpertID: "builtin:inspection-expert", ScopeID: policy.ScopeID, Name: "巡检解释专家", Version: 1, Enabled: true,
 		Instruction:  "你是 OpsSeek 巡检解释专家。仅基于确定性巡检结果和授权只读上下文解释异常，明确区分事实与推断，不执行写操作，不泄露凭据。输出简洁的原因分析与建议。",
 		Capabilities: []string{"text", "tool_calling", "stream"},
 	}

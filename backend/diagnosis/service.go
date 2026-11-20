@@ -85,7 +85,7 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	input.ProviderID = strings.TrimSpace(input.ProviderID)
 	input.ModelName = strings.TrimSpace(input.ModelName)
 	input.SkillID = strings.TrimSpace(input.SkillID)
-	input.PersonaID = strings.TrimSpace(input.PersonaID)
+	input.ExpertID = strings.TrimSpace(input.ExpertID)
 	input.Links = distinctStrings(input.Links)
 	if len(input.Attachments) > 10 || len(input.Links) > 10 {
 		return Session{}, invalid("a message may include at most 10 links or attachments")
@@ -331,7 +331,7 @@ func (s *Service) AskMessage(ctx context.Context, sessionID string, input Append
 	}
 	input.Content = strings.TrimSpace(input.Content)
 	input.SkillID = strings.TrimSpace(input.SkillID)
-	input.PersonaID = strings.TrimSpace(input.PersonaID)
+	input.ExpertID = strings.TrimSpace(input.ExpertID)
 	input.Links = distinctStrings(input.Links)
 	if len(input.Attachments) > 10 || len(input.Links) > 10 {
 		return Message{}, invalid("a message may include at most 10 links or attachments")

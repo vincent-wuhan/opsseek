@@ -70,7 +70,7 @@
 - P1：Kafka、Prometheus、Loki；
 - P2：Elasticsearch、MySQL、Oracle、OceanBase、TongRDS；
 - 可观测平台的 Tempo、Jaeger、Elastic、Datadog、Alertmanager 按同一模式接入；
-- Provider、MCPServer、Skill、Persona、Artifact 不在本需求中作为直连诊断工具集实现；Application 作为项目级聚合资源纳入 T06，Repository 作为 T10 的代码上下文资源实现。
+- Provider、MCPServer、Skill、Expert、Artifact 不在本需求中作为直连诊断工具集实现；Application 作为项目级聚合资源纳入 T06，Repository 作为 T10 的代码上下文资源实现。
 
 ## 4. 非目标
 

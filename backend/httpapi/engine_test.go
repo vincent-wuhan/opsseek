@@ -45,17 +45,17 @@ func TestEngineHandlerUsesAuthenticatedActorAndStructuredInput(t *testing.T) {
 	}
 }
 
-func TestEngineHandlerPassesSkillAndPersonaSelection(t *testing.T) {
+func TestEngineHandlerPassesSkillAndExpertSelection(t *testing.T) {
 	fake := &fakeEngine{}
 	handler := engineHandler{engine: fake}
-	request := httptest.NewRequest(http.MethodPost, "/ai-executions", strings.NewReader(`{"scope_id":"scope-1","purpose":"diagnosis","skill_id":"skill-1","skill_version_id":"version-2","persona_id":"agent-1","task":"inspect"}`))
+	request := httptest.NewRequest(http.MethodPost, "/ai-executions", strings.NewReader(`{"scope_id":"scope-1","purpose":"diagnosis","skill_id":"skill-1","skill_version_id":"version-2","expert_id":"agent-1","task":"inspect"}`))
 	request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, identity.User{ID: "user-1"}))
 	response := httptest.NewRecorder()
 	handler.execute(response, request)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	if fake.request.Purpose != enginepkg.PurposeDiagnosis || fake.request.SkillID != "skill-1" || fake.request.SkillVersionID != "version-2" || fake.request.PersonaID != "agent-1" {
+	if fake.request.Purpose != enginepkg.PurposeDiagnosis || fake.request.SkillID != "skill-1" || fake.request.SkillVersionID != "version-2" || fake.request.ExpertID != "agent-1" {
 		t.Fatalf("request selection=%+v", fake.request)
 	}
 }

@@ -293,7 +293,7 @@ Direct 失败不得自动切换到 Agent，Agent 失败也不得自动切换到 
 | 数据库 | PostgreSQL、MySQL、Oracle、OceanBase、TongRDS | 连接、会话、锁、慢查询、容量和复制等只读诊断 |
 | 中间件 | Redis、Kafka、RabbitMQ、Elasticsearch | 连接、节点、客户端、消费/队列、分片和健康等只读诊断 |
 | 可观测 | Prometheus、Loki、Tempo、Jaeger、Elastic、Datadog、Alertmanager | 指标、日志、告警和追踪查询 |
-| 平台管理 | Provider、MCPServer、Skill、Persona | 不作为诊断目标工具集；由各自管理和执行模块处理 |
+| 平台管理 | Provider、MCPServer、Skill、Expert | 不作为诊断目标工具集；由各自管理和执行模块处理 |
 | 业务目录 | Application | 以项目级聚合资源进入上下文；通过固定的实例状态/日志工具复用 Host、Docker、Kubernetes 公共只读能力 |
 | 业务目录 | Repository、Artifact | 不在本迭代实现资源直连工具；通过关系、发现或各自模块使用 |
 

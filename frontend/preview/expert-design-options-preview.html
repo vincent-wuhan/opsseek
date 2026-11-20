@@ -796,7 +796,7 @@
     <main>
       <section class="intro">
         <div>
-          <div class="eyebrow">PERSONA CATALOG · CARD EXPLORATION</div>
+          <div class="eyebrow">EXPERT CATALOG · CARD EXPLORATION</div>
           <h1>专家卡片展示与创建的 10 种方案</h1>
           <p class="intro-copy">
             职能专家和资源专家在同一目录中展示，通过页面顶部筛选按钮区分。每张卡片固定呈现唯一标识、名称、标签、类型和资源领域；“内置”“只读”“跨域”等通用标签用于快速识别专家能力边界。
@@ -1065,7 +1065,7 @@
       </p>
     </main>
     <script>
-      const personas = [
+      const experts = [
         {
           id: 'inspection-manager',
           name: '巡检协同专家',
@@ -1131,7 +1131,7 @@
       function render(filter = 'all') {
         document.querySelectorAll('.cards').forEach((container) => {
           container.innerHTML =
-            personas
+            experts
               .filter((item) => filter === 'all' || item.type === filter)
               .map(cardMarkup)
               .join('') ||
@@ -1139,14 +1139,14 @@
         });
         document.querySelectorAll('.form-grid').forEach((container) => {
           container.innerHTML = formMarkup(
-            personas.find(
+            experts.find(
               (item) =>
                 item.type === (filter === 'manager' ? 'manager' : 'worker')
-            ) || personas[0]
+            ) || experts[0]
           );
         });
         document.querySelector('#filter-count').textContent =
-          `显示 ${personas.filter((item) => filter === 'all' || item.type === filter).length} 位专家`;
+          `显示 ${experts.filter((item) => filter === 'all' || item.type === filter).length} 位专家`;
       }
       document.querySelectorAll('[data-filter]').forEach((button) =>
         button.addEventListener('click', () => {

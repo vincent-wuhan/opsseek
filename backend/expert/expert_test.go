@@ -1,4 +1,4 @@
-package persona
+package expert
 
 import (
 	"context"
@@ -10,19 +10,19 @@ import (
 	"opsseek/backend/engine"
 )
 
-type fakePersonaCatalog struct{ items map[string]Persona }
+type fakeExpertCatalog struct{ items map[string]Expert }
 
-func (f fakePersonaCatalog) GetPersona(_ context.Context, id string) (Persona, error) {
+func (f fakeExpertCatalog) GetExpert(_ context.Context, id string) (Expert, error) {
 	item, ok := f.items[id]
 	if !ok {
-		return Persona{}, ErrNotFound
+		return Expert{}, ErrNotFound
 	}
 	return item, nil
 }
-func (f fakePersonaCatalog) ListPersonas(context.Context, string) ([]Persona, error) { return nil, nil }
+func (f fakeExpertCatalog) ListExperts(context.Context, string) ([]Expert, error) { return nil, nil }
 
-func TestPersonaResolverValidatesAndReturnsContract(t *testing.T) {
-	catalog := fakePersonaCatalog{items: map[string]Persona{
+func TestExpertResolverValidatesAndReturnsContract(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
 		"profile-1": {ID: "profile-1", ScopeID: "scope-1", Status: "active", Name: "PostgreSQL-expert", Config: map[string]any{
 			"version": 2, "instruction": "Inspect database evidence and explain the findings.",
 			"description": "Database specialist", "capabilities": []any{"text", "tool_calling"},
@@ -39,17 +39,17 @@ func TestPersonaResolverValidatesAndReturnsContract(t *testing.T) {
 	}
 }
 
-func TestPersonaResolverRejectsWhitespaceName(t *testing.T) {
-	catalog := fakePersonaCatalog{items: map[string]Persona{
+func TestExpertResolverRejectsWhitespaceName(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
 		"profile-1": {ID: "profile-1", ScopeID: "scope-1", Status: "active", Name: "PostgreSQL expert", Config: map[string]any{"version": 1, "instruction": "x", "enabled": true}},
 	}}
 	if _, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "profile-1"); err == nil || !strings.Contains(err.Error(), "must not contain whitespace") {
-		t.Fatalf("whitespace persona name error = %v", err)
+		t.Fatalf("whitespace expert name error = %v", err)
 	}
 }
 
-func TestPersonaResolverRejectsUnauthorizedAndDisabledProfiles(t *testing.T) {
-	catalog := fakePersonaCatalog{items: map[string]Persona{
+func TestExpertResolverRejectsUnauthorizedAndDisabledProfiles(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
 		"profile-1": {ID: "profile-1", ScopeID: "scope-1", Status: "active", Config: map[string]any{"version": 1, "instruction": "x", "enabled": true}},
 		"profile-2": {ID: "profile-2", ScopeID: "scope-1", Status: "disabled", Config: map[string]any{"version": 1, "instruction": "x", "enabled": true}},
 	}}
@@ -63,8 +63,8 @@ func TestPersonaResolverRejectsUnauthorizedAndDisabledProfiles(t *testing.T) {
 	}
 }
 
-func TestPersonaResolverRejectsInvalidContract(t *testing.T) {
-	catalog := fakePersonaCatalog{items: map[string]Persona{
+func TestExpertResolverRejectsInvalidContract(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
 		"profile-1": {ID: "profile-1", ScopeID: "scope-1", Status: "active", Name: "expert", Config: map[string]any{"version": 1, "instruction": "x", "allowed_tools": []any{"bad tool"}, "enabled": true}},
 	}}
 	_, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "profile-1")
@@ -73,11 +73,11 @@ func TestPersonaResolverRejectsInvalidContract(t *testing.T) {
 	}
 }
 
-func TestPersonaResolverUsesPublishedVersion(t *testing.T) {
-	catalog := fakePersonaCatalog{items: map[string]Persona{
+func TestExpertResolverUsesPublishedVersion(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
 		"profile-1": {ID: "profile-1", ScopeID: "scope-1", Status: "active", Name: "expert", Config: map[string]any{"version": 1, "instruction": "old", "enabled": true}},
 	}}
-	versions := fakePersonaVersionStore{published: PersonaVersion{ID: "version-2", PersonaID: "profile-1", Version: 2, Config: map[string]any{"version": 1, "instruction": "new", "enabled": true}}}
+	versions := fakeExpertVersionStore{published: ExpertVersion{ID: "version-2", ExpertID: "profile-1", Version: 2, Config: map[string]any{"version": 1, "instruction": "new", "enabled": true}}}
 	profile, err := NewResolver(catalog, versions).Resolve(context.Background(), "scope-1", "profile-1")
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
@@ -87,30 +87,30 @@ func TestPersonaResolverUsesPublishedVersion(t *testing.T) {
 	}
 }
 
-func TestPersonaResolverReturnsManagerDelegationContract(t *testing.T) {
-	catalog := fakePersonaCatalog{items: map[string]Persona{
+func TestExpertResolverReturnsManagerDelegationContract(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
 		"manager": {ID: "manager", ScopeID: "scope-1", Status: "active", Name: "OperationsLead", Config: map[string]any{
 			"version": 1, "instruction": "Delegate diagnosis and summarize.", "enabled": true,
-			"role": "manager", "worker_persona_ids": []any{"worker-1"},
+			"role": "manager", "worker_expert_ids": []any{"worker-1"},
 		}},
 	}}
 	profile, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "manager")
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
-	if profile.Role != "manager" || len(profile.WorkerPersonaIDs) != 1 || profile.WorkerPersonaIDs[0] != "worker-1" {
+	if profile.Role != "manager" || len(profile.WorkerExpertIDs) != 1 || profile.WorkerExpertIDs[0] != "worker-1" {
 		t.Fatalf("resolved manager contract = %+v", profile)
 	}
 }
 
-func TestPersonaResolverRejectsManagerResourceToolsAndDuplicateWorkers(t *testing.T) {
+func TestExpertResolverRejectsManagerResourceToolsAndDuplicateWorkers(t *testing.T) {
 	for name, config := range map[string]map[string]any{
-		"resource tools":        {"version": 1, "instruction": "x", "enabled": true, "role": "manager", "worker_persona_ids": []any{"worker-1"}, "allowed_tools": []any{"connector_postgresql_inspect"}},
-		"duplicate workers":     {"version": 1, "instruction": "x", "enabled": true, "role": "manager", "worker_persona_ids": []any{"worker-1", "worker-1"}},
+		"resource tools":        {"version": 1, "instruction": "x", "enabled": true, "role": "manager", "worker_expert_ids": []any{"worker-1"}, "allowed_tools": []any{"connector_postgresql_inspect"}},
+		"duplicate workers":     {"version": 1, "instruction": "x", "enabled": true, "role": "manager", "worker_expert_ids": []any{"worker-1", "worker-1"}},
 		"worker without domain": {"version": 1, "instruction": "x", "enabled": true, "role": "worker"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			catalog := fakePersonaCatalog{items: map[string]Persona{
+			catalog := fakeExpertCatalog{items: map[string]Expert{
 				"manager": {ID: "manager", ScopeID: "scope-1", Status: "active", Name: "OperationsLead", Config: config},
 			}}
 			if _, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "manager"); err == nil {
@@ -120,32 +120,32 @@ func TestPersonaResolverRejectsManagerResourceToolsAndDuplicateWorkers(t *testin
 	}
 }
 
-func TestValidatePersonaChecksDirectRunnerProfiles(t *testing.T) {
-	profile := engine.Persona{PersonaID: "profile-1", ScopeID: "scope-1", Name: "expert", Version: 1, Instruction: "x", Enabled: false}
-	if err := validatePersona(profile, "scope-1"); err == nil || !strings.Contains(err.Error(), "disabled") {
+func TestValidateExpertChecksDirectRunnerProfiles(t *testing.T) {
+	profile := engine.Expert{ExpertID: "profile-1", ScopeID: "scope-1", Name: "expert", Version: 1, Instruction: "x", Enabled: false}
+	if err := validateExpert(profile, "scope-1"); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("expected disabled profile error, got %v", err)
 	}
 	profile.Enabled = true
 	profile.ScopeID = "scope-2"
-	if err := validatePersona(profile, "scope-1"); !errors.Is(err, authorization.ErrForbidden) {
+	if err := validateExpert(profile, "scope-1"); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("expected scope mismatch forbidden, got %v", err)
 	}
 }
 
-type fakePersonaVersionStore struct{ published PersonaVersion }
+type fakeExpertVersionStore struct{ published ExpertVersion }
 
-func (f fakePersonaVersionStore) CreatePersonaVersion(context.Context, string, map[string]any, string) (PersonaVersion, error) {
-	return PersonaVersion{}, nil
+func (f fakeExpertVersionStore) CreateExpertVersion(context.Context, string, map[string]any, string) (ExpertVersion, error) {
+	return ExpertVersion{}, nil
 }
-func (f fakePersonaVersionStore) ListPersonaVersions(context.Context, string) ([]PersonaVersion, error) {
+func (f fakeExpertVersionStore) ListExpertVersions(context.Context, string) ([]ExpertVersion, error) {
 	return nil, nil
 }
-func (f fakePersonaVersionStore) GetPublishedPersonaVersion(context.Context, string) (PersonaVersion, error) {
+func (f fakeExpertVersionStore) GetPublishedExpertVersion(context.Context, string) (ExpertVersion, error) {
 	return f.published, nil
 }
-func (f fakePersonaVersionStore) PublishPersonaVersion(context.Context, string, string) (PersonaVersion, error) {
+func (f fakeExpertVersionStore) PublishExpertVersion(context.Context, string, string) (ExpertVersion, error) {
 	return f.published, nil
 }
-func (f fakePersonaVersionStore) DisablePersonaVersion(context.Context, string, string) (PersonaVersion, error) {
+func (f fakeExpertVersionStore) DisableExpertVersion(context.Context, string, string) (ExpertVersion, error) {
 	return f.published, nil
 }

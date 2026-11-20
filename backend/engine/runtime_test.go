@@ -356,29 +356,29 @@ func TestRuntimePreservesRequestToolGatewayWhenRuntimeHasNone(t *testing.T) {
 	}
 }
 
-func TestRuntimeResolvesPersonaBeforeRunner(t *testing.T) {
-	profile := Persona{PersonaID: "profile-1", ScopeID: "scope-1", Name: "diagnostic expert", Version: 3, Instruction: "Use evidence.", Capabilities: []string{"tool_calling"}, Enabled: true}
+func TestRuntimeResolvesExpertBeforeRunner(t *testing.T) {
+	profile := Expert{ExpertID: "profile-1", ScopeID: "scope-1", Name: "diagnostic expert", Version: 3, Instruction: "Use evidence.", Capabilities: []string{"tool_calling"}, Enabled: true}
 	var events []Event
 	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
-		if request.ResolvedPersona == nil || request.ResolvedPersona.PersonaID != profile.PersonaID || request.ResolvedPersona.Version != 3 {
-			t.Fatalf("runner did not receive resolved Persona: %+v", request.ResolvedPersona)
+		if request.ResolvedExpert == nil || request.ResolvedExpert.ExpertID != profile.ExpertID || request.ResolvedExpert.Version != 3 {
+			t.Fatalf("runner did not receive resolved Expert: %+v", request.ResolvedExpert)
 		}
 		return Result{Output: "ok"}, nil
-	}}).WithPersonaResolver(fakePersonaResolver{profile: profile})
-	if _, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", PersonaID: "profile-1", Task: "diagnose", EventSink: func(event Event) error {
+	}}).WithExpertResolver(fakeExpertResolver{profile: profile})
+	if _, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", ExpertID: "profile-1", Task: "diagnose", EventSink: func(event Event) error {
 		events = append(events, event)
 		return nil
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 3 || events[1].Type != "persona.resolved" || events[2].Type != "execution.completed" {
+	if len(events) != 3 || events[1].Type != "expert.resolved" || events[2].Type != "execution.completed" {
 		t.Fatalf("unexpected profile lifecycle events: %+v", events)
 	}
 }
 
 func TestManagerKeepsSerialToolsAndDoesNotCreateSubagents(t *testing.T) {
-	manager := Persona{PersonaID: "manager", ScopeID: "scope-1", Name: "Operations Lead", Enabled: true, Role: "manager", WorkerPersonaIDs: []string{"postgres-worker"}}
-	worker := Persona{PersonaID: "postgres-worker", ScopeID: "scope-1", Name: "PostgreSQL Expert", Enabled: true, Role: "worker", Domain: "postgresql", Instruction: "Inspect PostgreSQL."}
+	manager := Expert{ExpertID: "manager", ScopeID: "scope-1", Name: "Operations Lead", Enabled: true, Role: "manager", WorkerExpertIDs: []string{"postgres-worker"}}
+	worker := Expert{ExpertID: "postgres-worker", ScopeID: "scope-1", Name: "PostgreSQL Expert", Enabled: true, Role: "worker", Domain: "postgresql", Instruction: "Inspect PostgreSQL."}
 	var lastContextRequest ContextRequest
 	contextResolver := fakeRuntimeContextResolver{request: &lastContextRequest, resolved: ResolvedContext{Resources: []ContextResource{
 		{ID: "db-1", ScopeID: "scope-1", Kind: "postgres", Name: "orders"},
@@ -395,12 +395,12 @@ func TestManagerKeepsSerialToolsAndDoesNotCreateSubagents(t *testing.T) {
 			t.Fatalf("manager must retain serial tools without automatic delegation: %+v", request)
 		}
 		return Result{Output: "summary", Status: StatusSucceeded}, nil
-	}}, contextResolver, nil).WithPersonaResolver(personaMapResolver{profiles: map[string]Persona{
-		manager.PersonaID: manager,
-		worker.PersonaID:  worker,
+	}}, contextResolver, nil).WithExpertResolver(expertMapResolver{profiles: map[string]Expert{
+		manager.ExpertID: manager,
+		worker.ExpertID:  worker,
 	}})
 	_, err := runtime.Execute(context.Background(), Request{
-		ExecutionID: "manager-exec", ScopeID: "scope-1", PersonaID: manager.PersonaID,
+		ExecutionID: "manager-exec", ScopeID: "scope-1", ExpertID: manager.ExpertID,
 		Task: "diagnose selected resources", Context: ContextRequest{ResourceIDs: []string{"db-1", "cache-1"}},
 	})
 	if err != nil {
@@ -411,18 +411,18 @@ func TestManagerKeepsSerialToolsAndDoesNotCreateSubagents(t *testing.T) {
 	}
 }
 
-type fakePersonaResolver struct{ profile Persona }
+type fakeExpertResolver struct{ profile Expert }
 
-func (f fakePersonaResolver) Resolve(context.Context, string, string) (Persona, error) {
+func (f fakeExpertResolver) Resolve(context.Context, string, string) (Expert, error) {
 	return f.profile, nil
 }
 
-type personaMapResolver struct{ profiles map[string]Persona }
+type expertMapResolver struct{ profiles map[string]Expert }
 
-func (r personaMapResolver) Resolve(_ context.Context, _ string, id string) (Persona, error) {
+func (r expertMapResolver) Resolve(_ context.Context, _ string, id string) (Expert, error) {
 	profile, ok := r.profiles[id]
 	if !ok {
-		return Persona{}, errors.New("persona not found")
+		return Expert{}, errors.New("expert not found")
 	}
 	return profile, nil
 }

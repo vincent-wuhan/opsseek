@@ -13,7 +13,7 @@ import (
 type Runtime struct {
 	runner             Runner
 	resolver           ContextResolver
-	personaResolver    PersonaResolver
+	expertResolver    ExpertResolver
 	plans              PlanResolver
 	gateway            *PolicyGateway
 	store              EventStore
@@ -36,19 +36,19 @@ func NewWithContextAndStore(runner Runner, resolver ContextResolver, gateway *Po
 	return &Runtime{runner: runner, resolver: resolver, gateway: gateway, store: store}
 }
 
-// WithPersonaResolver attaches the independent expert resolver
+// WithExpertResolver attaches the independent expert resolver
 // resolver without changing the existing constructor signatures.
-func (r *Runtime) WithPersonaResolver(resolver PersonaResolver) *Runtime {
-	r.personaResolver = resolver
+func (r *Runtime) WithExpertResolver(resolver ExpertResolver) *Runtime {
+	r.expertResolver = resolver
 	return r
 }
 
-// ResolvePersona lets business orchestrators select an authorized expert without executing it.
-func (r *Runtime) ResolvePersona(ctx context.Context, scopeID, personaID string) (Persona, error) {
-	if r.personaResolver == nil {
-		return Persona{}, errors.New("persona resolver is unavailable")
+// ResolveExpert lets business orchestrators select an authorized expert without executing it.
+func (r *Runtime) ResolveExpert(ctx context.Context, scopeID, expertID string) (Expert, error) {
+	if r.expertResolver == nil {
+		return Expert{}, errors.New("expert resolver is unavailable")
 	}
-	return r.personaResolver.Resolve(ctx, scopeID, personaID)
+	return r.expertResolver.Resolve(ctx, scopeID, expertID)
 }
 
 // WithPlanResolver attaches a side-effect-free source of execution plans.
@@ -209,32 +209,32 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		}
 		_ = sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "name": plan.Name, "tool_count": len(plan.Tools)}})
 	}
-	if request.PersonaID != "" {
-		if r.personaResolver == nil {
-			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "persona_unavailable", ErrorMessage: "persona resolver is unavailable"}
+	if request.ExpertID != "" {
+		if r.expertResolver == nil {
+			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "expert_unavailable", ErrorMessage: "expert resolver is unavailable"}
 			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 			return result, errors.New(result.ErrorMessage)
 		}
-		profile, profileErr := r.personaResolver.Resolve(ctx, request.ScopeID, request.PersonaID)
+		profile, profileErr := r.expertResolver.Resolve(ctx, request.ScopeID, request.ExpertID)
 		if profileErr != nil {
 			message := publicError(profileErr)
-			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "persona_resolution", ErrorMessage: message}
+			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "expert_resolution", ErrorMessage: message}
 			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 			return result, profileErr
 		}
-		request.ResolvedPersona = &profile
+		request.ResolvedExpert = &profile
 		if profile.Instruction != "" && request.Instruction != "" {
 			request.Instruction = profile.Instruction + "\n\n" + request.Instruction
 		} else if profile.Instruction != "" {
 			request.Instruction = profile.Instruction
 		}
-		_ = sink(Event{Type: "persona.resolved", Status: StatusRunning, Payload: map[string]any{"persona_id": profile.PersonaID, "name": profile.Name, "version": profile.Version, "capabilities": profile.Capabilities, "allowed_tool_count": len(profile.AllowedTools)}})
+		_ = sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"expert_id": profile.ExpertID, "name": profile.Name, "version": profile.Version, "capabilities": profile.Capabilities, "allowed_tool_count": len(profile.AllowedTools)}})
 	}
 	if r.resolver != nil && len(request.Context.ResourceIDs) > 0 {
-		if request.ResolvedPersona != nil && request.ResolvedPersona.Role == "worker" {
+		if request.ResolvedExpert != nil && request.ResolvedExpert.Role == "worker" {
 			request.Context.RestrictKinds = true
-			if strings.TrimSpace(request.ResolvedPersona.Domain) != "" {
-				request.Context.AllowedKinds = []string{request.ResolvedPersona.Domain}
+			if strings.TrimSpace(request.ResolvedExpert.Domain) != "" {
+				request.Context.AllowedKinds = []string{request.ResolvedExpert.Domain}
 			}
 		}
 		resolved, resolveErr := r.resolver.Resolve(ctx, request.Context)
@@ -249,15 +249,15 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		if r.gateway != nil {
 			request.ToolGateway = r.gateway
 		}
-		if request.ResolvedPersona != nil && request.ResolvedPersona.Role == "worker" {
-			request.ResolvedContext = filterPersonaDomain(resolved, request.ResolvedPersona.Domain)
+		if request.ResolvedExpert != nil && request.ResolvedExpert.Role == "worker" {
+			request.ResolvedContext = filterExpertDomain(resolved, request.ResolvedExpert.Domain)
 			filteredResourceIDs := make([]string, 0, len(request.ResolvedContext.Resources))
 			for _, resource := range request.ResolvedContext.Resources {
 				filteredResourceIDs = append(filteredResourceIDs, resource.ID)
 			}
 			request.Context.ResourceIDs = filteredResourceIDs
-			if request.ResolvedPersona.Domain != "" {
-				request.Instruction += "\n\n资源领域约束：你是 " + request.ResolvedPersona.Domain + " 资源专家，只能对本次传入的该领域资源进行诊断；不得推断或声称检查了其他领域资源。"
+			if request.ResolvedExpert.Domain != "" {
+				request.Instruction += "\n\n资源领域约束：你是 " + request.ResolvedExpert.Domain + " 资源专家，只能对本次传入的该领域资源进行诊断；不得推断或声称检查了其他领域资源。"
 			}
 			if len(request.ResolvedContext.Tools) > 0 {
 				request.Requirements.Capabilities = append(request.Requirements.Capabilities, "tool_calling")
@@ -352,11 +352,11 @@ func executionContext(parent context.Context, budget Budget) (context.Context, c
 	return context.WithTimeout(parent, budget.Timeout)
 }
 
-func filterPersonaDomain(resolved ResolvedContext, domain string) *ResolvedContext {
+func filterExpertDomain(resolved ResolvedContext, domain string) *ResolvedContext {
 	filtered := &ResolvedContext{implementations: make(map[string]Tool)}
 	resourceIDs := make(map[string]struct{})
 	for _, resource := range resolved.Resources {
-		if PersonaDomainMatches(domain, resource.Kind) {
+		if ExpertDomainMatches(domain, resource.Kind) {
 			filtered.Resources = append(filtered.Resources, resource)
 			resourceIDs[resource.ID] = struct{}{}
 		}
@@ -377,8 +377,8 @@ func filterPersonaDomain(resolved ResolvedContext, domain string) *ResolvedConte
 	return filtered
 }
 
-// PersonaDomainMatches checks a resource kind against an expert's domain aliases.
-func PersonaDomainMatches(domain, kind string) bool {
+// ExpertDomainMatches checks a resource kind against an expert's domain aliases.
+func ExpertDomainMatches(domain, kind string) bool {
 	normalize := func(value string) string {
 		value = strings.ToLower(strings.TrimSpace(value))
 		switch value {

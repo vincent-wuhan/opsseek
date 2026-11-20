@@ -50,7 +50,7 @@ type Message struct {
 	Role        string       `json:"role"`
 	Content     string       `json:"content"`
 	SkillID     string       `json:"skill_id,omitempty"`
-	PersonaID   string       `json:"persona_id,omitempty"`
+	ExpertID   string       `json:"expert_id,omitempty"`
 	Links       []string     `json:"links,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	CreatedAt   time.Time    `json:"created_at"`
@@ -208,7 +208,7 @@ type StartInput struct {
 	ApplicationIDs                        []string
 	ProviderID, ModelName                 string
 	TargetResourceIDs                     []string
-	SkillID, PersonaID                    string
+	SkillID, ExpertID                    string
 	Links                                 []string
 	Attachments                           []Attachment
 	ApplicationContext                    json.RawMessage
@@ -217,7 +217,7 @@ type StartInput struct {
 
 type AppendMessageInput struct {
 	Role, Content      string
-	SkillID, PersonaID string
+	SkillID, ExpertID string
 	Links              []string
 	Attachments        []Attachment
 }

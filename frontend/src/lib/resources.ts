@@ -22,7 +22,7 @@ export const endpointResourceKinds = [
 ] as const;
 
 // Resource kinds with diagnostic context providers. Keep this list aligned with
-// the connector and MCP engine providers so Persona domain suggestions are usable.
+// the connector and MCP engine providers so Expert domain suggestions are usable.
 export const resourceDomainKinds = [
   'Host',
   'Docker',

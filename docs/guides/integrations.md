@@ -45,6 +45,6 @@ SQL 文本最多 4 KiB，列表默认最多 100 条。OceanBase 使用其自身 
 
 ## 5. 外部 LLM
 
-Provider 保存厂商地址、模型目录和加密凭据；Engine 负责模型调用、上下文、工具、预算、取消、流式事件和审计。Provider、Engine、Skill 和 Persona 是独立领域对象，不是通用 Resource。
+Provider 保存厂商地址、模型目录和加密凭据；Engine 负责模型调用、上下文、工具、预算、取消、流式事件和审计。Provider、Engine、Skill 和 Expert 是独立领域对象，不是通用 Resource。
 
 模型不能直接访问基础设施。每次工具调用仍需经过 Scope/资源权限、Connector 策略、预算和审计；Provider 或模型不可用时，确定性诊断仍应保留并明确标记 LLM 降级。

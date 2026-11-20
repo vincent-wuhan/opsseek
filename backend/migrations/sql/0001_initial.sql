@@ -1081,7 +1081,7 @@ CREATE TABLE inspection_policies (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    persona_id uuid,
+    expert_id uuid,
     CONSTRAINT inspection_policies_cron_check CHECK (((length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
     CONSTRAINT inspection_policies_maintenance_windows_check CHECK ((jsonb_typeof(maintenance_windows) = 'array'::text)),
     CONSTRAINT inspection_policies_max_concurrent_check CHECK (((max_concurrent >= 1) AND (max_concurrent <= 64))),
@@ -1385,20 +1385,20 @@ CREATE TABLE notification_templates (
     CONSTRAINT notification_templates_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120)))
 );
 
-CREATE TABLE persona_versions (
+CREATE TABLE expert_versions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    persona_id uuid NOT NULL,
+    expert_id uuid NOT NULL,
     version integer NOT NULL,
     config jsonb NOT NULL,
     status text DEFAULT 'draft'::text NOT NULL,
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
-    CONSTRAINT persona_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'disabled'::text]))),
-    CONSTRAINT persona_versions_version_check CHECK ((version > 0))
+    CONSTRAINT expert_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'disabled'::text]))),
+    CONSTRAINT expert_versions_version_check CHECK ((version > 0))
 );
 
-CREATE TABLE personas (
+CREATE TABLE experts (
     id uuid NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_id uuid NOT NULL,
@@ -1411,13 +1411,13 @@ CREATE TABLE personas (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    CONSTRAINT personas_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
-    CONSTRAINT personas_identifier_check CHECK (((length(btrim(identifier)) >= 1) AND (length(btrim(identifier)) <= 200))),
-    CONSTRAINT personas_identifier_no_whitespace CHECK ((identifier !~ '[[:space:]]'::text)),
-    CONSTRAINT personas_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
-    CONSTRAINT personas_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
-    CONSTRAINT personas_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text]))),
-    CONSTRAINT personas_tags_check CHECK ((jsonb_typeof(tags) = 'array'::text))
+    CONSTRAINT experts_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
+    CONSTRAINT experts_identifier_check CHECK (((length(btrim(identifier)) >= 1) AND (length(btrim(identifier)) <= 200))),
+    CONSTRAINT experts_identifier_no_whitespace CHECK ((identifier !~ '[[:space:]]'::text)),
+    CONSTRAINT experts_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
+    CONSTRAINT experts_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
+    CONSTRAINT experts_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text]))),
+    CONSTRAINT experts_tags_check CHECK ((jsonb_typeof(tags) = 'array'::text))
 );
 
 CREATE TABLE platforms (
@@ -1965,58 +1965,58 @@ INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'di
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'inspection:execute');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'diagnosis:read');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'diagnosis:start');
-INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'persona:use');
-INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'persona:manage');
-INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'persona:read');
+INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'expert:use');
+INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'expert:manage');
+INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'expert:read');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'skill:execute');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'skill:manage');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'skill:read');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'provider:use');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'provider:manage');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'provider:read');
-INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'persona:use');
-INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'persona:read');
+INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'expert:use');
+INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'expert:read');
 INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'skill:execute');
 INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'skill:read');
 INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'provider:use');
 INSERT INTO role_permissions VALUES ('85c46e68-001e-4988-8cae-ab2d11ee3d3e', 'provider:read');
-INSERT INTO role_permissions VALUES ('e9b6da21-9b77-4774-ba82-3259fc845000', 'persona:read');
+INSERT INTO role_permissions VALUES ('e9b6da21-9b77-4774-ba82-3259fc845000', 'expert:read');
 INSERT INTO role_permissions VALUES ('e9b6da21-9b77-4774-ba82-3259fc845000', 'skill:read');
 INSERT INTO role_permissions VALUES ('e9b6da21-9b77-4774-ba82-3259fc845000', 'provider:read');
-INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'persona:use');
-INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'persona:manage');
-INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'persona:read');
+INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'expert:use');
+INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'expert:manage');
+INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'expert:read');
 INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'skill:execute');
 INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'skill:manage');
 INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'skill:read');
 INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'provider:use');
 INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'provider:manage');
 INSERT INTO role_permissions VALUES ('a532826a-6fc9-457a-b6b9-0cdde6d40a10', 'provider:read');
-INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'persona:use');
-INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'persona:read');
+INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'expert:use');
+INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'expert:read');
 INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'skill:execute');
 INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'skill:read');
 INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'provider:use');
 INSERT INTO role_permissions VALUES ('3770afba-f895-4192-a5dd-9aa364f9070c', 'provider:read');
-INSERT INTO role_permissions VALUES ('8ce59528-658a-499e-b63d-28dad1596b0d', 'persona:read');
+INSERT INTO role_permissions VALUES ('8ce59528-658a-499e-b63d-28dad1596b0d', 'expert:read');
 INSERT INTO role_permissions VALUES ('8ce59528-658a-499e-b63d-28dad1596b0d', 'skill:read');
 INSERT INTO role_permissions VALUES ('8ce59528-658a-499e-b63d-28dad1596b0d', 'provider:read');
-INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'persona:use');
-INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'persona:manage');
-INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'persona:read');
+INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'expert:use');
+INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'expert:manage');
+INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'expert:read');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'skill:execute');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'skill:manage');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'skill:read');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'provider:use');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'provider:manage');
 INSERT INTO role_permissions VALUES ('ce4a0d04-44de-49b6-b4d0-03b8b4b0f03d', 'provider:read');
-INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'persona:use');
-INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'persona:read');
+INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'expert:use');
+INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'expert:read');
 INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'skill:execute');
 INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'skill:read');
 INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'provider:use');
 INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'provider:read');
-INSERT INTO role_permissions VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'persona:read');
+INSERT INTO role_permissions VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'expert:read');
 INSERT INTO role_permissions VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'skill:read');
 INSERT INTO role_permissions VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'provider:read');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'engine:use');
@@ -2354,14 +2354,14 @@ ALTER TABLE ONLY notification_templates
 ALTER TABLE ONLY notification_templates
     ADD CONSTRAINT notification_templates_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY persona_versions
-    ADD CONSTRAINT persona_versions_persona_id_version_key UNIQUE (persona_id, version);
+ALTER TABLE ONLY expert_versions
+    ADD CONSTRAINT expert_versions_expert_id_version_key UNIQUE (expert_id, version);
 
-ALTER TABLE ONLY persona_versions
-    ADD CONSTRAINT persona_versions_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY expert_versions
+    ADD CONSTRAINT expert_versions_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY personas
-    ADD CONSTRAINT personas_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY experts
+    ADD CONSTRAINT experts_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY platforms
     ADD CONSTRAINT platforms_code_key UNIQUE (code);
@@ -2569,7 +2569,7 @@ CREATE INDEX inspection_health_snapshots_target_idx ON inspection_health_snapsho
 
 CREATE INDEX inspection_jobs_claim_idx ON inspection_jobs USING btree (status, available_at) WHERE (status = ANY (ARRAY['queued'::text, 'leased'::text]));
 
-CREATE INDEX inspection_policies_persona_idx ON inspection_policies USING btree (persona_id) WHERE ((persona_id IS NOT NULL) AND (deleted_at IS NULL));
+CREATE INDEX inspection_policies_expert_idx ON inspection_policies USING btree (expert_id) WHERE ((expert_id IS NOT NULL) AND (deleted_at IS NULL));
 
 CREATE INDEX inspection_policies_scope_idx ON inspection_policies USING btree (scope_id) WHERE (deleted_at IS NULL);
 
@@ -2605,15 +2605,15 @@ CREATE UNIQUE INDEX notification_rules_scope_name_unique ON notification_rules U
 
 CREATE UNIQUE INDEX notification_templates_scope_name_unique ON notification_templates USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
-CREATE INDEX persona_versions_persona_idx ON persona_versions USING btree (persona_id, version DESC);
+CREATE INDEX expert_versions_expert_idx ON expert_versions USING btree (expert_id, version DESC);
 
-CREATE INDEX persona_versions_published_idx ON persona_versions USING btree (persona_id, version DESC) WHERE (status = 'published'::text);
+CREATE INDEX expert_versions_published_idx ON expert_versions USING btree (expert_id, version DESC) WHERE (status = 'published'::text);
 
-CREATE UNIQUE INDEX personas_scope_identifier_unique ON personas USING btree (scope_id, lower(identifier)) WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX experts_scope_identifier_unique ON experts USING btree (scope_id, lower(identifier)) WHERE (deleted_at IS NULL);
 
-CREATE INDEX personas_scope_idx ON personas USING btree (scope_id) WHERE (deleted_at IS NULL);
+CREATE INDEX experts_scope_idx ON experts USING btree (scope_id) WHERE (deleted_at IS NULL);
 
-CREATE UNIQUE INDEX personas_scope_name_unique ON personas USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX experts_scope_name_unique ON experts USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
 CREATE INDEX project_topology_annotations_project_idx ON project_topology_annotations USING btree (project_id, created_at, id);
 
@@ -2729,7 +2729,7 @@ CREATE TRIGGER notification_template_versions_immutable BEFORE UPDATE ON notific
 
 CREATE TRIGGER notification_templates_prevent_share_revocation BEFORE UPDATE OF share_with_children ON notification_templates FOR EACH ROW EXECUTE FUNCTION reject_notification_share_revocation();
 
-CREATE TRIGGER personas_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON personas FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
+CREATE TRIGGER experts_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON experts FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 
 CREATE TRIGGER platforms_validate_scope BEFORE INSERT OR UPDATE OF scope_id ON platforms FOR EACH ROW EXECUTE FUNCTION validate_organization_scope();
 
@@ -2941,7 +2941,7 @@ ALTER TABLE ONLY inspection_policies
     ADD CONSTRAINT inspection_policies_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_persona_id_fkey FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE SET NULL;
+    ADD CONSTRAINT inspection_policies_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY inspection_policies
     ADD CONSTRAINT inspection_policies_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
@@ -3093,14 +3093,14 @@ ALTER TABLE ONLY notification_templates
 ALTER TABLE ONLY notification_templates
     ADD CONSTRAINT notification_templates_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
-ALTER TABLE ONLY persona_versions
-    ADD CONSTRAINT persona_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY expert_versions
+    ADD CONSTRAINT expert_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
 
-ALTER TABLE ONLY persona_versions
-    ADD CONSTRAINT persona_versions_persona_id_fkey FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY expert_versions
+    ADD CONSTRAINT expert_versions_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY personas
-    ADD CONSTRAINT personas_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+ALTER TABLE ONLY experts
+    ADD CONSTRAINT experts_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
 ALTER TABLE ONLY platforms
     ADD CONSTRAINT platforms_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);

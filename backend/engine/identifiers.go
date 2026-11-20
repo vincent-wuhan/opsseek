@@ -194,7 +194,7 @@ var modelInternalIDFields = map[string]struct{}{
 	"resource_id": {}, "resource_ids": {}, "instance_id": {}, "instance_ids": {},
 	"dependency_id": {}, "dependency_ids": {}, "relation_id": {}, "relation_ids": {},
 	"scope_id": {}, "session_id": {}, "run_id": {}, "execution_id": {}, "actor_user_id": {},
-	"provider_id": {}, "skill_id": {}, "persona_id": {}, "workflow_id": {},
+	"provider_id": {}, "skill_id": {}, "expert_id": {}, "workflow_id": {},
 	"target_resource_id": {}, "target_resource_ids": {}, "source_resource_id": {}, "evidence_id": {}, "evidence_ids": {},
 	"call_id": {},
 }

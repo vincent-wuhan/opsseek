@@ -1,6 +1,6 @@
 # 历史：Provider 与 Engine 设计
 
-> 本文保留 I003 的运行契约说明。当前实现以[大模型领域对象](llm-domains.md)为准：Provider、Skill、Persona 均为独立领域对象，运行时统一称为 Engine。
+> 本文保留 I003 的运行契约说明。当前实现以[大模型领域对象](llm-domains.md)为准：Provider、Skill、Expert 均为独立领域对象，运行时统一称为 Engine。
 
 **状态：** I003 实施版本
 **适用范围：** I003 后续 Engine 改造
@@ -107,16 +107,16 @@ Diagnosis Adapter     Inspection Adapter     Workflow Adapter
                          Provider + Model
 ```
 
-Skill 不是执行运行时。Skill 只提供可选的专家指令、工具声明、输入/输出 Schema 和目标资源约束；`SkillService.ResolvePlan` 将已发布版本解析为只读 `ExecutionPlan`，由 Runtime 注入请求。Skill 不持有模型客户端、Connector、ADK Runner 或执行 Store。未指定 Skill 的诊断、对话和巡检仍直接使用 Persona 或内置指令进入 Engine。这样所有场景共享同一套模型固定、推理循环、Tool Calling、预算、取消、流式事件和审计行为，不会因为是否使用 Skill 产生两套执行语义。
+Skill 不是执行运行时。Skill 只提供可选的专家指令、工具声明、输入/输出 Schema 和目标资源约束；`SkillService.ResolvePlan` 将已发布版本解析为只读 `ExecutionPlan`，由 Runtime 注入请求。Skill 不持有模型客户端、Connector、ADK Runner 或执行 Store。未指定 Skill 的诊断、对话和巡检仍直接使用 Expert 或内置指令进入 Engine。这样所有场景共享同一套模型固定、推理循环、Tool Calling、预算、取消、流式事件和审计行为，不会因为是否使用 Skill 产生两套执行语义。
 
 代码分层约束：
 
 - `backend/engine` 持有唯一的通用 `AgentRunner` 和 `Runtime`；它不依赖 Skill、Diagnosis 或具体 Connector。
 - `backend/skill` 只实现独立 Skill/版本解析，并输出 `engine.ExecutionPlan`；不得依赖模型、Connector、执行 Store，也不得定义 Runner 或执行入口。
 - `backend/diagnosis` 只负责会话、诊断计划、Evidence 和报告，并直接依赖 `engine.Engine`。
-- `backend/inspection` 和 `backend/engine/workflow_service.go` 同样通过 `engine.Engine` 执行 Agent，不直接访问模型客户端。巡检策略可以选择一个 Persona；未选择时使用内置巡检解释契约，不再把 Skill 作为必选执行依赖。
+- `backend/inspection` 和 `backend/engine/workflow_service.go` 同样通过 `engine.Engine` 执行 Agent，不直接访问模型客户端。巡检策略可以选择一个 Expert；未选择时使用内置巡检解释契约，不再把 Skill 作为必选执行依赖。
 
-当前实现由 `engine.Runtime` 统一管理生命周期、上下文、取消和计划解析：无 Skill 的请求直接进入 Agent Runner；带 `skill_id` 或 `skill_version_id` 的请求先经 `PlanResolver` 注入执行计划，然后仍进入同一个 Runner。Diagnosis、Inspection 和 Workflow 都直接使用该路径；巡检未配置 Persona 时使用内置契约。不存在 Skill Runner 回退路径或第二套 Agent Loop。
+当前实现由 `engine.Runtime` 统一管理生命周期、上下文、取消和计划解析：无 Skill 的请求直接进入 Agent Runner；带 `skill_id` 或 `skill_version_id` 的请求先经 `PlanResolver` 注入执行计划，然后仍进入同一个 Runner。Diagnosis、Inspection 和 Workflow 都直接使用该路径；巡检未配置 Expert 时使用内置契约。不存在 Skill Runner 回退路径或第二套 Agent Loop。
 
 ### 3.5 统一对话与可选资源上下文
 
@@ -128,36 +128,36 @@ AI 诊断工作台不再根据用户文本把会话拆分为“普通对话”�
 
 无资源上下文的回答不需要 Evidence 或诊断假设；已选择资源但模型未调用工具时，回答会保留原文，同时标注资源相关结论尚待核验。只有产生工具证据时，系统才持久化 Evidence、受支持假设和相应的可追溯建议。
 
-### 3.6 Persona
+### 3.6 Expert
 
-Persona 是独立领域中的可复用专家智能体配置，不是通用 Resource，也不直接保存
+Expert 是独立领域中的可复用专家智能体配置，不是通用 Resource，也不直接保存
 Provider 地址或凭据。它包含版本、专家指令、适用资源类型、所需模型能力、工具白名单
-以及可选的输入/输出 JSON Schema，并使用独立的 `persona:read` 与 `persona:use` 权限。
+以及可选的输入/输出 JSON Schema，并使用独立的 `expert:read` 与 `expert:use` 权限。
 
-一次执行可以选择只使用 Skill、只使用 Persona，或同时使用 Skill 和 Persona。
-组合执行时，Persona 指令作为专家约束放在 Skill 指令之前，二者都必须满足输入和
-输出契约；Persona 的工具白名单是最终限制，模型能力要求与执行场景要求取并集。
-只使用 Persona 时，Engine 使用其指令和契约创建临时执行，不伪造 Skill 版本记录，
+一次执行可以选择只使用 Skill、只使用 Expert，或同时使用 Skill 和 Expert。
+组合执行时，Expert 指令作为专家约束放在 Skill 指令之前，二者都必须满足输入和
+输出契约；Expert 的工具白名单是最终限制，模型能力要求与执行场景要求取并集。
+只使用 Expert 时，Engine 使用其指令和契约创建临时执行，不伪造 Skill 版本记录，
 但仍经过统一的模型解析、上下文工具策略、生命周期事件和审计链路。
 
-Persona 的创建、更新、启用和停用使用独立 Persona API，
+Expert 的创建、更新、启用和停用使用独立 Expert API，
 但复用平台统一的 Scope、RBAC 和审计机制；执行请求只传递
-`persona_id`，不会把提示词或工具白名单直接从客户端注入运行时。
+`expert_id`，不会把提示词或工具白名单直接从客户端注入运行时。
 
-Persona 的契约快照通过以下版本 API 管理：
+Expert 的契约快照通过以下版本 API 管理：
 
-- `POST/GET /api/v1/personas/{profileID}/versions`：创建或查询版本；
-- `POST /api/v1/personas/{profileID}/versions/{versionID}/publish`：发布版本；
-- `POST /api/v1/personas/{profileID}/versions/{versionID}/disable`：停用版本。
+- `POST/GET /api/v1/experts/{profileID}/versions`：创建或查询版本；
+- `POST /api/v1/experts/{profileID}/versions/{versionID}/publish`：发布版本；
+- `POST /api/v1/experts/{profileID}/versions/{versionID}/disable`：停用版本。
 
-执行时优先使用该 Persona 的最新已发布版本；没有已发布版本时才使用 Persona 主表中的初始配置。
+执行时优先使用该 Expert 的最新已发布版本；没有已发布版本时才使用 Expert 主表中的初始配置。
 版本发布后不可修改，新的变更必须创建新版本。
 
 #### 职能专家与资源专家
 
-Persona 可声明为 `manager`（职能专家）或 `worker`（资源专家）。职能专家负责理解问题、选择已配置的资源专家并汇总报告；资源专家通过 `domain` 限定资源类型，只能检查用户本次明确选择且已通过当前 Scope/RBAC 授权的匹配资源。显式声明为 Worker 时必须设置领域；未设置领域的历史配置不会获得资源工具。Manager 不直接获得连接器工具，委派由后端生成的内部工具执行，子执行再次经过 Persona 解析、资源解析和 PolicyGateway。当前只支持一层 Manager→Worker、最多 5 次委派，并对每个 Worker 子执行单独限预算；不支持 Worker 继续委派。
+Expert 可声明为 `manager`（职能专家）或 `worker`（资源专家）。职能专家负责理解问题、选择已配置的资源专家并汇总报告；资源专家通过 `domain` 限定资源类型，只能检查用户本次明确选择且已通过当前 Scope/RBAC 授权的匹配资源。显式声明为 Worker 时必须设置领域；未设置领域的历史配置不会获得资源工具。Manager 不直接获得连接器工具，委派由后端生成的内部工具执行，子执行再次经过 Expert 解析、资源解析和 PolicyGateway。当前只支持一层 Manager→Worker、最多 5 次委派，并对每个 Worker 子执行单独限预算；不支持 Worker 继续委派。
 
-专家图的可视化编辑、用户自定义节点/边、递归委派、动态规划和更复杂的并行/条件调度暂不开放。现阶段静态 Worker Persona ID 列表和单层委派覆盖诊断职责分工；待出现需要表达条件分支、跨域依赖或可观测调度策略的实际场景，再评估开放专家图及调度器，避免先引入独立图模型和工作流运行时。
+专家图的可视化编辑、用户自定义节点/边、递归委派、动态规划和更复杂的并行/条件调度暂不开放。现阶段静态 Worker Expert ID 列表和单层委派覆盖诊断职责分工；待出现需要表达条件分支、跨域依赖或可观测调度策略的实际场景，再评估开放专家图及调度器，避免先引入独立图模型和工作流运行时。
 
 ## 4. Provider 数据模型
 
@@ -425,7 +425,7 @@ Engine 在调用模型前生成一份不可变的选择快照：
 ```text
 execution.started
 execution.plan.resolved (可选)
-persona.resolved (可选)
+expert.resolved (可选)
 context.loaded (有上下文时)
 model.started
 assistant.delta
@@ -475,7 +475,7 @@ Reasoning summary（阶段性分析摘要）
 |---|---|---|
 | 执行启动 | `execution.started` | profile、执行时间 |
 | 执行计划 | `execution.plan.resolved`（可选） | 计划资源、版本、工具数量 |
-| Persona 配置 | `persona.resolved`（可选） | 配置对象、版本、能力和工具数量 |
+| Expert 配置 | `expert.resolved`（可选） | 配置对象、版本、能力和工具数量 |
 | 上下文加载 | `context.loaded`（有上下文时） | 资源、工具和事实数量 |
 | 阶段变更 | `phase.changed` | `phase`、可选 `detail`、`elapsed_ms` |
 | 模型回合开始 | `model.started` | iteration、目标摘要、`elapsed_ms` |
@@ -622,7 +622,7 @@ KnowledgeBase 和 Workflow 本体使用 Resource API 管理；`0027_knowledge_wo
   "name": "诊断摘要",
   "config": {
     "purpose": "diagnosis",
-    "persona_id": "profile-resource-id",
+    "expert_id": "profile-resource-id",
     "task": "根据前置节点证据生成诊断摘要",
     "context": {"resource_ids": ["postgres-resource-id"]},
     "stream": false
@@ -780,7 +780,7 @@ AI 诊断对话框使用级联选择器：
 
 ## 16. 数据库契约
 
-当前数据库只保留 Provider、Scope 场景绑定、Skill/Persona 版本和
+当前数据库只保留 Provider、Scope 场景绑定、Skill/Expert 版本和
 Engine 统一事件/工具审计表。Skill 不拥有执行表；历史版本中的旧 AI 资源和
 Skill 专属执行表由硬切迁移删除，运行时不再读取或写入这些结构。
 
@@ -883,7 +883,7 @@ Diagnosis / Inspection / Skill / Workflow
 
 该方案的关键不是把多个 SDK 的 API 做一层同名包装，而是把执行职责拆成三层：
 
-1. **平台控制层。** 解析 Scope、Provider/Model、Persona/Skill、资源上下文、工具策略、预算、取消、审计和持久化事件；
+1. **平台控制层。** 解析 Scope、Provider/Model、Expert/Skill、资源上下文、工具策略、预算、取消、审计和持久化事件；
 2. **统一 Engine 契约。** 定义模型回合、工具请求、Observation、最终输出、错误和终态事件的规范语义；
 3. **Runtime Adapter。** 负责把规范请求和受控工具转换成 ADK 或候选框架的调用，并把框架事件转换回规范事件。
 

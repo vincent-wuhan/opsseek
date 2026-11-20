@@ -30,7 +30,7 @@ type Options struct {
 	Connectors               connectorService
 	LLMs                     llmService
 	Skills                   skillService
-	Personas                 personaService
+	Experts                 expertService
 	Engine                   engine.Engine
 	EngineCatalog            engineCatalogService
 	EngineEvents             engine.EventStore
@@ -131,7 +131,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				if recorder, ok := options.Connectors.(connectionCheckRecorder); ok {
 					connectionChecks = recorder
 				}
-				registerAIRoutes(aiRouter, options.LLMs, options.Skills, options.Personas, options.Authorization, options.Auditor, connectionChecks, requirePermission)
+				registerAIRoutes(aiRouter, options.LLMs, options.Skills, options.Experts, options.Authorization, options.Auditor, connectionChecks, requirePermission)
 				registerEngineCatalogRoutes(aiRouter, options.EngineCatalog, requirePermission)
 				registerEngineRoutes(aiRouter, options.Engine, requirePermission)
 				registerEngineEventRoutes(aiRouter, options.EngineEvents, requirePermission)

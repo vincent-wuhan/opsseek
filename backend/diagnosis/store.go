@@ -101,7 +101,7 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 			return Session{}, mapStoreError(err)
 		}
 	}
-	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, PersonaID: input.PersonaID, Links: input.Links, Attachments: input.Attachments})
+	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, ExpertID: input.ExpertID, Links: input.Links, Attachments: input.Attachments})
 	if err != nil {
 		return Session{}, fmt.Errorf("encode diagnosis message metadata: %w", err)
 	}
@@ -236,7 +236,7 @@ func (s *store) AppendMessage(ctx context.Context, sessionID string, input Appen
 
 func marshalMessageMetadata(input AppendMessageInput) ([]byte, error) {
 	return json.Marshal(map[string]any{
-		"skill_id": input.SkillID, "persona_id": input.PersonaID,
+		"skill_id": input.SkillID, "expert_id": input.ExpertID,
 		"links": input.Links, "attachments": input.Attachments,
 	})
 }

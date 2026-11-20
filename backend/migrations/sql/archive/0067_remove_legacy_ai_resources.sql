@@ -1,11 +1,11 @@
--- Hard cut to the independent Provider, Engine, Skill and Persona domains.
+-- Hard cut to the independent Provider, Engine, Skill and Expert domains.
 -- The generic resource catalog must not retain rows, schemas, permissions, or
 -- relation types for those objects. Existing independent rows are preserved.
 
 CREATE TEMP TABLE legacy_ai_resources ON COMMIT DROP AS
 SELECT id
   FROM resources
- WHERE kind IN ('LLM', 'LLMProvider', 'AIProvider', 'Provider', 'Skill', 'AgentProfile', 'Persona', 'AIEngine');
+ WHERE kind IN ('LLM', 'LLMProvider', 'AIProvider', 'Provider', 'Skill', 'AgentProfile', 'Expert', 'AIEngine');
 
 DELETE FROM resource_relations
  WHERE relation_type IN ('uses_provider', 'uses_skill')
@@ -18,7 +18,7 @@ DELETE FROM resource_role_bindings WHERE resource_id IN (SELECT id FROM legacy_a
 DELETE FROM scope_defaults WHERE resource_id IN (SELECT id FROM legacy_ai_resources);
 
 DELETE FROM resource_schemas
- WHERE kind IN ('LLM', 'LLMProvider', 'AIProvider', 'Provider', 'Skill', 'AgentProfile', 'Persona', 'AIEngine');
+ WHERE kind IN ('LLM', 'LLMProvider', 'AIProvider', 'Provider', 'Skill', 'AgentProfile', 'Expert', 'AIEngine');
 
 DELETE FROM resources WHERE id IN (SELECT id FROM legacy_ai_resources);
 

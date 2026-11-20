@@ -4,7 +4,7 @@ export type NavigationView =
   | 'resource'
   | 'llm'
   | 'skill'
-  | 'persona'
+  | 'expert'
   | 'diagnosis'
   | 'inspection'
   | 'notification'
@@ -16,7 +16,7 @@ const titles: Record<NavigationView, string> = {
   resource: '资源管理',
   llm: '模型引擎',
   skill: '技能编排',
-  persona: '专家协同',
+  expert: '专家协同',
   diagnosis: '智能诊断',
   inspection: '智能巡检',
   notification: '通知中心',
@@ -29,7 +29,7 @@ const breadcrumbs: Record<NavigationView, string> = {
   resource: '资源',
   llm: '模型',
   skill: '技能',
-  persona: '专家',
+  expert: '专家',
   diagnosis: '诊断',
   inspection: '巡检',
   notification: '通知',

@@ -1,4 +1,4 @@
-package persona
+package expert
 
 import (
 	"context"
@@ -10,8 +10,8 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("Persona data not found")
-	ErrConflict = errors.New("Persona data conflicts with existing data")
+	ErrNotFound = errors.New("Expert data not found")
+	ErrConflict = errors.New("Expert data conflicts with existing data")
 )
 
 type ValidationError struct{ Message string }
@@ -30,10 +30,10 @@ func mapStoreError(err error) error {
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "23503", "23514", "22P02":
-			return invalid("Persona references invalid or unavailable data")
+			return invalid("Expert references invalid or unavailable data")
 		case "23505":
 			return ErrConflict
 		}
 	}
-	return fmt.Errorf("store Persona data: %w", err)
+	return fmt.Errorf("store Expert data: %w", err)
 }

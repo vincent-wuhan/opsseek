@@ -323,8 +323,8 @@ textarea:focus {
   --theme-overview-warning: #905e1e;
   --theme-overview-danger: #ab4638;
   --theme-login-brand: #c3612e;
-  --theme-persona-info-border: #b5c0cf;
-  --theme-persona-success-border: #b2c0b2;
+  --theme-expert-info-border: #b5c0cf;
+  --theme-expert-success-border: #b2c0b2;
   --theme-shadow-panel: rgba(58, 52, 49, 0.1);
   --theme-role-admin-bg: #f6eae7;
   --theme-role-admin-border: #d2a29e;
@@ -560,8 +560,8 @@ textarea:focus {
   --theme-overview-warning: #f3d69c;
   --theme-overview-danger: #fdbbab;
   --theme-login-brand: #4aa78b;
-  --theme-persona-info-border: #43505f;
-  --theme-persona-success-border: #617066;
+  --theme-expert-info-border: #43505f;
+  --theme-expert-success-border: #617066;
   --theme-shadow-panel: rgba(238, 228, 223, 0.1);
   --theme-role-admin-bg: #403330;
   --theme-role-admin-border: #8e6562;

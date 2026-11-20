@@ -12,7 +12,7 @@
     type Provider,
     type Resource,
     type SkillCatalogItem,
-    type PersonaCatalogItem,
+    type ExpertCatalogItem,
     type Team
   } from '../../lib/api';
   import { resourceHasConnector } from '../../lib/resources';
@@ -26,7 +26,7 @@
   export let scopeId = '';
   export let providers: Provider[] = [];
   export let skills: SkillCatalogItem[] = [];
-  export let personas: PersonaCatalogItem[] = [];
+  export let experts: ExpertCatalogItem[] = [];
   export let organizationTeamCount = 0;
   export let organizationMemberCount: number | null = null;
   export let resourceSchemaName: (kind: string) => string;
@@ -617,7 +617,7 @@
         <p class="summary-secondary">
           <span>个模型引擎</span>{' '}<span>·</span>{' '}<b>{skills.length}</b
           >{' '}<span>项技能</span>{' '}<span>·</span>{' '}<b
-            >{personas.length}</b
+            >{experts.length}</b
           >{' '}<span>位专家</span>
         </p>
       </div>

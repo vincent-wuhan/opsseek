@@ -203,11 +203,11 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
           }
         ]
       });
-    if (path.endsWith('/personas'))
+    if (path.endsWith('/experts'))
       return json({
         items: [
           {
-            id: 'persona-1',
+            id: 'expert-1',
             scope_id: ids.platform,
             name: 'Default Diagnostic',
             description: 'test',
@@ -216,11 +216,11 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
           }
         ]
       });
-    if (path.includes('/personas/') && path.endsWith('/versions'))
+    if (path.includes('/experts/') && path.endsWith('/versions'))
       return json([
         {
-          id: 'persona-version-1',
-          persona_id: 'persona-1',
+          id: 'expert-version-1',
+          expert_id: 'expert-1',
           version: 1,
           config: {
             version: 1,
@@ -395,7 +395,7 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
           status: 'active',
           target_resource_ids: [],
           target_labels: { env: 'prod' },
-          persona_id: '',
+          expert_id: '',
           timeout: 120000000000,
           retries: 1,
           max_concurrent: 2,
@@ -733,7 +733,7 @@ test.describe('T07 console', () => {
     await expect(page.getByLabel('打开用户菜单')).toBeVisible();
   });
 
-  test('opens the personal center and saves user display preferences', async ({
+  test('opens the user center and saves user display preferences', async ({
     page
   }) => {
     await pageData(page);
@@ -925,7 +925,7 @@ test.describe('T10 and T11 workbenches', () => {
     ).toHaveCount(1);
   });
 
-  test('opens the independent Persona management page', async ({ page }) => {
+  test('opens the independent Expert management page', async ({ page }) => {
     await pageData(page);
     await page.goto('/');
     await page.getByRole('button', { name: '专家' }).click();
@@ -962,11 +962,11 @@ test.describe('T13 inspection console', () => {
     await policyForm
       .getByLabel('标签选择器（JSON 对象）')
       .fill('{"env":"prod"}');
-    const personaSelect = policyForm.getByLabel('解释 Persona（可选）');
+    const expertSelect = policyForm.getByLabel('解释 Expert（可选）');
     await expect(
-      personaSelect.locator('option', { hasText: 'Default Diagnostic' })
+      expertSelect.locator('option', { hasText: 'Default Diagnostic' })
     ).toHaveCount(1);
-    await personaSelect.selectOption('persona-1');
+    await expertSelect.selectOption('expert-1');
     await policyForm.getByRole('button', { name: '创建策略' }).click();
     await expect(page.getByText('Hourly health')).toBeVisible();
 
