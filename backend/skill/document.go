@@ -1,303 +1,132 @@
 package skill
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
 
-var (
-	skillIdentifierPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{2,119}$`)
-	skillVersionPattern    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
-)
+var skillNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
-// ParseDocument converts all supported source formats into one validated
-// document. The normalized JSON is the value that should be persisted and
-// used by runners; Raw is retained for display and round-tripping.
-func ParseDocument(format string, raw []byte) (ParsedDocument, error) {
-	format = strings.ToLower(strings.TrimSpace(format))
-	if format != BodyFormatJSON && format != BodyFormatYAML && format != BodyFormatMarkdown {
-		return ParsedDocument{}, invalid("Skill body format must be json, yaml or markdown")
-	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return ParsedDocument{}, invalid("Skill document must not be empty")
-	}
+const maxFrontMatterBytes = 64 << 10
 
-	var value map[string]any
-	var err error
-	if format == BodyFormatMarkdown {
-		value, err = parseMarkdownDocument(string(raw))
-	} else {
-		value, err = parseStructuredDocument(format, raw)
+// ParseDocument reads standard SKILL.md without requiring platform metadata,
+// SemVer, schemas or a particular Markdown structure. It performs no I/O.
+func ParseDocument(raw []byte) (ParsedDocument, error) {
+	if len(raw) > MaxSkillFileBytes || !utf8.Valid(raw) || bytes.ContainsRune(raw, 0) {
+		return ParsedDocument{}, invalid("SKILL.md must be UTF-8 text within the size limit")
 	}
-	if err != nil {
-		return ParsedDocument{}, invalid(fmt.Sprintf("invalid Skill document: %v", err))
+	text := strings.ReplaceAll(strings.TrimPrefix(string(raw), "\ufeff"), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) < 3 || lines[0] != "---" {
+		return ParsedDocument{}, invalid("SKILL.md requires YAML frontmatter")
 	}
-	document, err := documentFromMap(value)
-	if err != nil {
+	closing := 1
+	for closing < len(lines) && strings.TrimSpace(lines[closing]) != "---" {
+		closing++
+	}
+	if closing == len(lines) {
+		return ParsedDocument{}, invalid("SKILL.md frontmatter is not closed")
+	}
+	front := strings.Join(lines[1:closing], "\n")
+	if len(front) > maxFrontMatterBytes {
+		return ParsedDocument{}, invalid("SKILL.md frontmatter exceeds 64 KiB")
+	}
+	var node yaml.Node
+	if err := yaml.Unmarshal([]byte(front), &node); err != nil {
+		return ParsedDocument{}, invalid(fmt.Sprintf("invalid SKILL.md frontmatter: %v", err))
+	}
+	if len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
+		return ParsedDocument{}, invalid("SKILL.md frontmatter must be a mapping")
+	}
+	if err := validateYAMLNode(&node, 0); err != nil {
 		return ParsedDocument{}, err
 	}
-	normalized, err := json.Marshal(document)
-	if err != nil {
-		return ParsedDocument{}, fmt.Errorf("normalize Skill document: %w", err)
+	var fields map[string]any
+	if err := node.Decode(&fields); err != nil {
+		return ParsedDocument{}, invalid(fmt.Sprintf("invalid SKILL.md fields: %v", err))
 	}
-	digest := sha256.Sum256(normalized)
-	return ParsedDocument{
-		Format:        format,
-		Raw:           string(raw),
-		Document:      document,
-		Normalized:    normalized,
-		ContentSHA256: hex.EncodeToString(digest[:]),
-	}, nil
-}
-
-func ValidateDocument(document Document) error {
-	return validateDocument(document)
-}
-
-func parseStructuredDocument(format string, raw []byte) (map[string]any, error) {
-	var value any
-	if format == BodyFormatJSON {
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return nil, err
+	// Extensions are retained, but must remain safe to persist as JSON.
+	if _, err := json.Marshal(fields); err != nil {
+		return ParsedDocument{}, invalid("SKILL.md fields must be JSON-compatible values")
+	}
+	name, _ := fields["name"].(string)
+	description, _ := fields["description"].(string)
+	if len(name) > 64 || !skillNamePattern.MatchString(name) {
+		return ParsedDocument{}, invalid("name must contain 1–64 lowercase letters, digits or single internal hyphens")
+	}
+	if strings.TrimSpace(description) == "" || utf8.RuneCountInString(description) > 1024 {
+		return ParsedDocument{}, invalid("description must contain 1–1024 characters")
+	}
+	fm := FrontMatter{Name: name, Description: description, Fields: fields}
+	for _, key := range []string{"license", "compatibility", "allowed-tools"} {
+		value, exists := fields[key]
+		if !exists {
+			continue
 		}
-	} else if err := yaml.Unmarshal(raw, &value); err != nil {
-		return nil, err
-	}
-	return objectValue(value)
-}
-
-func parseMarkdownDocument(raw string) (map[string]any, error) {
-	text := strings.ReplaceAll(strings.TrimPrefix(raw, "\ufeff"), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
-		return nil, fmt.Errorf("markdown Skill documents require YAML front matter")
-	}
-	closing := -1
-	for index := 1; index < len(lines); index++ {
-		if strings.TrimSpace(lines[index]) == "---" {
-			closing = index
-			break
-		}
-	}
-	if closing < 0 {
-		return nil, fmt.Errorf("markdown Skill front matter is not closed")
-	}
-	value, err := parseStructuredDocument(BodyFormatYAML, []byte(strings.Join(lines[1:closing], "\n")))
-	if err != nil {
-		return nil, err
-	}
-	body := strings.TrimSpace(strings.Join(lines[closing+1:], "\n"))
-	if body == "" {
-		return nil, fmt.Errorf("markdown Skill body is required")
-	}
-	spec, ok := value["spec"].(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("spec must be an object")
-	}
-	if _, exists := spec["body"]; exists {
-		return nil, fmt.Errorf("markdown body must be outside front matter")
-	}
-	spec["body"] = body
-	value["spec"] = spec
-	return value, nil
-}
-
-func objectValue(value any) (map[string]any, error) {
-	converted, err := yamlObject(value)
-	if err != nil {
-		return nil, err
-	}
-	object, ok := converted.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("document root must be an object")
-	}
-	return object, nil
-}
-
-func yamlObject(value any) (any, error) {
-	switch item := value.(type) {
-	case map[string]any:
-		result := make(map[string]any, len(item))
-		for key, child := range item {
-			converted, err := yamlObject(child)
-			if err != nil {
-				return nil, err
-			}
-			result[key] = converted
-		}
-		return result, nil
-	case map[any]any:
-		result := make(map[string]any, len(item))
-		for key, child := range item {
-			name, ok := key.(string)
-			if !ok {
-				return nil, fmt.Errorf("object keys must be strings")
-			}
-			converted, err := yamlObject(child)
-			if err != nil {
-				return nil, err
-			}
-			result[name] = converted
-		}
-		return result, nil
-	case []any:
-		result := make([]any, len(item))
-		for index, child := range item {
-			converted, err := yamlObject(child)
-			if err != nil {
-				return nil, err
-			}
-			result[index] = converted
-		}
-		return result, nil
-	default:
-		return value, nil
-	}
-}
-
-func documentFromMap(value map[string]any) (Document, error) {
-	if err := rejectUnknown(value, "document", map[string]bool{"api_version": true, "kind": true, "metadata": true, "spec": true}); err != nil {
-		return Document{}, err
-	}
-	metadata, ok := value["metadata"].(map[string]any)
-	if !ok {
-		return Document{}, invalid("Skill metadata must be an object")
-	}
-	if err := rejectUnknown(metadata, "metadata", map[string]bool{"name": true, "identifier": true, "version": true, "category": true, "tags": true, "maintainer": true}); err != nil {
-		return Document{}, err
-	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return Document{}, fmt.Errorf("encode Skill document: %w", err)
-	}
-	var document Document
-	if err := json.Unmarshal(raw, &document); err != nil {
-		return Document{}, fmt.Errorf("decode Skill document: %w", err)
-	}
-	if err := validateDocument(document); err != nil {
-		return Document{}, err
-	}
-	return document, nil
-}
-
-func validateDocument(document Document) error {
-	if document.APIVersion != DocumentAPIVersion {
-		return invalid("Skill document api_version must be opsseek.skill/v1")
-	}
-	if document.Kind != DocumentKind {
-		return invalid("Skill document kind must be Skill")
-	}
-	if err := validateMetadata(document.Metadata); err != nil {
-		return err
-	}
-	if document.Spec == nil {
-		return invalid("Skill document spec is required")
-	}
-	if err := rejectUnknown(document.Spec, "spec", map[string]bool{"description": true, "input_schema": true, "output_schema": true, "body": true, "tools": true, "dependencies": true}); err != nil {
-		return err
-	}
-	description, ok := document.Spec["description"].(string)
-	if !ok || strings.TrimSpace(description) == "" || len([]rune(description)) > 4000 {
-		return invalid("Skill spec.description must be 1 to 4000 characters")
-	}
-	for _, name := range []string{"input_schema", "output_schema"} {
-		schema, ok := document.Spec[name].(map[string]any)
+		str, ok := value.(string)
 		if !ok {
-			return invalid("Skill spec." + name + " must be a JSON object schema")
+			return ParsedDocument{}, invalid(key + " must be a string")
 		}
-		if schemaType, exists := schema["type"]; exists && schemaType != "object" {
-			return invalid("Skill spec." + name + " root type must be object")
+		switch key {
+		case "license":
+			fm.License = str
+		case "compatibility":
+			if strings.TrimSpace(str) == "" || utf8.RuneCountInString(str) > 500 {
+				return ParsedDocument{}, invalid("compatibility must contain 1–500 characters")
+			}
+			fm.Compatibility = str
+		case "allowed-tools":
+			fm.AllowedTools = &str
 		}
 	}
-	if !validBody(document.Spec["body"]) {
-		return invalid("Skill spec.body must be a non-empty string or object")
+	if value, exists := fields["metadata"]; exists {
+		metadata, ok := value.(map[string]any)
+		if !ok {
+			return ParsedDocument{}, invalid("metadata must be a string mapping")
+		}
+		fm.Metadata = make(map[string]string, len(metadata))
+		for key, value := range metadata {
+			str, ok := value.(string)
+			if !ok {
+				return ParsedDocument{}, invalid("metadata values must be strings")
+			}
+			fm.Metadata[key] = str
+		}
 	}
-	if tools, exists := document.Spec["tools"]; exists {
-		if err := validateList(tools, "tools"); err != nil {
+	return ParsedDocument{FrontMatter: fm, Body: strings.Join(lines[closing+1:], "\n"), ContentSHA256: contentHash(raw)}, nil
+}
+
+func validateYAMLNode(node *yaml.Node, depth int) error {
+	if depth > 32 || node.Kind == yaml.AliasNode || node.Anchor != "" {
+		return invalid("SKILL.md YAML aliases, anchors or nesting beyond 32 levels are unsupported")
+	}
+	if node.Kind == yaml.MappingNode {
+		seen := make(map[string]bool)
+		for i := 0; i < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || seen[key.Value] {
+				return invalid("SKILL.md YAML keys must be unique strings")
+			}
+			seen[key.Value] = true
+		}
+	}
+	for _, child := range node.Content {
+		if err := validateYAMLNode(child, depth+1); err != nil {
 			return err
 		}
 	}
-	if dependencies, exists := document.Spec["dependencies"]; exists {
-		if err := validateList(dependencies, "dependencies"); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-func validateMetadata(metadata Metadata) error {
-	if strings.TrimSpace(metadata.Name) == "" || len([]rune(metadata.Name)) > 200 {
-		return invalid("Skill metadata.name is required and must be at most 200 characters")
-	}
-	if len(strings.Fields(metadata.Name)) != 1 {
-		return invalid("Skill metadata.name must not contain whitespace")
-	}
-	if !skillIdentifierPattern.MatchString(metadata.Identifier) {
-		return invalid("Skill metadata.identifier is invalid")
-	}
-	if !skillVersionPattern.MatchString(metadata.Version) {
-		return invalid("Skill metadata.version must be semantic version")
-	}
-	switch metadata.Category {
-	case CategoryDiagnosis, CategoryMonitoring, CategoryOptimization, CategoryMaintenance:
-	default:
-		return invalid("Skill metadata.category is invalid")
-	}
-	if strings.TrimSpace(metadata.Maintainer) == "" {
-		return invalid("Skill metadata.maintainer is required")
-	}
-	if len(metadata.Tags) > 50 {
-		return invalid("Skill metadata.tags may contain at most 50 items")
-	}
-	seen := make(map[string]struct{}, len(metadata.Tags))
-	for _, tag := range metadata.Tags {
-		tag = strings.TrimSpace(tag)
-		if tag == "" || len([]rune(tag)) > 80 {
-			return invalid("Skill metadata.tags must contain non-empty values of at most 80 characters")
-		}
-		if _, exists := seen[tag]; exists {
-			return invalid("Skill metadata.tags must be unique")
-		}
-		seen[tag] = struct{}{}
-	}
-	return nil
-}
-
-func validBody(value any) bool {
-	switch item := value.(type) {
-	case string:
-		return strings.TrimSpace(item) != ""
-	case map[string]any:
-		return len(item) > 0
-	default:
-		return false
-	}
-}
-
-func validateList(value any, field string) error {
-	items, ok := value.([]any)
-	if !ok {
-		return invalid("Skill spec." + field + " must be an array")
-	}
-	for _, item := range items {
-		if _, ok := item.(map[string]any); !ok {
-			return invalid("Skill spec." + field + " items must be objects")
-		}
-	}
-	return nil
-}
-
-func rejectUnknown(value map[string]any, field string, allowed map[string]bool) error {
-	for key := range value {
-		if !allowed[key] {
-			return invalid("Skill " + field + " contains unsupported field " + key)
-		}
-	}
-	return nil
+func contentHash(raw []byte) string {
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:])
 }

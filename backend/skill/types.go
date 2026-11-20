@@ -25,39 +25,24 @@ const (
 	CategoryMonitoring   = "monitoring"
 	CategoryOptimization = "optimization"
 	CategoryMaintenance  = "maintenance"
-
-	BodyFormatJSON     = "json"
-	BodyFormatYAML     = "yaml"
-	BodyFormatMarkdown = "markdown"
-
-	DocumentAPIVersion = "opsseek.skill/v1"
-	DocumentKind       = "Skill"
 )
 
-// Metadata and Document describe the portable Skill contract. Scope remains
-// the owning Resource's scope_id; it is intentionally absent here.
-type Metadata struct {
-	Name       string   `json:"name"`
-	Identifier string   `json:"identifier"`
-	Version    string   `json:"version"`
-	Category   string   `json:"category"`
-	Tags       []string `json:"tags,omitempty"`
-	Maintainer string   `json:"maintainer"`
-}
-
-type Document struct {
-	APIVersion string         `json:"api_version"`
-	Kind       string         `json:"kind"`
-	Metadata   Metadata       `json:"metadata"`
-	Spec       map[string]any `json:"spec"`
+// FrontMatter contains portable Agent Skills fields, never Scope or grants.
+// Fields preserves extensions; the original SKILL.md is the source of truth.
+type FrontMatter struct {
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	License       string            `json:"license,omitempty"`
+	Compatibility string            `json:"compatibility,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	AllowedTools  *string           `json:"allowed_tools,omitempty"`
+	Fields        map[string]any    `json:"fields"`
 }
 
 type ParsedDocument struct {
-	Format        string
-	Raw           string
-	Document      Document
-	Normalized    json.RawMessage
-	ContentSHA256 string
+	FrontMatter   FrontMatter `json:"frontmatter"`
+	Body          string      `json:"body"`
+	ContentSHA256 string      `json:"content_sha256"`
 }
 
 type ToolSpec struct {
