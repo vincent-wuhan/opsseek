@@ -25,6 +25,8 @@ func TestAgentToolNamesMatchSupportedResourceToolkits(t *testing.T) {
 	for kind, names := range map[string][]string{
 		"PostgreSQL": {"postgresql_health", "postgresql_table_columns"},
 		"Kubernetes": {"kubernetes_cluster_info", "kubernetes_resource_search", "kubernetes_health"},
+		"Host":       {"host_process_listeners"},
+		"Docker":     {"docker_container_listeners"},
 	} {
 		for _, name := range names {
 			if _, ok := agentToolNames(kind)[name]; ok {

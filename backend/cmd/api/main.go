@@ -39,6 +39,7 @@ import (
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
 	"opsseek/backend/skill"
+	skillbuiltin "opsseek/backend/skill/builtin"
 	"opsseek/backend/version"
 	"opsseek/backend/webui"
 )
@@ -185,6 +186,13 @@ func run(logger *slog.Logger, cfg config.Config) error {
 	applicationService.SetListenerResolver(connectorService)
 	llmService := llm.NewService(llm.NewStore(pool), llm.NewProviderStore(pool, credentialEncryptor))
 	skillStore := skill.NewStore(pool)
+	builtInPackages, err := skillbuiltin.Packages()
+	if err != nil {
+		return fmt.Errorf("load built-in skills: %w", err)
+	}
+	if _, err = skillStore.InstallBuiltins(ctx, builtInPackages); err != nil {
+		return fmt.Errorf("install built-in skills: %w", err)
+	}
 	skillService := skill.NewService(skillStore, skill.NewCatalog(pool), resourceService)
 	expertVersions := expert.NewVersionStore(pool)
 	expertCatalog := expert.NewExpertCatalog(pool)

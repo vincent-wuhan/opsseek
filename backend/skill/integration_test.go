@@ -191,3 +191,90 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		t.Fatalf("deletion lost historical package: %v", err)
 	}
 }
+
+func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
+	url := os.Getenv("OPSK_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("OPSK_TEST_DATABASE_URL is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := fmt.Sprintf("skill_builtin_test_%d", time.Now().UnixNano())
+	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE") }()
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(pool)
+	pkg := builtinTestPackage(t, "builtin-example", "first")
+	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 1 {
+		t.Fatalf("first install: %d %v", installed, err)
+	}
+	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 0 {
+		t.Fatalf("same install: %d %v", installed, err)
+	}
+	updated := builtinTestPackage(t, "builtin-example", "changed")
+	if installed, err := store.InstallBuiltins(ctx, []Package{updated}); err != nil || installed != 1 {
+		t.Fatalf("changed install: %d %v", installed, err)
+	}
+	var source string
+	var versions, published int
+	if err = pool.QueryRow(ctx, `SELECT source,(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE identifier='builtin-example'`).Scan(&source, &versions, &published); err != nil {
+		t.Fatal(err)
+	}
+	if source != "built-in" || versions != 2 || published != 2 {
+		t.Fatalf("unexpected built-in persistence: %q versions=%d published=%d", source, versions, published)
+	}
+	var scopeID string
+	if err = pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform'`).Scan(&scopeID); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store, NewCatalog(pool), nil)
+	var builtInID, builtInVersionID string
+	if err = pool.QueryRow(ctx, `SELECT s.id::text,v.id::text FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.identifier='builtin-example' ORDER BY v.version DESC LIMIT 1`).Scan(&builtInID, &builtInVersionID); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.Delete(ctx, builtInID); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("built-in delete: %v", err)
+	}
+	copy, err := service.Copy(ctx, "", builtInVersionID, scopeID, "builtin-copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copySource string
+	if err = pool.QueryRow(ctx, `SELECT source FROM skills WHERE id=$1::uuid`, copy.SkillID).Scan(&copySource); err != nil || copySource != "user" {
+		t.Fatalf("built-in copy: source=%q err=%v", copySource, err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO skills(id,scope_id,name,identifier,description,source,maintainer) VALUES(gen_random_uuid(),$1::uuid,'collision','builtin-collision','test','user','')`, scopeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.InstallBuiltins(ctx, []Package{builtinTestPackage(t, "builtin-collision", "body")}); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("user identifier was overwritten: %v", err)
+	}
+}
+
+func builtinTestPackage(t *testing.T, name, body string) Package {
+	t.Helper()
+	packages, err := ParsePackages("skill.zip", zipSkills(t, archiveEntry{name + "/SKILL.md", "---\nname: " + name + "\ndescription: built-in test\n---\n" + body, 0}))
+	if err != nil || len(packages) != 1 || packages[0].HasErrors() {
+		t.Fatalf("build package: %#v %v", packages, err)
+	}
+	return packages[0]
+}

@@ -140,9 +140,9 @@ func agentToolNames(kind string) map[string]struct{} {
 	names := make([]string, 0)
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "host":
-		names = []string{"host_info", "host_metrics", "host_processes", "host_file_logs", "host_health"}
+		names = []string{"host_info", "host_metrics", "host_processes", "host_process_listeners", "host_file_logs", "host_health"}
 	case "docker":
-		names = []string{"docker_info", "docker_images", "docker_containers", "docker_container_logs", "docker_container_file", "docker_container_inspect", "docker_container_stats"}
+		names = []string{"docker_info", "docker_images", "docker_containers", "docker_container_logs", "docker_container_file", "docker_container_inspect", "docker_container_listeners", "docker_container_stats"}
 	case "kubernetes":
 		for _, tool := range kubernetes.AvailableTools() {
 			names = append(names, tool.Name)

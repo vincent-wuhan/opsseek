@@ -23,6 +23,7 @@ type Store interface {
 	DeleteSkill(context.Context, string) error
 	SetDefault(context.Context, Default, string) (Default, error)
 	ResolveDefault(context.Context, string) (Default, error)
+	InstallBuiltins(context.Context, []Package) (int, error)
 }
 type SkillReader interface {
 	GetSkill(context.Context, string) (Skill, error)
@@ -122,6 +123,68 @@ func (s *store) Import(ctx context.Context, scopeID, actorID, origin string, imp
 		return nil, fmt.Errorf("commit skill import: %w", err)
 	}
 	return results, nil
+}
+
+// InstallBuiltins publishes embedded platform skills atomically. A user skill
+// with the same identifier is a configuration conflict, never an overwrite.
+func (s *store) InstallBuiltins(ctx context.Context, packages []Package) (int, error) {
+	if len(packages) == 0 {
+		return 0, invalid("built-in skill package list is empty")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin built-in skill install: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('skill-builtin-install'))`); err != nil {
+		return 0, err
+	}
+	var scopeID string
+	if err = tx.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' AND status='active' ORDER BY created_at,id LIMIT 1`).Scan(&scopeID); err != nil {
+		return 0, fmt.Errorf("find platform scope for built-in skills: %w", err)
+	}
+	installed := 0
+	for _, pkg := range packages {
+		if pkg.HasErrors() || strings.TrimSpace(pkg.Document.Body) == "" {
+			return 0, invalid("invalid built-in skill package: " + pkg.Root)
+		}
+		identifier := pkg.Document.FrontMatter.Name
+		var skillID, source string
+		err = tx.QueryRow(ctx, `SELECT id::text,source FROM skills WHERE scope_id=$1::uuid AND lower(identifier)=lower($2) AND deleted_at IS NULL FOR UPDATE`, scopeID, identifier).Scan(&skillID, &source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `INSERT INTO skills(id,scope_id,name,identifier,description,source,maintainer)
+ VALUES(gen_random_uuid(),$1::uuid,$2,$3,$4,'built-in','') RETURNING id::text`, scopeID, identifier, identifier, pkg.Document.FrontMatter.Description).Scan(&skillID)
+			source = "built-in"
+		}
+		if err != nil {
+			return 0, mapStoreError(err)
+		}
+		if source != "built-in" {
+			return 0, invalid("built-in skill identifier conflicts with user skill: " + identifier)
+		}
+		var exists bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM skill_versions WHERE skill_id=$1::uuid AND content_sha256=$2 AND status='published')`, skillID, pkg.SHA256).Scan(&exists); err != nil {
+			return 0, err
+		}
+		if exists {
+			continue
+		}
+		version, err := insertPackage(ctx, tx, skillID, "", "builtin", pkg)
+		if err != nil {
+			return 0, err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE skill_versions SET status='published',published_at=now() WHERE id=$1::uuid`, version.ID); err != nil {
+			return 0, mapStoreError(err)
+		}
+		if _, err = tx.Exec(ctx, `UPDATE skills SET name=$2,description=$3,status='active',updated_at=now() WHERE id=$1::uuid`, skillID, identifier, pkg.Document.FrontMatter.Description); err != nil {
+			return 0, mapStoreError(err)
+		}
+		installed++
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit built-in skill install: %w", err)
+	}
+	return installed, nil
 }
 func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin string, p Package) (Version, error) {
 	document, err := json.Marshal(p.Document)

@@ -18,7 +18,7 @@
 | 需求 | 名称 | 任务 | 状态 | 需求文档 | 验收报告 |
 |---|---|---|---|---|---|
 | R001 | 标准技能包与导入 | T01–T04 | 待验收 | [需求](R001-requirement.md) | [验收](R001-requirement-acceptance.md) |
-| R002 | 详细内置技能与提示词解耦 | T01–T03 | 待规划 | [需求](R002-requirement.md) | [验收](R002-requirement-acceptance.md) |
+| R002 | 详细内置技能与提示词解耦 | T01–T03 | 代码验收通过，待用户确认 | [需求](R002-requirement.md) | [验收](R002-requirement-acceptance.md) |
 | R003 | 专家、专家组与统一命名 | T01–T04 | 实施中 | [需求](R003-requirement.md) | [验收](R003-requirement-acceptance.md) |
 | R004 | 运行集成与默认项目专家 | T01–T04 | 待规划 | [需求](R004-requirement.md) | [验收](R004-requirement-acceptance.md) |
 
