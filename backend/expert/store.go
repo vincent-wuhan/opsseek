@@ -43,8 +43,8 @@ func NewExpertCatalog(pool *pgxpool.Pool) ExpertCatalog { return &expertCatalog{
 func (s *expertCatalog) GetExpert(ctx context.Context, id string) (Expert, error) {
 	var item Expert
 	var encoded, tags []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, identifier, name, description, tags, config, status FROM experts WHERE id = $1::uuid AND deleted_at IS NULL`, id).
-		Scan(&item.ID, &item.ScopeID, &item.Identifier, &item.Name, &item.Description, &tags, &encoded, &item.Status)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, source, identifier, name, description, tags, config, status FROM experts WHERE id = $1::uuid AND deleted_at IS NULL`, id).
+		Scan(&item.ID, &item.ScopeID, &item.Source, &item.Identifier, &item.Name, &item.Description, &tags, &encoded, &item.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Expert{}, ErrNotFound
 	}
@@ -62,7 +62,7 @@ func (s *expertCatalog) GetExpert(ctx context.Context, id string) (Expert, error
 
 func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expert, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id::text, p.scope_id::text, p.identifier, p.name, p.description, p.tags,
+		SELECT p.id::text, p.scope_id::text, p.source, p.identifier, p.name, p.description, p.tags,
 			COALESCE(published.config, p.config), p.status
 		FROM experts p
 		LEFT JOIN LATERAL (
@@ -80,7 +80,7 @@ func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expe
 	for rows.Next() {
 		var item Expert
 		var encoded, tags []byte
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Identifier, &item.Name, &item.Description, &tags, &encoded, &item.Status); err != nil {
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Source, &item.Identifier, &item.Name, &item.Description, &tags, &encoded, &item.Status); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(encoded, &item.Config); err != nil {
@@ -105,13 +105,88 @@ func (s *expertCatalog) CreateExpert(ctx context.Context, input ExpertInput) (Ex
 	}
 	var id string
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO experts (id, scope_id, identifier, name, description, tags, config, status)
-		VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5::jsonb, $6::jsonb, $7)
+		INSERT INTO experts (id, scope_id, source, identifier, name, description, tags, config, status)
+		VALUES (gen_random_uuid(), $1::uuid, 'user', $2, $3, $4, $5::jsonb, $6::jsonb, $7)
 		RETURNING id::text`, input.ScopeID, input.Identifier, input.Name, input.Description, tags, config, input.Status).Scan(&id)
 	if err != nil {
 		return Expert{}, mapStoreError(err)
 	}
 	return s.GetExpert(ctx, id)
+}
+
+func (s *expertCatalog) ValidateExpertReferences(ctx context.Context, scopeID string, config expertConfig) error {
+	checks := []struct {
+		name  string
+		ids   []string
+		query string
+	}{
+		{"project", config.ProjectIDs, `SELECT count(*) FROM projects p WHERE p.id=ANY($1::uuid[]) AND p.deleted_at IS NULL AND resource_scope_contains($2::uuid,p.scope_id)`},
+		{"application", config.ApplicationIDs, `SELECT count(*) FROM applications a JOIN projects p ON p.id=a.project_id WHERE a.id=ANY($1::uuid[]) AND a.deleted_at IS NULL AND p.deleted_at IS NULL AND resource_scope_contains($2::uuid,p.scope_id)`},
+		{"resource", config.ResourceIDs, `SELECT count(*) FROM resources r WHERE r.id=ANY($1::uuid[]) AND r.deleted_at IS NULL AND resource_scope_contains($2::uuid,r.scope_id)`},
+	}
+	for _, check := range checks {
+		if len(check.ids) == 0 {
+			continue
+		}
+		var count int
+		if err := s.pool.QueryRow(ctx, check.query, check.ids, scopeID).Scan(&count); err != nil {
+			return mapStoreError(err)
+		}
+		if count != len(check.ids) {
+			return invalid("Expert " + check.name + " selection is unavailable in its scope")
+		}
+	}
+	for _, binding := range config.SkillBindings {
+		var valid bool
+		err := s.pool.QueryRow(ctx, `SELECT EXISTS(
+ SELECT 1 FROM skills s JOIN skill_versions v ON v.skill_id=s.id
+ WHERE s.id=$1::uuid AND v.id=$2::uuid AND s.deleted_at IS NULL AND s.status='active'
+   AND v.status='published' AND resource_scope_contains(s.scope_id,$3::uuid))`, binding.SkillID, binding.SkillVersionID, scopeID).Scan(&valid)
+		if err != nil {
+			return mapStoreError(err)
+		}
+		if !valid {
+			return invalid("Expert skill binding is unavailable in its scope")
+		}
+	}
+	return nil
+}
+
+func (s *expertCatalog) ResolveExpertResources(ctx context.Context, scopeID string, config expertConfig) ([]string, error) {
+	if err := s.ValidateExpertReferences(ctx, scopeID, config); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `WITH selected_project_scopes AS (
+ SELECT p.scope_id FROM projects p WHERE p.id=ANY($1::uuid[]) AND p.deleted_at IS NULL
+), selected_apps AS (
+ SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id
+ WHERE (a.id=ANY($2::uuid[]) OR a.project_id=ANY($1::uuid[])) AND a.deleted_at IS NULL AND p.deleted_at IS NULL
+), selected_resources AS (
+ SELECT unnest($3::uuid[]) AS id
+ UNION
+ SELECT r.id FROM resources r WHERE r.deleted_at IS NULL AND EXISTS (
+   SELECT 1 FROM selected_project_scopes project_scope WHERE resource_scope_contains(r.scope_id,project_scope.scope_id)
+ )
+ UNION
+ SELECT instance.target_resource_id FROM application_instances instance JOIN selected_apps app ON app.id=instance.application_id
+ UNION
+ SELECT dependency.target_resource_id FROM application_dependencies dependency JOIN selected_apps app ON app.id=dependency.application_id
+)
+SELECT DISTINCT r.id::text FROM resources r JOIN selected_resources selected ON selected.id=r.id
+WHERE r.deleted_at IS NULL ORDER BY r.id::text`, config.ProjectIDs, config.ApplicationIDs, config.ResourceIDs)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	defer rows.Close()
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (s *expertCatalog) UpdateExpert(ctx context.Context, id string, patch ExpertPatch) (Expert, error) {
@@ -201,6 +276,17 @@ func (s *expertVersionStore) ListExpertVersions(ctx context.Context, expertID st
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s *expertVersionStore) GetExpertVersion(ctx context.Context, expertID, versionID string) (ExpertVersion, error) {
+	item, err := getExpertVersion(ctx, s.pool, versionID)
+	if err != nil {
+		return ExpertVersion{}, err
+	}
+	if item.ExpertID != expertID {
+		return ExpertVersion{}, ErrNotFound
+	}
+	return item, nil
 }
 
 func (s *expertVersionStore) GetPublishedExpertVersion(ctx context.Context, expertID string) (ExpertVersion, error) {

@@ -93,6 +93,7 @@
     type ExpertVersion,
     type SkillCatalogItem,
     type ExpertCatalogItem,
+    type ExpertGroupCatalogItem,
     type User,
     type UserPreferences,
     type Provider
@@ -135,6 +136,7 @@
   let providers: Provider[] = [];
   let skills: SkillCatalogItem[] = [];
   let experts: ExpertCatalogItem[] = [];
+  let expertGroups: ExpertGroupCatalogItem[] = [];
   let catalogScopeID = '';
   let activeMessage = '';
   let activeMessageTone: 'success' | 'error' = 'success';
@@ -407,12 +409,14 @@
       selectedScopeId = initialSelection.scopeId;
       const providerResult = await api.providers(selectedScopeId);
       providers = providerResult.items;
-      const [skillResult, expertResult] = await Promise.all([
+      const [skillResult, expertResult, expertGroupResult] = await Promise.all([
         api.skills(selectedScopeId),
-        api.experts(selectedScopeId)
+        api.experts(selectedScopeId),
+        api.expertGroups(selectedScopeId).catch(() => ({ items: [] }))
       ]);
       skills = skillResult.items;
       experts = expertResult.items;
+      expertGroups = expertGroupResult.items;
       catalogScopeID = selectedScopeId;
     } catch (error) {
       errorMessage = describeError(error, '工作区数据加载失败');
@@ -425,15 +429,17 @@
 
   async function loadDomainCatalogs(scopeID: string) {
     try {
-      const [providerResult, skillResult, expertResult] = await Promise.all([
+      const [providerResult, skillResult, expertResult, expertGroupResult] = await Promise.all([
         api.providers(scopeID),
         api.skills(scopeID),
-        api.experts(scopeID)
+        api.experts(scopeID),
+        api.expertGroups(scopeID).catch(() => ({ items: [] }))
       ]);
       if (selectedScopeId !== scopeID) return;
       providers = providerResult.items;
       skills = skillResult.items;
       experts = expertResult.items;
+      expertGroups = expertGroupResult.items;
       catalogScopeID = scopeID;
     } catch (error) {
       errorMessage = describeError(error, '大模型与技能目录加载失败');
@@ -1327,6 +1333,7 @@
           scopeId={selectedScopeId}
           {executableTargets}
           {experts}
+          {expertGroups}
           {scopeName}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
@@ -1367,14 +1374,17 @@
           {scopeType}
           {skills}
           {experts}
+          {expertGroups}
           currentUserId={currentUser?.id ?? ''}
         />
       {:else if view === 'expert'}
         <ExpertsPage
           profiles={experts}
+          {projects}
+          {resources}
+          {skills}
           scopeId={selectedScopeId}
           {scopeName}
-          {formatDate}
           onReload={() => loadDomainCatalogs(selectedScopeId)}
           onNotice={(message: string) => (notice = message)}
           onError={(message: string) => (errorMessage = message)}

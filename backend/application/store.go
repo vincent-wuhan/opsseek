@@ -320,13 +320,13 @@ func (s *store) DiagnosticScopeProjects(ctx context.Context, scopeID, teamName s
 func (s *store) DiagnosticScopeContext(ctx context.Context, scopeID string) (DiagnosticScopeContext, error) {
 	var item DiagnosticScopeContext
 	err := s.pool.QueryRow(ctx, `SELECT current_scope.scope_type, COALESCE(team.name, project_team.name, ''),
-       COALESCE(project.name, ''), COALESCE(project.code, '')
+	       COALESCE(project.id::text, ''), COALESCE(project.name, ''), COALESCE(project.code, '')
   FROM scopes current_scope
   LEFT JOIN teams team ON team.scope_id=current_scope.id AND team.deleted_at IS NULL
   LEFT JOIN projects project ON project.scope_id=current_scope.id AND project.deleted_at IS NULL
   LEFT JOIN teams project_team ON project_team.id=project.team_id AND project_team.deleted_at IS NULL
  WHERE current_scope.id=$1::uuid AND current_scope.deleted_at IS NULL`, scopeID).
-		Scan(&item.ScopeType, &item.TeamName, &item.ProjectName, &item.ProjectCode)
+		Scan(&item.ScopeType, &item.TeamName, &item.ProjectID, &item.ProjectName, &item.ProjectCode)
 	if err != nil {
 		return DiagnosticScopeContext{}, fmt.Errorf("get diagnostic scope context: %w", err)
 	}

@@ -18,12 +18,12 @@ import (
 	"opsseek/backend/connector"
 	"opsseek/backend/database"
 	"opsseek/backend/engine"
+	"opsseek/backend/expert"
 	"opsseek/backend/inspection"
 	"opsseek/backend/llm"
 	"opsseek/backend/logging"
 	"opsseek/backend/mcp"
 	"opsseek/backend/observability"
-	"opsseek/backend/expert"
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
 	"opsseek/backend/skill"
@@ -342,10 +342,10 @@ func (e inspectionExplainer) Explain(ctx context.Context, run inspection.Run, po
 			return
 		}
 		result, executeErr := e.engine.Execute(ctx, engine.Request{
-			ScopeID: policy.ScopeID, Profile: engine.ProfileInspection, ExpertID: policy.ExpertID,
+			ScopeID: policy.ScopeID, Profile: engine.ProfileInspection, ExpertID: policy.ExpertID, ExpertGroupID: policy.ExpertGroupID,
 			ResolvedExpert: inspectionExpert(policy),
-			Instruction:     "仅基于确定性巡检 Finding 和所给应用拓扑解释异常。需要时按实例运行时逐个检查，并检查关联资源；存在代码仓库时可按应用绑定目录读取源码验证。区分事实与推断，不执行写操作。",
-			Input:           input, Context: engine.ContextRequest{ResourceIDs: resourceIDs, ResourceBindings: bindings},
+			Instruction:    "仅基于确定性巡检 Finding 和所给应用拓扑解释异常。需要时按实例运行时逐个检查，并检查关联资源；存在代码仓库时可按应用绑定目录读取源码验证。区分事实与推断，不执行写操作。",
+			Input:          input, Context: engine.ContextRequest{ResourceIDs: resourceIDs, ResourceBindings: bindings},
 			Budget: engine.Budget{MaxToolCalls: remainingTools, MaxTokens: remainingTokens, Timeout: policy.Timeout},
 		})
 		remainingTools -= result.ToolCallCount

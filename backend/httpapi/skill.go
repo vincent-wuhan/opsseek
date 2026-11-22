@@ -68,6 +68,13 @@ type expertService interface {
 	ListVersions(context.Context, string) ([]expert.ExpertVersion, error)
 	PublishVersion(context.Context, string, string) (expert.ExpertVersion, error)
 	DisableVersion(context.Context, string, string) (expert.ExpertVersion, error)
+	ListExpertGroups(context.Context, string) ([]expert.ExpertGroup, error)
+	CreateExpertGroup(context.Context, expert.ExpertGroupInput) (expert.ExpertGroup, error)
+	UpdateExpertGroup(context.Context, string, expert.ExpertGroupPatch) (expert.ExpertGroup, error)
+	CreateExpertGroupVersion(context.Context, string, string, map[string]any, []expert.ExpertGroupMember) (expert.ExpertGroupVersion, error)
+	ListExpertGroupVersions(context.Context, string) ([]expert.ExpertGroupVersion, error)
+	PublishExpertGroupVersion(context.Context, string, string) (expert.ExpertGroupVersion, error)
+	DisableExpertGroupVersion(context.Context, string, string) (expert.ExpertGroupVersion, error)
 }
 
 type aiHandler struct {
@@ -133,6 +140,23 @@ type createExpertRequest struct {
 type updateExpertRequest struct {
 	Description *string   `json:"description"`
 	Tags        *[]string `json:"tags"`
+}
+type createExpertGroupRequest struct {
+	ScopeID     string         `json:"scope_id"`
+	Identifier  string         `json:"identifier"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Tags        []string       `json:"tags"`
+	Config      map[string]any `json:"config"`
+	Status      string         `json:"status"`
+}
+type updateExpertGroupRequest struct {
+	Description *string   `json:"description"`
+	Tags        *[]string `json:"tags"`
+}
+type createExpertGroupVersionRequest struct {
+	Config  map[string]any             `json:"config"`
+	Members []expert.ExpertGroupMember `json:"members"`
 }
 
 func registerAIRoutes(router chi.Router, llms llmService, skills skillService, experts expertService, authorizer authorizationService, auditor audit.Logger, checks connectionCheckRecorder, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
@@ -220,6 +244,9 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		})
 		router.With(guard(authorization.ExpertManage)).Post("/experts", h.createExpert)
 		router.With(guard(authorization.ExpertManage)).Patch("/experts/{expertID}", h.updateExpert)
+		router.With(guard(authorization.ExpertGroupRead)).Get("/expert-groups", h.listExpertGroups)
+		router.With(guard(authorization.ExpertGroupManage)).Post("/expert-groups", h.createExpertGroup)
+		router.With(guard(authorization.ExpertGroupManage)).Patch("/expert-groups/{groupID}", h.updateExpertGroup)
 	}
 	if llms != nil {
 		router.With(guard(authorization.ProviderUse)).Post("/providers/{providerID}/test", h.testProvider)
@@ -238,6 +265,10 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		router.With(guard(authorization.ExpertRead)).Get("/experts/{expertID}/versions", h.listExpertVersions)
 		router.With(guard(authorization.ExpertManage)).Post("/experts/{expertID}/versions/{versionID}/publish", h.publishExpertVersion)
 		router.With(guard(authorization.ExpertManage)).Post("/experts/{expertID}/versions/{versionID}/disable", h.disableExpertVersion)
+		router.With(guard(authorization.ExpertGroupManage)).Post("/expert-groups/{groupID}/versions", h.createExpertGroupVersion)
+		router.With(guard(authorization.ExpertGroupRead)).Get("/expert-groups/{groupID}/versions", h.listExpertGroupVersions)
+		router.With(guard(authorization.ExpertGroupManage)).Post("/expert-groups/{groupID}/versions/{versionID}/publish", h.publishExpertGroupVersion)
+		router.With(guard(authorization.ExpertGroupManage)).Post("/expert-groups/{groupID}/versions/{versionID}/disable", h.disableExpertGroupVersion)
 	}
 }
 
@@ -275,6 +306,43 @@ func (h aiHandler) updateExpert(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, item)
 }
 
+func (h aiHandler) listExpertGroups(w http.ResponseWriter, r *http.Request) {
+	items, err := h.experts.ListExpertGroups(r.Context(), r.URL.Query().Get("scope_id"))
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h aiHandler) createExpertGroup(w http.ResponseWriter, r *http.Request) {
+	var body createExpertGroupRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := h.experts.CreateExpertGroup(r.Context(), expert.ExpertGroupInput{ScopeID: body.ScopeID, Identifier: body.Identifier, Name: body.Name, Description: body.Description, Tags: body.Tags, Config: body.Config, Status: body.Status})
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	h.record(r, "expert_group.create", "expert_group", item.ID, item.ScopeID)
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (h aiHandler) updateExpertGroup(w http.ResponseWriter, r *http.Request) {
+	var body updateExpertGroupRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := h.experts.UpdateExpertGroup(r.Context(), chi.URLParam(r, "groupID"), expert.ExpertGroupPatch{Description: body.Description, Tags: body.Tags})
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	h.record(r, "expert_group.update", "expert_group", item.ID, item.ScopeID)
+	writeJSON(w, http.StatusOK, item)
+}
+
 func (h aiHandler) createExpertVersion(w http.ResponseWriter, r *http.Request) {
 	var body createExpertVersionRequest
 	if !decodeRequest(w, r, &body) {
@@ -296,6 +364,49 @@ func (h aiHandler) listExpertVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func (h aiHandler) createExpertGroupVersion(w http.ResponseWriter, r *http.Request) {
+	var body createExpertGroupVersionRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := h.experts.CreateExpertGroupVersion(r.Context(), currentUser(r).ID, chi.URLParam(r, "groupID"), body.Config, body.Members)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	h.record(r, "expert_group.version.create", "expert_group_version", item.ID, item.GroupID)
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (h aiHandler) listExpertGroupVersions(w http.ResponseWriter, r *http.Request) {
+	items, err := h.experts.ListExpertGroupVersions(r.Context(), chi.URLParam(r, "groupID"))
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (h aiHandler) publishExpertGroupVersion(w http.ResponseWriter, r *http.Request) {
+	item, err := h.experts.PublishExpertGroupVersion(r.Context(), chi.URLParam(r, "groupID"), chi.URLParam(r, "versionID"))
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	h.record(r, "expert_group.version.publish", "expert_group_version", item.ID, item.GroupID)
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h aiHandler) disableExpertGroupVersion(w http.ResponseWriter, r *http.Request) {
+	item, err := h.experts.DisableExpertGroupVersion(r.Context(), chi.URLParam(r, "groupID"), chi.URLParam(r, "versionID"))
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	h.record(r, "expert_group.version.disable", "expert_group_version", item.ID, item.GroupID)
+	writeJSON(w, http.StatusOK, item)
 }
 
 func (h aiHandler) publishExpertVersion(w http.ResponseWriter, r *http.Request) {

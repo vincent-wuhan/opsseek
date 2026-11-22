@@ -392,6 +392,19 @@ export interface SkillCatalogItem {
 export interface ExpertCatalogItem {
   id: string;
   scope_id: string;
+  source: 'built-in' | 'user';
+  identifier: string;
+  name: string;
+  description: string;
+  tags: string[];
+  config: Record<string, unknown>;
+  status: string;
+}
+
+export interface ExpertGroupCatalogItem {
+  id: string;
+  scope_id: string;
+  source: 'built-in' | 'user';
   identifier: string;
   name: string;
   description: string;
@@ -460,6 +473,25 @@ export interface ExpertVersion {
   published_at?: string;
 }
 
+export interface ExpertGroupMember {
+  position: number;
+  expert_id: string;
+  expert_version_id: string;
+  responsibility: string;
+}
+
+export interface ExpertGroupVersion {
+  id: string;
+  group_id: string;
+  version: number;
+  config: Record<string, unknown>;
+  members: ExpertGroupMember[];
+  status: string;
+  created_by?: string;
+  created_at: string;
+  published_at?: string;
+}
+
 export interface InspectionPolicy {
   id: string;
   scope_id: string;
@@ -471,6 +503,7 @@ export interface InspectionPolicy {
   target_application_ids: string[];
   target_labels: Record<string, string>;
   expert_id?: string;
+  expert_group_id?: string;
   timeout: number;
   timeout_seconds?: number;
   retries: number;
@@ -1547,6 +1580,50 @@ export const api = {
       `api/v1/experts/${expertId}/versions/${versionId}/disable`,
       { method: 'POST' }
     ),
+  expertGroups: (scopeId: string) =>
+    request<{ items: ExpertGroupCatalogItem[] }>(
+      `api/v1/expert-groups?scope_id=${encodeURIComponent(scopeId)}`
+    ),
+  createExpertGroup: (body: {
+    scope_id: string;
+    identifier: string;
+    name: string;
+    description?: string;
+    tags?: string[];
+    config: Record<string, unknown>;
+    status?: string;
+  }) => request<ExpertGroupCatalogItem>('api/v1/expert-groups', json(body)),
+  updateExpertGroup: (
+    groupId: string,
+    body: { description?: string; tags?: string[] }
+  ) =>
+    request<ExpertGroupCatalogItem>(
+      `api/v1/expert-groups/${encodeURIComponent(groupId)}`,
+      { ...json(body), method: 'PATCH' }
+    ),
+  expertGroupVersions: (groupId: string) =>
+    request<ExpertGroupVersion[]>(
+      `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions`
+    ),
+  createExpertGroupVersion: (
+    groupId: string,
+    config: Record<string, unknown>,
+    members: ExpertGroupMember[]
+  ) =>
+    request<ExpertGroupVersion>(
+      `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions`,
+      json({ config, members })
+    ),
+  publishExpertGroupVersion: (groupId: string, versionId: string) =>
+    request<ExpertGroupVersion>(
+      `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/publish`,
+      { method: 'POST' }
+    ),
+  disableExpertGroupVersion: (groupId: string, versionId: string) =>
+    request<ExpertGroupVersion>(
+      `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/disable`,
+      { method: 'POST' }
+    ),
   setSkillDefault: (body: {
     scope_id: string;
     skill_id: string;
@@ -1569,6 +1646,7 @@ export const api = {
     model_name?: string;
     skill_id?: string;
     expert_id?: string;
+    expert_group_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -1600,6 +1678,7 @@ export const api = {
       content: string;
       skill_id?: string;
       expert_id?: string;
+      expert_group_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }

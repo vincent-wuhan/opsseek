@@ -91,6 +91,7 @@ type ExecutionPlan struct {
 	Tools           []ToolDeclaration `json:"tools,omitempty"`
 	Capabilities    []string          `json:"capabilities,omitempty"`
 	AllowedTools    []string          `json:"allowed_tools,omitempty"`
+	ToolHints       []string          `json:"tool_hints,omitempty"`
 }
 
 // PlanResolver resolves an optional plan source. It is deliberately narrower
@@ -103,26 +104,65 @@ type PlanResolver interface {
 // narrows the tools and model capabilities an execution may use; it never
 // carries provider credentials or an upstream URL.
 type Expert struct {
-	ExpertID        string          `json:"expert_id"`
-	ScopeID         string          `json:"scope_id"`
-	Name            string          `json:"name"`
-	Description     string          `json:"description,omitempty"`
-	Version         int             `json:"version"`
-	Instruction     string          `json:"instruction"`
-	Capabilities    []string        `json:"capabilities,omitempty"`
-	AllowedTools    []string        `json:"allowed_tools,omitempty"`
-	InputSchema     json.RawMessage `json:"input_schema,omitempty"`
-	OutputSchema    json.RawMessage `json:"output_schema,omitempty"`
-	Enabled         bool            `json:"enabled"`
-	Role            string          `json:"role,omitempty"`
-	Domain          string          `json:"domain,omitempty"`
-	WorkerExpertIDs []string        `json:"worker_expert_ids,omitempty"`
+	ExpertID            string          `json:"expert_id"`
+	ExpertVersionID     string          `json:"expert_version_id,omitempty"`
+	ScopeID             string          `json:"scope_id"`
+	Name                string          `json:"name"`
+	Description         string          `json:"description,omitempty"`
+	Version             int             `json:"version"`
+	Instruction         string          `json:"instruction"`
+	Capabilities        []string        `json:"capabilities,omitempty"`
+	AllowedTools        []string        `json:"allowed_tools,omitempty"`
+	InputSchema         json.RawMessage `json:"input_schema,omitempty"`
+	OutputSchema        json.RawMessage `json:"output_schema,omitempty"`
+	Enabled             bool            `json:"enabled"`
+	ScopeMode           string          `json:"scope_mode,omitempty"`
+	SkillBindings       []SkillBinding  `json:"skill_bindings,omitempty"`
+	ProjectIDs          []string        `json:"project_ids,omitempty"`
+	ApplicationIDs      []string        `json:"application_ids,omitempty"`
+	ResourceIDs         []string        `json:"resource_ids,omitempty"`
+	ResolvedResourceIDs []string        `json:"-"`
 }
 
-// ExpertResolver resolves and authorizes a expert for an execution
+// SkillBinding pins the exact published skill revision an expert was reviewed
+// against. It is a policy reference only; Engine remains the sole executor.
+type SkillBinding struct {
+	SkillID        string `json:"skill_id"`
+	SkillVersionID string `json:"skill_version_id"`
+}
+
+// ExpertResolver resolves and authorizes an expert for an execution
 // scope. Implementations should return only active, permitted profiles.
 type ExpertResolver interface {
 	Resolve(context.Context, string, string) (Expert, error)
+}
+
+type ExpertVersionResolver interface {
+	ResolveVersion(context.Context, string, string, string) (Expert, error)
+}
+
+type ExpertGroupMember struct {
+	Position       int    `json:"position"`
+	Responsibility string `json:"responsibility,omitempty"`
+	Expert         Expert `json:"expert"`
+}
+
+type ExpertGroup struct {
+	GroupID             string              `json:"group_id"`
+	ScopeID             string              `json:"scope_id"`
+	Name                string              `json:"name"`
+	Version             int                 `json:"version"`
+	Instruction         string              `json:"instruction"`
+	ScopeMode           string              `json:"scope_mode,omitempty"`
+	ProjectIDs          []string            `json:"project_ids,omitempty"`
+	ApplicationIDs      []string            `json:"application_ids,omitempty"`
+	ResourceIDs         []string            `json:"resource_ids,omitempty"`
+	ResolvedResourceIDs []string            `json:"-"`
+	Members             []ExpertGroupMember `json:"members"`
+}
+
+type ExpertGroupResolver interface {
+	ResolveGroup(context.Context, string, string) (ExpertGroup, error)
 }
 
 type Requirements struct {
@@ -154,39 +194,42 @@ func DefaultBudget() Budget {
 }
 
 type Request struct {
-	ExecutionID    string          `json:"execution_id,omitempty"`
-	ActorID        string          `json:"actor_id,omitempty"`
-	ScopeID        string          `json:"scope_id"`
-	Purpose        Purpose         `json:"purpose,omitempty"`
-	ProviderID     string          `json:"provider_id,omitempty"`
-	ModelName      string          `json:"model_name,omitempty"`
-	Profile        Profile         `json:"profile"`
-	Task           string          `json:"task,omitempty"`
-	Messages       []Message       `json:"messages,omitempty"`
-	Input          map[string]any  `json:"input,omitempty"`
-	Context        ContextRequest  `json:"context,omitempty"`
-	SkillID        string          `json:"skill_id,omitempty"`
-	SkillVersionID string          `json:"skill_version_id,omitempty"`
-	ExpertID       string          `json:"expert_id,omitempty"`
-	WorkflowID     string          `json:"workflow_id,omitempty"`
-	Instruction    string          `json:"instruction,omitempty"`
-	InputSchema    json.RawMessage `json:"input_schema,omitempty"`
-	OutputSchema   json.RawMessage `json:"output_schema,omitempty"`
-	AllowedTools   []string        `json:"allowed_tools,omitempty"`
-	RestrictTools  bool            `json:"restrict_tools,omitempty"`
-	Requirements   Requirements    `json:"requirements,omitempty"`
-	Budget         Budget          `json:"budget,omitempty"`
-	Stream         bool            `json:"stream,omitempty"`
+	ExecutionID     string          `json:"execution_id,omitempty"`
+	ActorID         string          `json:"actor_id,omitempty"`
+	ScopeID         string          `json:"scope_id"`
+	Purpose         Purpose         `json:"purpose,omitempty"`
+	ProviderID      string          `json:"provider_id,omitempty"`
+	ModelName       string          `json:"model_name,omitempty"`
+	Profile         Profile         `json:"profile"`
+	Task            string          `json:"task,omitempty"`
+	Messages        []Message       `json:"messages,omitempty"`
+	Input           map[string]any  `json:"input,omitempty"`
+	Context         ContextRequest  `json:"context,omitempty"`
+	SkillID         string          `json:"skill_id,omitempty"`
+	SkillVersionID  string          `json:"skill_version_id,omitempty"`
+	ExpertID        string          `json:"expert_id,omitempty"`
+	ExpertVersionID string          `json:"expert_version_id,omitempty"`
+	ExpertGroupID   string          `json:"expert_group_id,omitempty"`
+	WorkflowID      string          `json:"workflow_id,omitempty"`
+	Instruction     string          `json:"instruction,omitempty"`
+	InputSchema     json.RawMessage `json:"input_schema,omitempty"`
+	OutputSchema    json.RawMessage `json:"output_schema,omitempty"`
+	AllowedTools    []string        `json:"allowed_tools,omitempty"`
+	RestrictTools   bool            `json:"restrict_tools,omitempty"`
+	Requirements    Requirements    `json:"requirements,omitempty"`
+	Budget          Budget          `json:"budget,omitempty"`
+	Stream          bool            `json:"stream,omitempty"`
 
 	EventSink       EventSink        `json:"-"`
 	ResolvedContext *ResolvedContext `json:"-"`
 	ToolGateway     *PolicyGateway   `json:"-"`
 	// LocatorHints are server-owned external object locators derived from the
 	// selected application's bindings. They are never serialized into prompts.
-	LocatorHints    map[string]map[string]any `json:"-"`
-	ResolvedExpert  *Expert                   `json:"-"`
-	InternalTools   []Tool                    `json:"-"`
-	ObservationSink func(ToolObservation)     `json:"-"`
+	LocatorHints        map[string]map[string]any `json:"-"`
+	ResolvedExpert      *Expert                   `json:"-"`
+	ResolvedExpertGroup *ExpertGroup              `json:"-"`
+	InternalTools       []Tool                    `json:"-"`
+	ObservationSink     func(ToolObservation)     `json:"-"`
 }
 
 // ToolObservation is emitted after a generic context tool returns. Business
@@ -213,9 +256,14 @@ func (r *Request) Normalize() error {
 	r.SkillID = strings.TrimSpace(r.SkillID)
 	r.SkillVersionID = strings.TrimSpace(r.SkillVersionID)
 	r.ExpertID = strings.TrimSpace(r.ExpertID)
+	r.ExpertVersionID = strings.TrimSpace(r.ExpertVersionID)
+	r.ExpertGroupID = strings.TrimSpace(r.ExpertGroupID)
 	r.WorkflowID = strings.TrimSpace(r.WorkflowID)
 	if r.ScopeID == "" {
 		return &ValidationError{Message: "scope_id is required"}
+	}
+	if r.ExpertID != "" && r.ExpertGroupID != "" {
+		return &ValidationError{Message: "expert_id and expert_group_id are mutually exclusive"}
 	}
 	if r.Profile == "" {
 		r.Profile = ProfileInteractive

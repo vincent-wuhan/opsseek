@@ -303,7 +303,7 @@ func (s *Service) ResolvePlan(ctx context.Context, scopeID, id, versionID string
 	if fm.AllowedTools != nil {
 		tools = strings.Fields(*fm.AllowedTools)
 	}
-	return engine.ExecutionPlan{SourceSkillID: v.SkillID, SourceVersionID: v.ID, Name: fm.Name, Description: fm.Description, Instruction: v.Document.Body, AllowedTools: tools, RestrictTools: fm.AllowedTools != nil}, nil
+	return engine.ExecutionPlan{SourceSkillID: v.SkillID, SourceVersionID: v.ID, Name: fm.Name, Description: fm.Description, Instruction: v.Document.Body, ToolHints: tools}, nil
 }
 func (s *Service) ValidateTarget(ctx context.Context, v Version, id string) (resource.Resource, error) {
 	if id == "" {

@@ -11,6 +11,7 @@
     type InspectionRun,
     type Application,
     type ExpertCatalogItem,
+    type ExpertGroupCatalogItem,
     type Resource
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
@@ -19,6 +20,7 @@
   export let executableTargets: Resource[] = [];
   let applicationTargets: Application[] = [];
   export let experts: ExpertCatalogItem[] = [];
+  export let expertGroups: ExpertGroupCatalogItem[] = [];
   export let scopeName: (id: string) => string;
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
@@ -32,6 +34,7 @@
   let targetIds: string[] = [];
   let targetApplicationIds: string[] = [];
   let expertId = '';
+  let expertGroupId = '';
   let targetLabels = '{}';
   let timeoutSeconds = 120;
   let retries = 1;
@@ -46,6 +49,13 @@
       value: profile.id,
       label: profile.name,
       description: scopeName(profile.scope_id)
+    }));
+  $: expertGroupOptions = expertGroups
+    .filter((item) => item.status === 'active')
+    .map((group) => ({
+      value: group.id,
+      label: group.name,
+      description: scopeName(group.scope_id)
     }));
 
   $: if (scopeId && scopeId !== loadedScopeId) {
@@ -129,6 +139,7 @@
         target_application_ids: targetApplicationIds,
         target_labels: JSON.parse(targetLabels),
         expert_id: expertId || undefined,
+        expert_group_id: expertGroupId || undefined,
         timeout_seconds: timeoutSeconds,
         retries,
         max_concurrent: maxConcurrent,
@@ -253,9 +264,19 @@
       <FormField label="解释 Expert（可选）" asLabel={false}
         ><DropdownSelect
           bind:value={expertId}
+          on:change={() => (expertGroupId = '')}
           options={expertOptions}
           placeholder="使用内置巡检解释 Expert"
           ariaLabel="解释 Expert"
+        /></FormField
+      >
+      <FormField label="解释 Expert 组（可选）" asLabel={false}
+        ><DropdownSelect
+          bind:value={expertGroupId}
+          options={expertGroupOptions}
+          placeholder="使用内置巡检解释 Expert 组"
+          ariaLabel="解释 Expert 组"
+          on:change={() => (expertId = '')}
         /></FormField
       >
       <button

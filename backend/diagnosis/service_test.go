@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,17 @@ func TestServiceStartRequiresAuthorizedSameScopeTarget(t *testing.T) {
 	}
 	if _, err := service.Start(ctx, StartInput{ScopeID: "scope-1", ActorUserID: "actor-1", Question: "inspect", TargetResourceIDs: []string{"target-2"}}); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("cross-scope target error = %v", err)
+	}
+}
+
+func TestServiceStartRejectsExpertAndExpertGroupTogether(t *testing.T) {
+	service := NewService(&memoryStore{}, fakeResources{}, nil)
+	_, err := service.Start(context.Background(), StartInput{
+		ScopeID: "scope-1", ActorUserID: "actor-1", Question: "inspect",
+		ExpertID: "expert-1", ExpertGroupID: "group-1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("expected mutually exclusive expert selection error, got %v", err)
 	}
 }
 
@@ -123,7 +135,7 @@ func TestServiceAskMessagePersistsComposerMetadata(t *testing.T) {
 	input := AppendMessageInput{
 		Content:     "investigate",
 		SkillID:     "skill-1",
-		ExpertID:   "expert-1",
+		ExpertID:    "expert-1",
 		Links:       []string{"https://example.test/runbook"},
 		Attachments: []Attachment{{Name: "app.log", MediaType: "text/plain", Content: "failed to connect"}},
 	}

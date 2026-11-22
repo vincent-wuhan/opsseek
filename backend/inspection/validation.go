@@ -8,6 +8,10 @@ import (
 func normalizePolicy(input Policy) (Policy, error) {
 	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
 	input.Cron, input.Timezone, input.Status = strings.TrimSpace(input.Cron), strings.TrimSpace(input.Timezone), strings.TrimSpace(input.Status)
+	input.ExpertID, input.ExpertGroupID = strings.TrimSpace(input.ExpertID), strings.TrimSpace(input.ExpertGroupID)
+	if input.ExpertID != "" && input.ExpertGroupID != "" {
+		return Policy{}, invalid("expert_id and expert_group_id are mutually exclusive")
+	}
 	if input.ScopeID == "" || input.Name == "" || len([]rune(input.Name)) > 200 {
 		return Policy{}, invalid("policy scope_id and name are required; name must not exceed 200 characters")
 	}

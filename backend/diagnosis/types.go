@@ -45,15 +45,16 @@ type Target struct {
 }
 
 type Message struct {
-	ID          string       `json:"id"`
-	SessionID   string       `json:"session_id"`
-	Role        string       `json:"role"`
-	Content     string       `json:"content"`
-	SkillID     string       `json:"skill_id,omitempty"`
-	ExpertID   string       `json:"expert_id,omitempty"`
-	Links       []string     `json:"links,omitempty"`
-	Attachments []Attachment `json:"attachments,omitempty"`
-	CreatedAt   time.Time    `json:"created_at"`
+	ID            string       `json:"id"`
+	SessionID     string       `json:"session_id"`
+	Role          string       `json:"role"`
+	Content       string       `json:"content"`
+	SkillID       string       `json:"skill_id,omitempty"`
+	ExpertID      string       `json:"expert_id,omitempty"`
+	ExpertGroupID string       `json:"expert_group_id,omitempty"`
+	Links         []string     `json:"links,omitempty"`
+	Attachments   []Attachment `json:"attachments,omitempty"`
+	CreatedAt     time.Time    `json:"created_at"`
 }
 
 type Attachment struct {
@@ -208,7 +209,7 @@ type StartInput struct {
 	ApplicationIDs                        []string
 	ProviderID, ModelName                 string
 	TargetResourceIDs                     []string
-	SkillID, ExpertID                    string
+	SkillID, ExpertID, ExpertGroupID      string
 	Links                                 []string
 	Attachments                           []Attachment
 	ApplicationContext                    json.RawMessage
@@ -216,10 +217,10 @@ type StartInput struct {
 }
 
 type AppendMessageInput struct {
-	Role, Content      string
-	SkillID, ExpertID string
-	Links              []string
-	Attachments        []Attachment
+	Role, Content                    string
+	SkillID, ExpertID, ExpertGroupID string
+	Links                            []string
+	Attachments                      []Attachment
 }
 
 type CreateEventInput struct {

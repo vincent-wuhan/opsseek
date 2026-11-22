@@ -91,10 +91,15 @@ func TestRuntimeBoundsConcurrentExecutionsAndHonorsQueueCancellation(t *testing.
 	close(release)
 }
 
-type fakePlanResolver struct{ calls int }
+type fakePlanResolver struct {
+	calls              int
+	lastSkillID        string
+	lastSkillVersionID string
+}
 
-func (f *fakePlanResolver) ResolvePlan(context.Context, string, string, string) (ExecutionPlan, error) {
+func (f *fakePlanResolver) ResolvePlan(_ context.Context, _ string, skillID, skillVersionID string) (ExecutionPlan, error) {
 	f.calls++
+	f.lastSkillID, f.lastSkillVersionID = skillID, skillVersionID
 	return ExecutionPlan{SourceSkillID: "skill-1", SourceVersionID: "version-1", Instruction: "plan instruction"}, nil
 }
 
@@ -131,6 +136,48 @@ func TestRuntimePreservesDiagnosisContractWhenResolvingPlan(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(received.Instruction, "diagnosis baseline and scope routing") || !strings.Contains(received.Instruction, "plan instruction") {
 		t.Fatalf("diagnosis plan must extend the baseline instruction: request=%+v err=%v", received, err)
+	}
+}
+
+type fakeRuntimeExpertResolver struct{}
+
+func (fakeRuntimeExpertResolver) Resolve(context.Context, string, string) (Expert, error) {
+	return Expert{
+		ExpertID: "expert-1", ScopeID: "scope-1", Name: "diagnosis", Version: 1,
+		Instruction: "expert instruction", Enabled: true,
+		SkillBindings: []SkillBinding{{SkillID: "skill-1", SkillVersionID: "skill-version-2"}},
+	}, nil
+}
+
+func TestRuntimeActivatesPinnedExpertSkills(t *testing.T) {
+	plan := &fakePlanResolver{}
+	var received Request
+	var events []Event
+	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
+		received = request
+		return Result{Output: "ok"}, nil
+	}}).WithPlanResolver(plan).WithExpertResolver(fakeRuntimeExpertResolver{})
+	_, err := runtime.Execute(context.Background(), Request{
+		ScopeID: "scope-1", ExpertID: "expert-1", Task: "inspect",
+		EventSink: func(event Event) error { events = append(events, event); return nil },
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(received.Instruction, "expert instruction") || !strings.Contains(received.Instruction, "plan instruction") {
+		t.Fatalf("pinned skill was not activated: %q", received.Instruction)
+	}
+	found := false
+	for _, event := range events {
+		if event.Type == "execution.skill.activated" && event.Payload["skill_version_id"] == "version-1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("skill activation event missing: %+v", events)
+	}
+	if plan.lastSkillID != "skill-1" || plan.lastSkillVersionID != "skill-version-2" {
+		t.Fatalf("expert skill binding drifted: %q/%q", plan.lastSkillID, plan.lastSkillVersionID)
 	}
 }
 
@@ -379,9 +426,8 @@ func TestRuntimeResolvesExpertBeforeRunner(t *testing.T) {
 	}
 }
 
-func TestManagerKeepsSerialToolsAndDoesNotCreateSubagents(t *testing.T) {
-	manager := Expert{ExpertID: "manager", ScopeID: "scope-1", Name: "Operations Lead", Enabled: true, Role: "manager", WorkerExpertIDs: []string{"postgres-worker"}}
-	worker := Expert{ExpertID: "postgres-worker", ScopeID: "scope-1", Name: "PostgreSQL Expert", Enabled: true, Role: "worker", Domain: "postgresql", Instruction: "Inspect PostgreSQL."}
+func TestExpertKeepsRequestedResourcesWithoutDomainFiltering(t *testing.T) {
+	expert := Expert{ExpertID: "expert", ScopeID: "scope-1", Name: "Operations Expert", Enabled: true, Instruction: "Inspect evidence."}
 	var lastContextRequest ContextRequest
 	contextResolver := fakeRuntimeContextResolver{request: &lastContextRequest, resolved: ResolvedContext{Resources: []ContextResource{
 		{ID: "db-1", ScopeID: "scope-1", Kind: "postgres", Name: "orders"},
@@ -395,22 +441,21 @@ func TestManagerKeepsSerialToolsAndDoesNotCreateSubagents(t *testing.T) {
 	}}}
 	runtime := NewWithContext(fakeRunner{run: func(ctx context.Context, request Request) (Result, error) {
 		if len(request.Context.ResourceIDs) != 2 || len(request.ResolvedContext.Tools) != 2 || len(request.InternalTools) != 0 {
-			t.Fatalf("manager must retain serial tools without automatic delegation: %+v", request)
+			t.Fatalf("expert must retain requested resources without implicit filtering: %+v", request)
 		}
 		return Result{Output: "summary", Status: StatusSucceeded}, nil
 	}}, contextResolver, nil).WithExpertResolver(expertMapResolver{profiles: map[string]Expert{
-		manager.ExpertID: manager,
-		worker.ExpertID:  worker,
+		expert.ExpertID: expert,
 	}})
 	_, err := runtime.Execute(context.Background(), Request{
-		ExecutionID: "manager-exec", ScopeID: "scope-1", ExpertID: manager.ExpertID,
+		ExecutionID: "expert-exec", ScopeID: "scope-1", ExpertID: expert.ExpertID,
 		Task: "diagnose selected resources", Context: ContextRequest{ResourceIDs: []string{"db-1", "cache-1"}},
 	})
 	if err != nil {
-		t.Fatalf("manager execution: %v", err)
+		t.Fatalf("expert execution: %v", err)
 	}
 	if lastContextRequest.MetadataOnly {
-		t.Fatal("manager was forced into delegation-only mode")
+		t.Fatal("expert context was unexpectedly metadata-only")
 	}
 }
 

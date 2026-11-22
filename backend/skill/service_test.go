@@ -49,10 +49,10 @@ func TestResolvePlanDistinguishesAbsentAndEmptyTools(t *testing.T) {
 		v := Version{ID: "version", SkillID: "skill", Status: "published", Document: doc}
 		s := NewService(planStore{version: v}, planCatalog{Skill{ID: "skill", ScopeID: "scope", Status: "active", DefaultVersionID: "version"}}, nil)
 		plan, err := s.ResolvePlan(context.Background(), "scope", "skill", "")
-		if err != nil || plan.RestrictTools != (decl != "") {
+		if err != nil || plan.RestrictTools {
 			t.Fatalf("declaration %q: %+v %v", decl, plan, err)
 		}
-		if strings.Contains(decl, "read_resource") && len(plan.AllowedTools) != 2 {
+		if strings.Contains(decl, "read_resource") && len(plan.ToolHints) != 2 {
 			t.Fatalf("tools: %+v", plan)
 		}
 	}

@@ -2,6 +2,7 @@ package inspection
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,5 +33,16 @@ func TestNormalizePolicyAllowsApplicationTargets(t *testing.T) {
 	}
 	if len(policy.TargetApplicationIDs) != 1 || policy.TargetApplicationIDs[0] != "app-1" {
 		t.Fatalf("application targets = %v, want one distinct app", policy.TargetApplicationIDs)
+	}
+}
+
+func TestNormalizePolicyRejectsExpertAndExpertGroupTogether(t *testing.T) {
+	_, err := normalizePolicy(Policy{
+		ScopeID: "scope-1", Name: "expert choice", Cron: "0 * * * *", Timezone: "UTC",
+		TargetLabels: map[string]string{"service": "api"}, ExpertID: "expert-1", ExpertGroupID: "group-1",
+		Timeout: time.Minute, MaxConcurrent: 1, MaxToolCalls: 12, MaxTokens: 20000,
+	})
+	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("expected mutually exclusive expert selection error, got %v", err)
 	}
 }

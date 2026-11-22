@@ -23,6 +23,7 @@ import (
 	"opsseek/backend/database"
 	"opsseek/backend/diagnosis"
 	"opsseek/backend/engine"
+	"opsseek/backend/expert"
 	"opsseek/backend/health"
 	"opsseek/backend/httpapi"
 	"opsseek/backend/identity"
@@ -34,7 +35,6 @@ import (
 	"opsseek/backend/notification"
 	"opsseek/backend/observability"
 	"opsseek/backend/organization"
-	"opsseek/backend/expert"
 	repositorysvc "opsseek/backend/repository"
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
@@ -196,9 +196,10 @@ func run(logger *slog.Logger, cfg config.Config) error {
 	skillService := skill.NewService(skillStore, skill.NewCatalog(pool), resourceService)
 	expertVersions := expert.NewVersionStore(pool)
 	expertCatalog := expert.NewExpertCatalog(pool)
+	expertGroupCatalog := expert.NewExpertGroupCatalog(pool)
 	expertService := expert.NewService(expertVersions, expertCatalog)
 	expertResolver := expert.NewResolver(expertCatalog, expertVersions)
-	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, expertCatalog).WithApplications(applicationService).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
+	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, expertCatalog).WithApplications(applicationService).WithExpertGroups(expertGroupCatalog).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
 	mcpService := mcp.NewServiceWithSecurity(resourceService, mcp.NewStore(pool), cfg.MCPEnhancedSecurity)
 	connectorProvider := connectorService.EngineProvider()
 	mcpProvider := mcpService.EngineProvider()
@@ -260,7 +261,7 @@ func run(logger *slog.Logger, cfg config.Config) error {
 			Connectors:               connectorService,
 			LLMs:                     llmService,
 			Skills:                   skillService,
-			Experts:                 expertService,
+			Experts:                  expertService,
 			Engine:                   engineRuntime,
 			EngineCatalog:            engineCatalog,
 			EngineEvents:             aiStore,

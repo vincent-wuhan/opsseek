@@ -11,8 +11,8 @@ import (
 
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
-	"opsseek/backend/notification"
 	"opsseek/backend/expert"
+	"opsseek/backend/notification"
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
 )
@@ -25,6 +25,10 @@ type ExpertReader interface {
 	GetExpert(context.Context, string) (expert.Expert, error)
 }
 
+type ExpertGroupReader interface {
+	GetExpertGroup(context.Context, string) (expert.ExpertGroup, error)
+}
+
 type Service struct {
 	store        policyStore
 	resources    ResourceReader
@@ -33,10 +37,11 @@ type Service struct {
 		DiagnosticContext(context.Context, string, string) (application.DiagnosticContext, error)
 		DiagnosticCandidates(context.Context, string) ([]application.Application, error)
 	}
-	experts  ExpertReader
-	cipher    secret.Cipher
-	providers notification.ProviderRegistry
-	tester    NotificationTester
+	experts      ExpertReader
+	expertGroups ExpertGroupReader
+	cipher       secret.Cipher
+	providers    notification.ProviderRegistry
+	tester       NotificationTester
 }
 
 func (s *Service) WithApplications(reader interface {
@@ -45,6 +50,11 @@ func (s *Service) WithApplications(reader interface {
 	DiagnosticCandidates(context.Context, string) ([]application.Application, error)
 }) *Service {
 	s.applications = reader
+	return s
+}
+
+func (s *Service) WithExpertGroups(reader ExpertGroupReader) *Service {
+	s.expertGroups = reader
 	return s
 }
 
@@ -139,6 +149,18 @@ func (s *Service) CreatePolicy(ctx context.Context, input Policy, actorID string
 			}
 		} else if err := s.validateResource(ctx, policy.ScopeID, policy.ExpertID, "Expert"); err != nil {
 			return Policy{}, err
+		}
+	}
+	if strings.TrimSpace(policy.ExpertID) != "" && strings.TrimSpace(policy.ExpertGroupID) != "" {
+		return Policy{}, invalid("expert_id and expert_group_id are mutually exclusive")
+	}
+	if policy.ExpertGroupID != "" && s.expertGroups != nil {
+		group, readErr := s.expertGroups.GetExpertGroup(ctx, policy.ExpertGroupID)
+		if readErr != nil {
+			return Policy{}, readErr
+		}
+		if group.Status != "active" || !allowsScope(ctx, group.ScopeID) {
+			return Policy{}, authorization.ErrForbidden
 		}
 	}
 	return s.store.CreatePolicy(ctx, policy, strings.TrimSpace(actorID))

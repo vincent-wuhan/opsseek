@@ -49,6 +49,50 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION prevent_expert_version_changes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF ROW(NEW.expert_id, NEW.version, NEW.config, NEW.created_by, NEW.created_at)
+       IS DISTINCT FROM ROW(OLD.expert_id, OLD.version, OLD.config, OLD.created_by, OLD.created_at)
+       OR NOT (NEW.status = OLD.status OR (OLD.status = 'draft' AND NEW.status IN ('published', 'disabled')) OR (OLD.status = 'published' AND NEW.status = 'disabled'))
+       OR (OLD.status <> 'draft' AND NEW.published_at IS DISTINCT FROM OLD.published_at)
+    THEN
+        RAISE EXCEPTION 'expert versions are immutable';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION prevent_expert_group_version_changes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF ROW(NEW.group_id, NEW.version, NEW.config, NEW.created_by, NEW.created_at)
+       IS DISTINCT FROM ROW(OLD.group_id, OLD.version, OLD.config, OLD.created_by, OLD.created_at)
+       OR NOT (NEW.status = OLD.status OR (OLD.status = 'draft' AND NEW.status IN ('published', 'disabled')) OR (OLD.status = 'published' AND NEW.status = 'disabled'))
+       OR (OLD.status <> 'draft' AND NEW.published_at IS DISTINCT FROM OLD.published_at)
+    THEN
+        RAISE EXCEPTION 'expert group versions are immutable';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION validate_expert_group_member() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'expert group members are immutable after the draft is created';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM expert_group_versions WHERE id = NEW.group_version_id AND status = 'draft') THEN
+        RAISE EXCEPTION 'expert group members are immutable after the draft is created';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION protect_audit_rows() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1092,6 +1136,7 @@ CREATE TABLE inspection_policies (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     expert_id uuid,
+    expert_group_id uuid,
     CONSTRAINT inspection_policies_cron_check CHECK (((length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
     CONSTRAINT inspection_policies_maintenance_windows_check CHECK ((jsonb_typeof(maintenance_windows) = 'array'::text)),
     CONSTRAINT inspection_policies_max_concurrent_check CHECK (((max_concurrent >= 1) AND (max_concurrent <= 64))),
@@ -1102,7 +1147,8 @@ CREATE TABLE inspection_policies (
     CONSTRAINT inspection_policies_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
     CONSTRAINT inspection_policies_target_labels_check CHECK ((jsonb_typeof(target_labels) = 'object'::text)),
     CONSTRAINT inspection_policies_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 3600))),
-    CONSTRAINT inspection_policies_timezone_check CHECK (((length(btrim(timezone)) >= 1) AND (length(btrim(timezone)) <= 100)))
+    CONSTRAINT inspection_policies_timezone_check CHECK (((length(btrim(timezone)) >= 1) AND (length(btrim(timezone)) <= 100))),
+    CONSTRAINT inspection_policies_expert_choice_check CHECK (NOT (expert_id IS NOT NULL AND expert_group_id IS NOT NULL))
 );
 
 CREATE TABLE inspection_policy_notification_rules (
@@ -1412,6 +1458,7 @@ CREATE TABLE experts (
     id uuid NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_id uuid NOT NULL,
+    source text DEFAULT 'user'::text NOT NULL,
     name text NOT NULL,
     identifier text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
@@ -1426,8 +1473,57 @@ CREATE TABLE experts (
     CONSTRAINT experts_identifier_no_whitespace CHECK ((identifier !~ '[[:space:]]'::text)),
     CONSTRAINT experts_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT experts_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
+    CONSTRAINT experts_source_check CHECK ((source = ANY (ARRAY['user'::text, 'built-in'::text]))),
     CONSTRAINT experts_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text]))),
     CONSTRAINT experts_tags_check CHECK ((jsonb_typeof(tags) = 'array'::text))
+);
+
+CREATE TABLE expert_groups (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id text DEFAULT 'default'::text NOT NULL,
+    scope_id uuid NOT NULL,
+    source text DEFAULT 'user'::text NOT NULL,
+    name text NOT NULL,
+    identifier text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    config jsonb DEFAULT '{}'::jsonb NOT NULL,
+    tags jsonb DEFAULT '[]'::jsonb NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT expert_groups_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
+    CONSTRAINT expert_groups_identifier_check CHECK (((length(btrim(identifier)) >= 1) AND (length(btrim(identifier)) <= 200))),
+    CONSTRAINT expert_groups_identifier_no_whitespace CHECK ((identifier !~ '[[:space:]]'::text)),
+    CONSTRAINT expert_groups_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
+    CONSTRAINT expert_groups_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
+    CONSTRAINT expert_groups_source_check CHECK ((source = ANY (ARRAY['user'::text, 'built-in'::text]))),
+    CONSTRAINT expert_groups_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text]))),
+    CONSTRAINT expert_groups_tags_check CHECK ((jsonb_typeof(tags) = 'array'::text))
+);
+
+CREATE TABLE expert_group_versions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    group_id uuid NOT NULL,
+    version integer NOT NULL,
+    config jsonb NOT NULL,
+    status text DEFAULT 'draft'::text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    published_at timestamp with time zone,
+    CONSTRAINT expert_group_versions_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
+    CONSTRAINT expert_group_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'disabled'::text]))),
+    CONSTRAINT expert_group_versions_version_check CHECK ((version > 0))
+);
+
+CREATE TABLE expert_group_members (
+    group_version_id uuid NOT NULL,
+    position integer NOT NULL,
+    expert_id uuid NOT NULL,
+    expert_version_id uuid NOT NULL,
+    responsibility text DEFAULT ''::text NOT NULL,
+    CONSTRAINT expert_group_members_position_check CHECK ((position >= 0)),
+    CONSTRAINT expert_group_members_responsibility_check CHECK ((length(responsibility) <= 1000))
 );
 
 CREATE TABLE platforms (
@@ -2033,6 +2129,11 @@ INSERT INTO role_permissions VALUES ('74b4d25e-f72f-413e-9d25-4671056028ea', 'pr
 INSERT INTO role_permissions VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'expert:read');
 INSERT INTO role_permissions VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'skill:read');
 INSERT INTO role_permissions VALUES ('4ef9298b-c770-4823-9cee-54becdbbf9d5', 'provider:read');
+
+INSERT INTO role_permissions SELECT role_id, 'expert_group:read' FROM role_permissions WHERE permission = 'expert:read';
+INSERT INTO role_permissions SELECT role_id, 'expert_group:manage' FROM role_permissions WHERE permission = 'expert:manage';
+INSERT INTO role_permissions SELECT role_id, 'expert_group:use' FROM role_permissions WHERE permission = 'expert:use';
+
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'engine:use');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'engine:manage');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'engine:read');
@@ -2350,6 +2451,21 @@ ALTER TABLE ONLY expert_versions
 ALTER TABLE ONLY experts
     ADD CONSTRAINT experts_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY expert_groups
+    ADD CONSTRAINT expert_groups_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY expert_group_versions
+    ADD CONSTRAINT expert_group_versions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY expert_group_versions
+    ADD CONSTRAINT expert_group_versions_group_id_version_key UNIQUE (group_id, version);
+
+ALTER TABLE ONLY expert_group_members
+    ADD CONSTRAINT expert_group_members_pkey PRIMARY KEY (group_version_id, position);
+
+ALTER TABLE ONLY expert_group_members
+    ADD CONSTRAINT expert_group_members_version_expert_key UNIQUE (group_version_id, expert_id);
+
 ALTER TABLE ONLY platforms
     ADD CONSTRAINT platforms_code_key UNIQUE (code);
 
@@ -2561,6 +2677,8 @@ CREATE INDEX inspection_jobs_claim_idx ON inspection_jobs USING btree (status, a
 
 CREATE INDEX inspection_policies_expert_idx ON inspection_policies USING btree (expert_id) WHERE ((expert_id IS NOT NULL) AND (deleted_at IS NULL));
 
+CREATE INDEX inspection_policies_expert_group_idx ON inspection_policies USING btree (expert_group_id) WHERE ((expert_group_id IS NOT NULL) AND (deleted_at IS NULL));
+
 CREATE INDEX inspection_policies_scope_idx ON inspection_policies USING btree (scope_id) WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX inspection_policies_scope_name_unique ON inspection_policies USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
@@ -2604,6 +2722,18 @@ CREATE UNIQUE INDEX experts_scope_identifier_unique ON experts USING btree (scop
 CREATE INDEX experts_scope_idx ON experts USING btree (scope_id) WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX experts_scope_name_unique ON experts USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
+
+CREATE INDEX expert_group_members_expert_idx ON expert_group_members USING btree (expert_id);
+
+CREATE INDEX expert_group_versions_group_idx ON expert_group_versions USING btree (group_id, version DESC);
+
+CREATE INDEX expert_group_versions_published_idx ON expert_group_versions USING btree (group_id, version DESC) WHERE (status = 'published'::text);
+
+CREATE UNIQUE INDEX expert_groups_scope_identifier_unique ON expert_groups USING btree (scope_id, lower(identifier)) WHERE (deleted_at IS NULL);
+
+CREATE INDEX expert_groups_scope_idx ON expert_groups USING btree (scope_id) WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX expert_groups_scope_name_unique ON expert_groups USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
 CREATE INDEX project_topology_annotations_project_idx ON project_topology_annotations USING btree (project_id, created_at, id);
 
@@ -2719,6 +2849,14 @@ CREATE TRIGGER notification_template_versions_immutable BEFORE UPDATE ON notific
 CREATE TRIGGER notification_templates_prevent_share_revocation BEFORE UPDATE OF share_with_children ON notification_templates FOR EACH ROW EXECUTE FUNCTION reject_notification_share_revocation();
 
 CREATE TRIGGER experts_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON experts FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
+
+CREATE TRIGGER expert_versions_immutable BEFORE UPDATE ON expert_versions FOR EACH ROW EXECUTE FUNCTION prevent_expert_version_changes();
+
+CREATE TRIGGER expert_group_versions_immutable BEFORE UPDATE ON expert_group_versions FOR EACH ROW EXECUTE FUNCTION prevent_expert_group_version_changes();
+
+CREATE TRIGGER expert_group_members_immutable BEFORE INSERT OR UPDATE OR DELETE ON expert_group_members FOR EACH ROW EXECUTE FUNCTION validate_expert_group_member();
+
+CREATE TRIGGER expert_groups_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON expert_groups FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 
 CREATE TRIGGER platforms_validate_scope BEFORE INSERT OR UPDATE OF scope_id ON platforms FOR EACH ROW EXECUTE FUNCTION validate_organization_scope();
 
@@ -2935,6 +3073,9 @@ ALTER TABLE ONLY inspection_policies
     ADD CONSTRAINT inspection_policies_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY inspection_policies
+    ADD CONSTRAINT inspection_policies_expert_group_id_fkey FOREIGN KEY (expert_group_id) REFERENCES expert_groups(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY inspection_policies
     ADD CONSTRAINT inspection_policies_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
 ALTER TABLE ONLY inspection_policy_notification_rules
@@ -3092,6 +3233,24 @@ ALTER TABLE ONLY expert_versions
 
 ALTER TABLE ONLY experts
     ADD CONSTRAINT experts_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+
+ALTER TABLE ONLY expert_groups
+    ADD CONSTRAINT expert_groups_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+
+ALTER TABLE ONLY expert_group_versions
+    ADD CONSTRAINT expert_group_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY expert_group_versions
+    ADD CONSTRAINT expert_group_versions_group_id_fkey FOREIGN KEY (group_id) REFERENCES expert_groups(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY expert_group_members
+    ADD CONSTRAINT expert_group_members_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY expert_group_members
+    ADD CONSTRAINT expert_group_members_expert_version_id_fkey FOREIGN KEY (expert_version_id) REFERENCES expert_versions(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY expert_group_members
+    ADD CONSTRAINT expert_group_members_group_version_id_fkey FOREIGN KEY (group_version_id) REFERENCES expert_group_versions(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY platforms
     ADD CONSTRAINT platforms_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);

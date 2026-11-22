@@ -126,7 +126,7 @@ func (r ResourceContextResolver) Resolve(ctx context.Context, request ContextReq
 		if request.RestrictKinds {
 			matches := false
 			for _, kind := range request.AllowedKinds {
-				if ExpertDomainMatches(kind, resource.Kind) {
+				if resourceKindMatches(kind, resource.Kind) {
 					matches = true
 					break
 				}

@@ -236,7 +236,7 @@ func (s *store) AppendMessage(ctx context.Context, sessionID string, input Appen
 
 func marshalMessageMetadata(input AppendMessageInput) ([]byte, error) {
 	return json.Marshal(map[string]any{
-		"skill_id": input.SkillID, "expert_id": input.ExpertID,
+		"skill_id": input.SkillID, "expert_id": input.ExpertID, "expert_group_id": input.ExpertGroupID,
 		"links": input.Links, "attachments": input.Attachments,
 	})
 }

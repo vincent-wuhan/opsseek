@@ -66,6 +66,28 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	if _, err := service.PublishVersion(ctx, item.ID, version.ID); err != nil {
 		t.Fatal(err)
 	}
+	group, err := service.CreateExpertGroup(ctx, ExpertGroupInput{ScopeID: scopeID, Identifier: "i008-group", Name: "诊断专家组", Tags: []string{}, Config: map[string]any{"instruction": "汇总成员专家的受限结论。", "enabled": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupVersion, err := service.CreateExpertGroupVersion(ctx, "", group.ID, map[string]any{"instruction": "汇总成员专家的受限结论。", "enabled": true}, []ExpertGroupMember{{ExpertID: item.ID, ExpertVersionID: version.ID, Responsibility: "核验数据库证据"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.PublishExpertGroupVersion(ctx, group.ID, groupVersion.ID); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := service.ListExpertGroups(ctx, scopeID)
+	if err != nil || len(groups) != 1 || groups[0].Source != "user" {
+		t.Fatalf("list expert groups: %#v, %v", groups, err)
+	}
+	versionsForGroup, err := service.ListExpertGroupVersions(ctx, group.ID)
+	if err != nil || len(versionsForGroup) != 1 || len(versionsForGroup[0].Members) != 1 || versionsForGroup[0].Members[0].ExpertVersionID != version.ID {
+		t.Fatalf("list expert group versions: %#v, %v", versionsForGroup, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE expert_group_members SET responsibility='changed' WHERE group_version_id=$1::uuid`, groupVersion.ID); err == nil {
+		t.Fatal("published expert group members were mutable")
+	}
 	resolved, err := NewResolver(catalog, versions).Resolve(ctx, scopeID, item.ID)
 	if err != nil || resolved.ExpertID != item.ID || resolved.Instruction != input.Config["instruction"] {
 		t.Fatalf("resolve published expert: %#v, %v", resolved, err)
@@ -77,5 +99,8 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	var permissionCount int
 	if err := pool.QueryRow(ctx, "SELECT count(DISTINCT permission) FROM role_permissions WHERE permission LIKE 'expert:%'").Scan(&permissionCount); err != nil || permissionCount != 3 {
 		t.Fatalf("expert permissions: %d, %v", permissionCount, err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(DISTINCT permission) FROM role_permissions WHERE permission LIKE 'expert_group:%'").Scan(&permissionCount); err != nil || permissionCount != 3 {
+		t.Fatalf("expert group permissions: %d, %v", permissionCount, err)
 	}
 }

@@ -51,6 +51,14 @@ func (r *Runtime) ResolveExpert(ctx context.Context, scopeID, expertID string) (
 	return r.expertResolver.Resolve(ctx, scopeID, expertID)
 }
 
+func (r *Runtime) ResolveExpertGroup(ctx context.Context, scopeID, groupID string) (ExpertGroup, error) {
+	resolver, ok := r.expertResolver.(ExpertGroupResolver)
+	if !ok {
+		return ExpertGroup{}, errors.New("expert group resolver is unavailable")
+	}
+	return resolver.ResolveGroup(ctx, scopeID, groupID)
+}
+
 // WithPlanResolver attaches a side-effect-free source of execution plans.
 // The resolver supplies prompt/tool/schema inputs; Engine still performs
 // the only model and tool execution.
@@ -198,16 +206,8 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		}
 		request.InputSchema = plan.InputSchema
 		request.OutputSchema = plan.OutputSchema
-		request.AllowedTools = append([]string(nil), plan.AllowedTools...)
-		request.RestrictTools = plan.RestrictTools || len(plan.AllowedTools) > 0 || len(plan.Tools) > 0
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
-		if len(request.AllowedTools) == 0 && len(plan.Tools) > 0 {
-			request.AllowedTools = make([]string, 0, len(plan.Tools))
-			for _, declaration := range plan.Tools {
-				request.AllowedTools = append(request.AllowedTools, declaration.Name)
-			}
-		}
-		_ = sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "name": plan.Name, "tool_count": len(plan.Tools)}})
+		_ = sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "name": plan.Name, "tool_count": len(plan.Tools), "tool_hint_count": len(plan.ToolHints)}})
 	}
 	if request.ExpertID != "" {
 		if r.expertResolver == nil {
@@ -215,7 +215,17 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 			return result, errors.New(result.ErrorMessage)
 		}
-		profile, profileErr := r.expertResolver.Resolve(ctx, request.ScopeID, request.ExpertID)
+		var profile Expert
+		var profileErr error
+		if request.ExpertVersionID != "" {
+			resolver, ok := r.expertResolver.(ExpertVersionResolver)
+			if !ok {
+				return failedRuntimeResult(request, sink, "expert_version_unavailable", "expert version resolver is unavailable")
+			}
+			profile, profileErr = resolver.ResolveVersion(ctx, request.ScopeID, request.ExpertID, request.ExpertVersionID)
+		} else {
+			profile, profileErr = r.expertResolver.Resolve(ctx, request.ScopeID, request.ExpertID)
+		}
 		if profileErr != nil {
 			message := publicError(profileErr)
 			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "expert_resolution", ErrorMessage: message}
@@ -229,14 +239,54 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 			request.Instruction = profile.Instruction
 		}
 		_ = sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"expert_id": profile.ExpertID, "name": profile.Name, "version": profile.Version, "capabilities": profile.Capabilities, "allowed_tool_count": len(profile.AllowedTools)}})
-	}
-	if r.resolver != nil && len(request.Context.ResourceIDs) > 0 {
-		if request.ResolvedExpert != nil && request.ResolvedExpert.Role == "worker" {
-			request.Context.RestrictKinds = true
-			if strings.TrimSpace(request.ResolvedExpert.Domain) != "" {
-				request.Context.AllowedKinds = []string{request.ResolvedExpert.Domain}
+		if len(profile.SkillBindings) > 0 {
+			if r.plans == nil {
+				return failedRuntimeResult(request, sink, "skill_unavailable", "expert skill resolver is unavailable")
+			}
+			for _, binding := range profile.SkillBindings {
+				skillPlan, skillErr := r.plans.ResolvePlan(ctx, request.ScopeID, binding.SkillID, binding.SkillVersionID)
+				if skillErr != nil {
+					return failedRuntimeError(request, sink, "skill_resolution", skillErr)
+				}
+				if strings.TrimSpace(skillPlan.Instruction) == "" {
+					return failedRuntimeResult(request, sink, "skill_invalid", "expert skill instruction is empty")
+				}
+				request.Instruction += "\n\n" + skillPlan.Instruction
+				// allowed-tools in a portable SKILL.md is a requirement hint, not
+				// an authorization grant. Expert and Engine policy remain authoritative.
+				_ = sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{
+					"skill_id": skillPlan.SourceSkillID, "skill_version_id": skillPlan.SourceVersionID,
+					"name": skillPlan.Name,
+				}})
 			}
 		}
+	}
+	if request.ExpertGroupID != "" {
+		resolver, ok := r.expertResolver.(ExpertGroupResolver)
+		if !ok {
+			return failedRuntimeResult(request, sink, "expert_group_unavailable", "expert group resolver is unavailable")
+		}
+		group, groupErr := resolver.ResolveGroup(ctx, request.ScopeID, request.ExpertGroupID)
+		if groupErr != nil {
+			return failedRuntimeError(request, sink, "expert_group_resolution", groupErr)
+		}
+		request.ResolvedExpertGroup = &group
+		if group.Instruction != "" {
+			if request.Instruction != "" {
+				request.Instruction = group.Instruction + "\n\n" + request.Instruction
+			} else {
+				request.Instruction = group.Instruction
+			}
+		}
+		_ = sink(Event{Type: "expert_group.resolved", Status: StatusRunning, Payload: map[string]any{"expert_group_id": group.GroupID, "name": group.Name, "version": group.Version, "member_count": len(group.Members)}})
+	}
+	if request.ResolvedExpert != nil && request.ResolvedExpert.ScopeMode == "selected" {
+		request.Context.ResourceIDs = intersectResourceIDs(request.Context.ResourceIDs, request.ResolvedExpert.ResolvedResourceIDs)
+	}
+	if request.ResolvedExpertGroup != nil && request.ResolvedExpertGroup.ScopeMode == "selected" {
+		request.Context.ResourceIDs = intersectResourceIDs(request.Context.ResourceIDs, request.ResolvedExpertGroup.ResolvedResourceIDs)
+	}
+	if r.resolver != nil && len(request.Context.ResourceIDs) > 0 {
 		resolved, resolveErr := r.resolver.Resolve(ctx, request.Context)
 		if resolveErr != nil {
 			message := publicError(resolveErr)
@@ -248,20 +298,6 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		defer resolved.close()
 		if r.gateway != nil {
 			request.ToolGateway = r.gateway
-		}
-		if request.ResolvedExpert != nil && request.ResolvedExpert.Role == "worker" {
-			request.ResolvedContext = filterExpertDomain(resolved, request.ResolvedExpert.Domain)
-			filteredResourceIDs := make([]string, 0, len(request.ResolvedContext.Resources))
-			for _, resource := range request.ResolvedContext.Resources {
-				filteredResourceIDs = append(filteredResourceIDs, resource.ID)
-			}
-			request.Context.ResourceIDs = filteredResourceIDs
-			if request.ResolvedExpert.Domain != "" {
-				request.Instruction += "\n\n资源领域约束：你是 " + request.ResolvedExpert.Domain + " 资源专家，只能对本次传入的该领域资源进行诊断；不得推断或声称检查了其他领域资源。"
-			}
-			if len(request.ResolvedContext.Tools) > 0 {
-				request.Requirements.Capabilities = append(request.Requirements.Capabilities, "tool_calling")
-			}
 		}
 		_ = sink(Event{Type: "context.loaded", Status: StatusRunning, Payload: map[string]any{"resource_count": len(request.ResolvedContext.Resources), "tool_count": len(request.ResolvedContext.Tools), "fact_count": len(request.ResolvedContext.Facts)}})
 	}
@@ -352,33 +388,26 @@ func executionContext(parent context.Context, budget Budget) (context.Context, c
 	return context.WithTimeout(parent, budget.Timeout)
 }
 
-func filterExpertDomain(resolved ResolvedContext, domain string) *ResolvedContext {
-	filtered := &ResolvedContext{implementations: make(map[string]Tool)}
-	resourceIDs := make(map[string]struct{})
-	for _, resource := range resolved.Resources {
-		if ExpertDomainMatches(domain, resource.Kind) {
-			filtered.Resources = append(filtered.Resources, resource)
-			resourceIDs[resource.ID] = struct{}{}
+func intersectResourceIDs(requested, allowed []string) []string {
+	if len(allowed) == 0 {
+		return []string{}
+	}
+	allowedSet := make(map[string]struct{}, len(allowed))
+	for _, id := range allowed {
+		if id = strings.TrimSpace(id); id != "" {
+			allowedSet[id] = struct{}{}
 		}
 	}
-	for _, tool := range resolved.Tools {
-		if _, ok := resourceIDs[tool.ResourceID]; ok {
-			filtered.Tools = append(filtered.Tools, tool)
-			if implementation := resolved.tool(tool.ResourceID, tool.Name); implementation != nil {
-				filtered.implementations[contextToolKey(tool.ResourceID, tool.Name)] = implementation
-			}
+	result := make([]string, 0, len(requested))
+	for _, id := range requested {
+		if _, ok := allowedSet[id]; ok {
+			result = append(result, id)
 		}
 	}
-	for _, fact := range resolved.Facts {
-		if _, ok := resourceIDs[fact.ResourceID]; ok {
-			filtered.Facts = append(filtered.Facts, fact)
-		}
-	}
-	return filtered
+	return result
 }
 
-// ExpertDomainMatches checks a resource kind against an expert's domain aliases.
-func ExpertDomainMatches(domain, kind string) bool {
+func resourceKindMatches(expected, actual string) bool {
 	normalize := func(value string) string {
 		value = strings.ToLower(strings.TrimSpace(value))
 		switch value {
@@ -390,12 +419,7 @@ func ExpertDomainMatches(domain, kind string) bool {
 			return value
 		}
 	}
-	for _, candidate := range strings.FieldsFunc(domain, func(r rune) bool { return r == ',' || r == ';' || r == '|' }) {
-		if normalize(candidate) == normalize(kind) {
-			return true
-		}
-	}
-	return false
+	return normalize(expected) == normalize(actual)
 }
 
 func (r *Runtime) Stream(ctx context.Context, request Request) (<-chan Event, error) {

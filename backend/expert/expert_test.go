@@ -21,6 +21,19 @@ func (f fakeExpertCatalog) GetExpert(_ context.Context, id string) (Expert, erro
 }
 func (f fakeExpertCatalog) ListExperts(context.Context, string) ([]Expert, error) { return nil, nil }
 
+type validatingExpertCatalog struct {
+	fakeExpertCatalog
+	validatedScope string
+	err            error
+}
+
+var _ expertReferenceValidator = (*validatingExpertCatalog)(nil)
+
+func (f *validatingExpertCatalog) ValidateExpertReferences(_ context.Context, scopeID string, _ expertConfig) error {
+	f.validatedScope = scopeID
+	return f.err
+}
+
 func TestExpertResolverValidatesAndReturnsContract(t *testing.T) {
 	catalog := fakeExpertCatalog{items: map[string]Expert{
 		"profile-1": {ID: "profile-1", ScopeID: "scope-1", Status: "active", Name: "PostgreSQL-expert", Config: map[string]any{
@@ -87,34 +100,85 @@ func TestExpertResolverUsesPublishedVersion(t *testing.T) {
 	}
 }
 
-func TestExpertResolverReturnsManagerDelegationContract(t *testing.T) {
-	catalog := fakeExpertCatalog{items: map[string]Expert{
-		"manager": {ID: "manager", ScopeID: "scope-1", Status: "active", Name: "OperationsLead", Config: map[string]any{
-			"version": 1, "instruction": "Delegate diagnosis and summarize.", "enabled": true,
-			"role": "manager", "worker_expert_ids": []any{"worker-1"},
+func TestExpertResolverRevalidatesPublishedReferencesForExecutionScope(t *testing.T) {
+	catalog := &validatingExpertCatalog{fakeExpertCatalog: fakeExpertCatalog{items: map[string]Expert{
+		"profile-1": {ID: "profile-1", ScopeID: "platform", Status: "active", Name: "expert", Config: map[string]any{
+			"version": 1, "instruction": "inspect", "enabled": true,
 		}},
-	}}
-	profile, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "manager")
-	if err != nil {
+	}}}
+	versions := fakeExpertVersionStore{published: ExpertVersion{ID: "version-2", ExpertID: "profile-1", Version: 2, Config: map[string]any{
+		"version": 1, "instruction": "published", "enabled": true,
+		"skill_bindings": []map[string]any{{"skill_id": "skill-1", "skill_version_id": "skill-version-2"}},
+	}}}
+	if _, err := NewResolver(catalog, versions).Resolve(context.Background(), "project-1", "profile-1"); err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
-	if profile.Role != "manager" || len(profile.WorkerExpertIDs) != 1 || profile.WorkerExpertIDs[0] != "worker-1" {
-		t.Fatalf("resolved manager contract = %+v", profile)
+	if catalog.validatedScope != "project-1" {
+		t.Fatalf("validated scope = %q, want execution scope", catalog.validatedScope)
 	}
 }
 
-func TestExpertResolverRejectsManagerResourceToolsAndDuplicateWorkers(t *testing.T) {
+func TestExpertResolverRejectsReferencesUnavailableAtExecution(t *testing.T) {
+	catalog := &validatingExpertCatalog{
+		fakeExpertCatalog: fakeExpertCatalog{items: map[string]Expert{
+			"profile-1": {ID: "profile-1", ScopeID: "scope-1", Status: "active", Name: "expert", Config: map[string]any{"version": 1, "instruction": "inspect", "enabled": true}},
+		}},
+		err: errors.New("skill version is unavailable"),
+	}
+	_, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "profile-1")
+	if err == nil || !strings.Contains(err.Error(), "skill version is unavailable") {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+}
+
+func TestExpertResolverReturnsSelectionContract(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
+		"expert": {ID: "expert", ScopeID: "scope-1", Status: "active", Name: "OperationsLead", Config: map[string]any{
+			"version": 1, "instruction": "Inspect selected systems and summarize.", "enabled": true,
+			"scope_mode": "inherit", "resource_ids": []any{"resource-1"},
+		}},
+	}}
+	profile, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "expert")
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	if profile.ScopeMode != "inherit" || len(profile.ResourceIDs) != 1 || profile.ResourceIDs[0] != "resource-1" {
+		t.Fatalf("resolved selection contract = %+v", profile)
+	}
+}
+
+func TestParseExpertGroupConfigNormalizesSelection(t *testing.T) {
+	config, err := parseExpertGroupConfig(map[string]any{
+		"instruction":     "  coordinate evidence  ",
+		"enabled":         true,
+		"scope_mode":      "SELECTED",
+		"project_ids":     []string{" project-1 ", "project-2"},
+		"application_ids": []string{"app-1"},
+		"resource_ids":    []string{"resource-1"},
+	})
+	if err != nil {
+		t.Fatalf("parseExpertGroupConfig() error = %v", err)
+	}
+	if config.Instruction != "coordinate evidence" || config.ScopeMode != "selected" {
+		t.Fatalf("normalized config = %+v", config)
+	}
+	if len(config.ProjectIDs) != 2 || config.ProjectIDs[0] != "project-1" || config.ApplicationIDs[0] != "app-1" || config.ResourceIDs[0] != "resource-1" {
+		t.Fatalf("normalized selections = %+v", config)
+	}
+}
+
+func TestExpertResolverRejectsRetiredRoleConfiguration(t *testing.T) {
 	for name, config := range map[string]map[string]any{
-		"resource tools":        {"version": 1, "instruction": "x", "enabled": true, "role": "manager", "worker_expert_ids": []any{"worker-1"}, "allowed_tools": []any{"connector_postgresql_inspect"}},
-		"duplicate workers":     {"version": 1, "instruction": "x", "enabled": true, "role": "manager", "worker_expert_ids": []any{"worker-1", "worker-1"}},
-		"worker without domain": {"version": 1, "instruction": "x", "enabled": true, "role": "worker"},
+		"role":    {"version": 1, "instruction": "x", "enabled": true, "role": "manager"},
+		"domain":  {"version": 1, "instruction": "x", "enabled": true, "domain": "postgresql"},
+		"workers": {"version": 1, "instruction": "x", "enabled": true, "worker_expert_ids": []any{"worker-1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			catalog := fakeExpertCatalog{items: map[string]Expert{
-				"manager": {ID: "manager", ScopeID: "scope-1", Status: "active", Name: "OperationsLead", Config: config},
+				"expert": {ID: "expert", ScopeID: "scope-1", Status: "active", Name: "OperationsLead", Config: config},
 			}}
-			if _, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "manager"); err == nil {
-				t.Fatal("invalid manager config was accepted")
+			if _, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "expert"); err == nil {
+				t.Fatal("retired expert config was accepted")
 			}
 		})
 	}

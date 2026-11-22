@@ -19,6 +19,10 @@ type scopeQueryReader interface {
 	DiagnosticApplicationContextByLocator(context.Context, string, string, string) (application.DiagnosticContext, error)
 }
 
+type topologyReader interface {
+	Topology(context.Context, string) (application.Topology, error)
+}
+
 const scopeToolSource = "diagnosis-scope"
 
 func (s *Service) diagnosticScopeTools(authorizationContext context.Context, scopeID string) []engine.Tool {
@@ -26,7 +30,50 @@ func (s *Service) diagnosticScopeTools(authorizationContext context.Context, sco
 	if !ok || strings.TrimSpace(scopeID) == "" {
 		return nil
 	}
-	return []engine.Tool{
+	tools := []engine.Tool{
+		engine.ToolFunc{Def: engine.ToolDefinition{
+			Name: "diagnosis_scope_topology", Source: scopeToolSource, ReadOnly: true,
+			Description: "读取当前项目的结构化拓扑，包括应用、实例运行时、关联资源和依赖边。仅用于当前范围确实是项目且问题需要理解项目关系时；不用于列出团队或项目清单。",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		}, Fn: func(ctx context.Context, _ map[string]any) (engine.ToolResult, error) {
+			reader, ok := s.applications.(topologyReader)
+			if !ok {
+				return engine.ToolResult{}, fmt.Errorf("project topology is unavailable")
+			}
+			scopeReader, ok := s.applications.(interface {
+				DiagnosticScopeContext(context.Context, string) (application.DiagnosticScopeContext, error)
+			})
+			if !ok {
+				return engine.ToolResult{}, fmt.Errorf("current scope context is unavailable")
+			}
+			scope, err := scopeReader.DiagnosticScopeContext(withAuthorizationContext(ctx, authorizationContext), scopeID)
+			if err != nil || scope.ProjectID == "" {
+				return engine.ToolResult{}, fmt.Errorf("project topology requires a project scope")
+			}
+			topology, err := reader.Topology(withAuthorizationContext(ctx, authorizationContext), scope.ProjectID)
+			if err != nil {
+				return engine.ToolResult{}, err
+			}
+			names := make(map[string]string, len(topology.Nodes))
+			nodes := make([]map[string]any, 0, len(topology.Nodes))
+			for _, node := range topology.Nodes {
+				names[node.ID] = node.Name
+				nodes = append(nodes, map[string]any{"kind": node.Kind, "name": node.Name, "project_name": node.ProjectName, "resource_kind": node.ResourceKind, "metadata": node.Metadata})
+			}
+			edges := make([]map[string]any, 0, len(topology.Edges))
+			for _, edge := range topology.Edges {
+				edges = append(edges, map[string]any{"source_name": names[edge.SourceID], "target_name": names[edge.TargetID], "relation": edge.Relation, "metadata": edge.Metadata})
+			}
+			raw, err := json.Marshal(map[string]any{"nodes": nodes, "edges": edges})
+			if err != nil {
+				return engine.ToolResult{}, err
+			}
+			value, err := sanitizeModelJSON(raw)
+			if err != nil {
+				return engine.ToolResult{}, err
+			}
+			return engine.ToolResult{Output: value, Untrusted: true}, nil
+		}},
 		engine.ToolFunc{Def: engine.ToolDefinition{
 			Name: "diagnosis_scope_teams", Source: scopeToolSource, ReadOnly: true,
 			Description: "列出当前诊断范围内可见的团队及其项目数量。平台范围使用此工具开始了解组织结构；不要把数据库 ID 当作参数。",
@@ -92,6 +139,10 @@ func (s *Service) diagnosticScopeTools(authorizationContext context.Context, sco
 			return engine.ToolResult{Output: sanitized, Untrusted: true}, nil
 		}},
 	}
+	if _, ok := s.applications.(topologyReader); !ok {
+		return tools[1:]
+	}
+	return tools
 }
 
 // The model SDK owns the tool context and is not required to preserve HTTP

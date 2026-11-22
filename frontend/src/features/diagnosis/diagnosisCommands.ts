@@ -20,6 +20,7 @@ type DiagnosisSessionActions = {
       content: string;
       skill_id?: string;
       expert_id?: string;
+    expert_group_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }
@@ -39,6 +40,7 @@ type DiagnosisSessionActions = {
     model_name?: string;
     skill_id?: string;
     expert_id?: string;
+    expert_group_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -65,6 +67,7 @@ export type DiagnosisCommandState = {
   composerText: string;
   skillID: string;
   expertID: string;
+  expertGroupID: string;
   links: string[];
   attachments: DiagnosisAttachment[];
   targetIDs: string[];
@@ -132,6 +135,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
             model_name: state.modelName || undefined,
             skill_id: state.skillID || undefined,
             expert_id: state.expertID || undefined,
+            expert_group_id: state.expertGroupID || undefined,
             links: state.links,
             attachments: state.attachments,
             collaboration: state.collaborationExplicit
@@ -197,6 +201,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
             content,
             skill_id: state.skillID || undefined,
             expert_id: state.expertID || undefined,
+            expert_group_id: state.expertGroupID || undefined,
             links: state.links,
             attachments: state.attachments
           })
@@ -246,6 +251,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     options.updateState({
       skillID: '',
       expertID: '',
+      expertGroupID: '',
       links: [],
       attachments: []
     });
@@ -295,6 +301,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       composerText: '',
       skillID: '',
       expertID: '',
+      expertGroupID: '',
       links: [],
       attachments: [],
       targetIDs: [],

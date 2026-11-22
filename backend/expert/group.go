@@ -1,0 +1,364 @@
+package expert
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
+)
+
+// ResolveGroup freezes a published group version and each pinned expert
+// version for one execution. Member restrictions are kept separate; callers
+// must execute members through their own Engine requests.
+func (r ExpertResolver) ResolveGroup(ctx context.Context, scopeID, groupID string) (engine.ExpertGroup, error) {
+	scopeID, groupID = strings.TrimSpace(scopeID), strings.TrimSpace(groupID)
+	groups, ok := r.Catalog.(ExpertGroupCatalog)
+	if !ok || scopeID == "" || groupID == "" {
+		return engine.ExpertGroup{}, invalid("scope_id and expert_group_id are required")
+	}
+	item, err := groups.GetExpertGroup(ctx, groupID)
+	if err != nil {
+		return engine.ExpertGroup{}, err
+	}
+	if !allowsScope(ctx, item.ScopeID) || item.ScopeID != scopeID && !allowsScope(ctx, item.ScopeID) {
+		return engine.ExpertGroup{}, authorization.ErrForbidden
+	}
+	if item.Status != "active" || item.Source == "" {
+		return engine.ExpertGroup{}, invalid("Expert group is not active")
+	}
+	versions, err := groups.ListExpertGroupVersions(ctx, item.ID)
+	if err != nil {
+		return engine.ExpertGroup{}, err
+	}
+	var published *ExpertGroupVersion
+	for index := range versions {
+		if versions[index].Status == "published" && (published == nil || versions[index].Version > published.Version) {
+			published = &versions[index]
+		}
+	}
+	if published == nil {
+		return engine.ExpertGroup{}, invalid("Expert group has no published version")
+	}
+	config, err := parseExpertGroupConfig(published.Config)
+	if err != nil {
+		return engine.ExpertGroup{}, err
+	}
+	if validator, ok := r.Catalog.(expertReferenceValidator); ok {
+		if err := validator.ValidateExpertReferences(ctx, scopeID, expertConfig{Instruction: config.Instruction, Version: 1, Enabled: config.Enabled, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}); err != nil {
+			return engine.ExpertGroup{}, err
+		}
+	}
+	resolved := engine.ExpertGroup{GroupID: item.ID, ScopeID: item.ScopeID, Name: item.Name, Version: published.Version, Instruction: config.Instruction, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}
+	if config.ScopeMode == "selected" {
+		validator, ok := r.Catalog.(expertReferenceCatalog)
+		if !ok {
+			return engine.ExpertGroup{}, invalid("Expert group reference catalog is unavailable")
+		}
+		resolved.ResolvedResourceIDs, err = validator.ResolveExpertResources(ctx, scopeID, expertConfig{ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs})
+		if err != nil {
+			return engine.ExpertGroup{}, err
+		}
+	}
+	resolved.Members = make([]engine.ExpertGroupMember, 0, len(published.Members))
+	for _, member := range published.Members {
+		profile, resolveErr := r.ResolveVersion(ctx, scopeID, member.ExpertID, member.ExpertVersionID)
+		if resolveErr != nil {
+			return engine.ExpertGroup{}, fmt.Errorf("resolve Expert group member: %w", resolveErr)
+		}
+		resolved.Members = append(resolved.Members, engine.ExpertGroupMember{Position: member.Position, Responsibility: member.Responsibility, Expert: profile})
+	}
+	return resolved, nil
+}
+
+// ExpertGroup is a stable identity for a versioned, ordered set of experts.
+// It does not itself execute or delegate; R004 wires published snapshots into
+// diagnosis and inspection execution.
+type ExpertGroup struct {
+	ID          string         `json:"id"`
+	ScopeID     string         `json:"scope_id"`
+	Source      string         `json:"source"`
+	Identifier  string         `json:"identifier"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Tags        []string       `json:"tags"`
+	Config      map[string]any `json:"config"`
+	Status      string         `json:"status"`
+}
+
+type ExpertGroupMember struct {
+	Position        int    `json:"position"`
+	ExpertID        string `json:"expert_id"`
+	ExpertVersionID string `json:"expert_version_id"`
+	Responsibility  string `json:"responsibility"`
+}
+
+type ExpertGroupVersion struct {
+	ID          string              `json:"id"`
+	GroupID     string              `json:"group_id"`
+	Version     int                 `json:"version"`
+	Config      map[string]any      `json:"config"`
+	Members     []ExpertGroupMember `json:"members"`
+	Status      string              `json:"status"`
+	CreatedBy   *string             `json:"created_by,omitempty"`
+	CreatedAt   time.Time           `json:"created_at"`
+	PublishedAt *time.Time          `json:"published_at,omitempty"`
+}
+
+type ExpertGroupInput struct {
+	ScopeID     string
+	Identifier  string
+	Name        string
+	Description string
+	Tags        []string
+	Config      map[string]any
+	Status      string
+}
+
+type ExpertGroupPatch struct {
+	Description *string
+	Tags        *[]string
+}
+
+type ExpertGroupCatalog interface {
+	ListExpertGroups(context.Context, string) ([]ExpertGroup, error)
+	GetExpertGroup(context.Context, string) (ExpertGroup, error)
+	CreateExpertGroup(context.Context, ExpertGroupInput) (ExpertGroup, error)
+	UpdateExpertGroup(context.Context, string, ExpertGroupPatch) (ExpertGroup, error)
+	CreateExpertGroupVersion(context.Context, string, map[string]any, []ExpertGroupMember, string) (ExpertGroupVersion, error)
+	ListExpertGroupVersions(context.Context, string) ([]ExpertGroupVersion, error)
+	PublishExpertGroupVersion(context.Context, string, string) (ExpertGroupVersion, error)
+	DisableExpertGroupVersion(context.Context, string, string) (ExpertGroupVersion, error)
+	ValidateExpertGroupMembers(context.Context, string, []ExpertGroupMember) error
+}
+
+func NewExpertGroupCatalog(pool *pgxpool.Pool) ExpertGroupCatalog { return &expertCatalog{pool: pool} }
+
+type expertGroupConfig struct {
+	Instruction    string   `json:"instruction"`
+	Enabled        bool     `json:"enabled"`
+	ScopeMode      string   `json:"scope_mode"`
+	ProjectIDs     []string `json:"project_ids"`
+	ApplicationIDs []string `json:"application_ids"`
+	ResourceIDs    []string `json:"resource_ids"`
+}
+
+func (s *ExpertService) ListExpertGroups(ctx context.Context, scopeID string) ([]ExpertGroup, error) {
+	groups, ok := s.Catalog.(ExpertGroupCatalog)
+	if !ok || !allowsScope(ctx, strings.TrimSpace(scopeID)) {
+		return nil, authorization.ErrForbidden
+	}
+	return groups.ListExpertGroups(ctx, strings.TrimSpace(scopeID))
+}
+
+func (s *ExpertService) CreateExpertGroup(ctx context.Context, input ExpertGroupInput) (ExpertGroup, error) {
+	groups, ok := s.Catalog.(ExpertGroupCatalog)
+	if !ok {
+		return ExpertGroup{}, invalid("Expert group catalog is unavailable")
+	}
+	input.ScopeID = strings.TrimSpace(input.ScopeID)
+	input.Identifier = strings.TrimSpace(input.Identifier)
+	input.Name = strings.TrimSpace(input.Name)
+	input.Description = strings.TrimSpace(input.Description)
+	input.Status = strings.TrimSpace(input.Status)
+	if input.Status == "" {
+		input.Status = "active"
+	}
+	if input.ScopeID == "" || input.Identifier == "" || input.Name == "" {
+		return ExpertGroup{}, invalid("scope_id, identifier and name are required")
+	}
+	if len(strings.Fields(input.Identifier)) != 1 || len(strings.Fields(input.Name)) != 1 {
+		return ExpertGroup{}, invalid("Expert group identifier and name must not contain whitespace")
+	}
+	if input.Status != "active" && input.Status != "disabled" {
+		return ExpertGroup{}, invalid("Expert group status is invalid")
+	}
+	config, err := parseExpertGroupConfig(input.Config)
+	if err != nil {
+		return ExpertGroup{}, err
+	}
+	if validator, ok := s.Catalog.(expertReferenceCatalog); ok {
+		if err := validator.ValidateExpertReferences(ctx, input.ScopeID, expertConfig{Instruction: config.Instruction, Version: 1, Enabled: config.Enabled, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}); err != nil {
+			return ExpertGroup{}, err
+		}
+	}
+	if !allowsScope(ctx, input.ScopeID) {
+		return ExpertGroup{}, authorization.ErrForbidden
+	}
+	input.Config = expertGroupConfigMap(config)
+	return groups.CreateExpertGroup(ctx, input)
+}
+
+func (s *ExpertService) UpdateExpertGroup(ctx context.Context, id string, patch ExpertGroupPatch) (ExpertGroup, error) {
+	groups, item, err := s.expertGroup(ctx, id)
+	if err != nil {
+		return ExpertGroup{}, err
+	}
+	if item.Source == "built-in" {
+		return ExpertGroup{}, authorization.ErrForbidden
+	}
+	if patch.Description != nil {
+		value := strings.TrimSpace(*patch.Description)
+		if len(value) > 2000 {
+			return ExpertGroup{}, invalid("Expert group description is too long")
+		}
+		patch.Description = &value
+	}
+	if patch.Tags != nil {
+		tags, err := normalizeTags(*patch.Tags)
+		if err != nil {
+			return ExpertGroup{}, err
+		}
+		patch.Tags = &tags
+	}
+	return groups.UpdateExpertGroup(ctx, item.ID, patch)
+}
+
+func (s *ExpertService) CreateExpertGroupVersion(ctx context.Context, actorID, groupID string, config map[string]any, members []ExpertGroupMember) (ExpertGroupVersion, error) {
+	groups, item, err := s.expertGroup(ctx, groupID)
+	if err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	if item.Source == "built-in" {
+		return ExpertGroupVersion{}, authorization.ErrForbidden
+	}
+	configValue, err := parseExpertGroupConfig(config)
+	if err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	if validator, ok := s.Catalog.(expertReferenceCatalog); ok {
+		if err := validator.ValidateExpertReferences(ctx, item.ScopeID, expertConfig{Instruction: configValue.Instruction, Version: 1, Enabled: configValue.Enabled, ScopeMode: configValue.ScopeMode, ProjectIDs: configValue.ProjectIDs, ApplicationIDs: configValue.ApplicationIDs, ResourceIDs: configValue.ResourceIDs}); err != nil {
+			return ExpertGroupVersion{}, err
+		}
+	}
+	if err := normalizeGroupMembers(members); err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	if err := groups.ValidateExpertGroupMembers(ctx, item.ScopeID, members); err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	return groups.CreateExpertGroupVersion(ctx, item.ID, expertGroupConfigMap(configValue), members, strings.TrimSpace(actorID))
+}
+
+func (s *ExpertService) ListExpertGroupVersions(ctx context.Context, groupID string) ([]ExpertGroupVersion, error) {
+	groups, item, err := s.expertGroup(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return groups.ListExpertGroupVersions(ctx, item.ID)
+}
+
+func (s *ExpertService) PublishExpertGroupVersion(ctx context.Context, groupID, versionID string) (ExpertGroupVersion, error) {
+	groups, item, err := s.expertGroup(ctx, groupID)
+	if err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	if item.Source == "built-in" {
+		return ExpertGroupVersion{}, authorization.ErrForbidden
+	}
+	return groups.PublishExpertGroupVersion(ctx, item.ID, strings.TrimSpace(versionID))
+}
+
+func (s *ExpertService) DisableExpertGroupVersion(ctx context.Context, groupID, versionID string) (ExpertGroupVersion, error) {
+	groups, item, err := s.expertGroup(ctx, groupID)
+	if err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	if item.Source == "built-in" {
+		return ExpertGroupVersion{}, authorization.ErrForbidden
+	}
+	return groups.DisableExpertGroupVersion(ctx, item.ID, strings.TrimSpace(versionID))
+}
+
+func (s *ExpertService) expertGroup(ctx context.Context, id string) (ExpertGroupCatalog, ExpertGroup, error) {
+	groups, ok := s.Catalog.(ExpertGroupCatalog)
+	if !ok || strings.TrimSpace(id) == "" {
+		return nil, ExpertGroup{}, invalid("expert_group_id is required")
+	}
+	item, err := groups.GetExpertGroup(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return nil, ExpertGroup{}, err
+	}
+	if !allowsScope(ctx, item.ScopeID) {
+		return nil, ExpertGroup{}, authorization.ErrForbidden
+	}
+	return groups, item, nil
+}
+
+func parseExpertGroupConfig(value map[string]any) (expertGroupConfig, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return expertGroupConfig{}, invalid("Expert group config is invalid")
+	}
+	var config expertGroupConfig
+	if err := json.Unmarshal(encoded, &config); err != nil {
+		return expertGroupConfig{}, invalid("Expert group config is invalid")
+	}
+	if strings.TrimSpace(config.Instruction) == "" || !config.Enabled {
+		return expertGroupConfig{}, invalid("Expert group instruction is required and it must be enabled")
+	}
+	normalized := expertConfig{Instruction: config.Instruction, Version: 1, Enabled: config.Enabled, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}
+	if err := normalizeExpertConfig(&normalized); err != nil {
+		return expertGroupConfig{}, err
+	}
+	config.Instruction = strings.TrimSpace(normalized.Instruction)
+	config.ScopeMode = normalized.ScopeMode
+	config.ProjectIDs = normalized.ProjectIDs
+	config.ApplicationIDs = normalized.ApplicationIDs
+	config.ResourceIDs = normalized.ResourceIDs
+	return config, nil
+}
+
+func expertGroupConfigMap(config expertGroupConfig) map[string]any {
+	encoded, _ := json.Marshal(config)
+	var value map[string]any
+	_ = json.Unmarshal(encoded, &value)
+	return value
+}
+
+func normalizeGroupMembers(members []ExpertGroupMember) error {
+	if len(members) == 0 || len(members) > 20 {
+		return invalid("Expert group must contain between 1 and 20 experts")
+	}
+	seen := make(map[string]struct{}, len(members))
+	for index := range members {
+		member := &members[index]
+		member.ExpertID = strings.TrimSpace(member.ExpertID)
+		member.ExpertVersionID = strings.TrimSpace(member.ExpertVersionID)
+		member.Responsibility = strings.TrimSpace(member.Responsibility)
+		member.Position = index
+		if member.ExpertID == "" || member.ExpertVersionID == "" || len(member.Responsibility) > 1000 {
+			return invalid("Expert group member is invalid")
+		}
+		if _, exists := seen[member.ExpertID]; exists {
+			return invalid("Expert group members must be unique")
+		}
+		seen[member.ExpertID] = struct{}{}
+	}
+	return nil
+}
+
+func normalizeTags(values []string) ([]string, error) {
+	result := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		if len(value) > 100 {
+			return nil, invalid("Expert tag is too long")
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result, nil
+}

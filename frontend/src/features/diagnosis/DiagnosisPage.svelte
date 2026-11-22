@@ -35,6 +35,7 @@
     Resource,
     SkillCatalogItem,
     ExpertCatalogItem,
+    ExpertGroupCatalogItem,
     DiagnosisAttachment,
     Project
   } from '../../lib/api';
@@ -141,7 +142,7 @@
   let diagnosisStreamingStartedAt = 0;
   let diagnosisStreamingAssistantBaseline = 0;
   let diagnosisComposerText = '';
-  let diagnosisComposerMenu: 'skill' | 'expert' | '' = '';
+  let diagnosisComposerMenu: 'skill' | 'expert' | 'expert-group' | '' = '';
   let diagnosisComposerMenuSearch = '';
   let diagnosisComposerTokenStart = -1;
   let diagnosisComposerTextarea: HTMLTextAreaElement | null = null;
@@ -154,6 +155,7 @@
   let diagnosisComposerFileInput: HTMLInputElement | null = null;
   let diagnosisComposerSkillID = '';
   let diagnosisComposerExpertID = '';
+  let diagnosisComposerExpertGroupID = '';
   let diagnosisComposerLinks: string[] = [];
   let diagnosisComposerAttachments: DiagnosisAttachment[] = [];
   let diagnosisAvailableProviders: Provider[] = [];
@@ -163,6 +165,7 @@
   export let onNotice: (message: string) => void;
   export let skills: SkillCatalogItem[] = [];
   export let experts: ExpertCatalogItem[] = [];
+  export let expertGroups: ExpertGroupCatalogItem[] = [];
   export let currentUserId = '';
 
   const diagnosisCollaborationOptions = [
@@ -241,7 +244,7 @@
     );
   }
 
-  function toggleComposerMenu(kind: 'skill' | 'expert', event: MouseEvent) {
+  function toggleComposerMenu(kind: 'skill' | 'expert' | 'expert-group', event: MouseEvent) {
     diagnosisComposerMenu = diagnosisComposerMenu === kind ? '' : kind;
     diagnosisComposerMenuSearch = '';
     diagnosisComposerTokenStart =
@@ -342,6 +345,7 @@
       composerText: diagnosisComposerText,
       skillID: diagnosisComposerSkillID,
       expertID: diagnosisComposerExpertID,
+      expertGroupID: diagnosisComposerExpertGroupID,
       links: diagnosisComposerLinks,
       attachments: diagnosisComposerAttachments,
       targetIDs: diagnosisTargetIds,
@@ -369,6 +373,8 @@
     if (patch.skillID !== undefined) diagnosisComposerSkillID = patch.skillID;
     if (patch.expertID !== undefined)
       diagnosisComposerExpertID = patch.expertID;
+    if (patch.expertGroupID !== undefined)
+      diagnosisComposerExpertGroupID = patch.expertGroupID;
     if (patch.links !== undefined) diagnosisComposerLinks = patch.links;
     if (patch.attachments !== undefined)
       diagnosisComposerAttachments = patch.attachments;
@@ -531,14 +537,15 @@
   ) {
     diagnosisComposerText = value;
     const before = value.slice(0, element.selectionStart);
-    const match = before.match(/(?:^|\s)([\/@])([^\s]*)$/);
+    const match = before.match(/(?:^|\s)([\/@#])([^\s]*)$/);
     if (!match) {
       diagnosisComposerMenu = '';
       diagnosisComposerMenuSearch = '';
       diagnosisComposerTokenStart = -1;
       return;
     }
-    diagnosisComposerMenu = match[1] === '/' ? 'skill' : 'expert';
+    diagnosisComposerMenu =
+      match[1] === '/' ? 'skill' : match[1] === '#' ? 'expert-group' : 'expert';
     diagnosisComposerMenuSearch = match[2];
     diagnosisComposerMenuAnchorElement = null;
     diagnosisComposerTokenStart =
@@ -547,45 +554,74 @@
   }
 
   function chooseComposerItem(
-    kind: 'skill' | 'expert',
-    item: SkillCatalogItem | ExpertCatalogItem
+    kind: 'skill' | 'expert' | 'expert-group',
+    item: SkillCatalogItem | ExpertCatalogItem | ExpertGroupCatalogItem
   ) {
     const textarea = diagnosisComposerTextarea;
     const start = diagnosisComposerTokenStart;
     if (!textarea || start < 0) return;
     const skill = kind === 'skill' ? (item as SkillCatalogItem) : null;
     const expert = kind === 'expert' ? (item as ExpertCatalogItem) : null;
+    const expertGroup = kind === 'expert-group' ? (item as ExpertGroupCatalogItem) : null;
     const tokenValue = skill?.identifier ?? expert?.identifier ?? '';
     const tokenName = skill?.name ?? expert?.name ?? '';
-    const token = `${kind === 'skill' ? '/' : '@'}${tokenValue}(${tokenName})`;
+    const groupTokenValue = expertGroup?.identifier ?? '';
+    const groupTokenName = expertGroup?.name ?? '';
+    const token = `${kind === 'skill' ? '/' : kind === 'expert-group' ? '#' : '@'}${kind === 'expert-group' ? groupTokenValue : tokenValue}(${kind === 'expert-group' ? groupTokenName : tokenName})`;
     const cursor = textarea.selectionStart;
     const selectedID =
-      kind === 'skill' ? diagnosisComposerSkillID : diagnosisComposerExpertID;
+      kind === 'skill'
+        ? diagnosisComposerSkillID
+        : kind === 'expert-group'
+          ? diagnosisComposerExpertGroupID
+          : diagnosisComposerExpertID;
     const previous =
       kind === 'skill'
         ? skills.find((candidate) => candidate.id === selectedID)
-        : experts.find((candidate) => candidate.id === selectedID);
+        : kind === 'expert-group'
+          ? expertGroups.find((candidate) => candidate.id === selectedID)
+          : experts.find((candidate) => candidate.id === selectedID);
     const previousToken =
       kind === 'skill'
         ? previous
           ? `/${(previous as SkillCatalogItem).identifier}(${(previous as SkillCatalogItem).name})`
           : ''
+        : kind === 'expert-group'
+          ? previous
+            ? `#${(previous as ExpertGroupCatalogItem).identifier}(${(previous as ExpertGroupCatalogItem).name})`
+            : ''
         : previous
           ? `@${(previous as ExpertCatalogItem).identifier}(${(previous as ExpertCatalogItem).name})`
+          : '';
+    const otherToken =
+      kind === 'expert'
+        ? (() => {
+            const group = expertGroups.find(
+              (candidate) => candidate.id === diagnosisComposerExpertGroupID
+            );
+            return group ? `#${group.identifier}(${group.name})` : '';
+          })()
+        : kind === 'expert-group'
+          ? (() => {
+              const profile = experts.find(
+                (candidate) => candidate.id === diagnosisComposerExpertID
+              );
+              return profile ? `@${profile.identifier}(${profile.name})` : '';
+            })()
           : '';
     const currentSelected = selectedID === item.id;
     let baseText = diagnosisComposerText;
     let insertion = Math.max(0, start >= 0 ? start : cursor);
-    if (previousToken) {
-      const previousIndex = baseText.indexOf(previousToken);
+    for (const tokenToRemove of [previousToken, otherToken].filter(Boolean)) {
+      const previousIndex = baseText.indexOf(tokenToRemove);
       if (previousIndex >= 0) {
-        baseText = `${baseText.slice(0, previousIndex)}${baseText.slice(previousIndex + previousToken.length)}`;
-        if (previousIndex < insertion) insertion -= previousToken.length;
+        baseText = `${baseText.slice(0, previousIndex)}${baseText.slice(previousIndex + tokenToRemove.length)}`;
+        if (previousIndex < insertion) insertion -= tokenToRemove.length;
       }
     }
     if (start >= 0 && cursor >= start) {
       const query = baseText.slice(start, cursor);
-      if (/^[/@]/.test(query)) {
+      if (/^[/@#]/.test(query)) {
         baseText = `${baseText.slice(0, start)}${baseText.slice(cursor)}`;
         insertion = start;
       }
@@ -594,12 +630,19 @@
     if (currentSelected) {
       diagnosisComposerText = nextText;
       if (kind === 'skill') diagnosisComposerSkillID = '';
+      else if (kind === 'expert-group') diagnosisComposerExpertGroupID = '';
       else diagnosisComposerExpertID = '';
     } else {
       const insertAt = Math.min(insertion, nextText.length);
       diagnosisComposerText = `${nextText.slice(0, insertAt)}${token} ${nextText.slice(insertAt)}`;
       if (kind === 'skill') diagnosisComposerSkillID = item.id;
-      else diagnosisComposerExpertID = item.id;
+      else if (kind === 'expert-group') {
+        diagnosisComposerExpertGroupID = item.id;
+        diagnosisComposerExpertID = '';
+      } else {
+        diagnosisComposerExpertID = item.id;
+        diagnosisComposerExpertGroupID = '';
+      }
       diagnosisComposerTokenStart = insertAt + token.length + 1;
     }
     diagnosisComposerMenu = '';
@@ -951,7 +994,7 @@
     const parts = query
       .trim()
       .toLowerCase()
-      .replace(/^[/@]/, '')
+      .replace(/^[/@#]/, '')
       .split('(')
       .filter(Boolean);
     const searchable = [identifier, name, ...tags].join(' ').toLowerCase();
@@ -966,6 +1009,14 @@
     )
   );
   $: filteredComposerExperts = experts.filter((item) =>
+    composerReferenceMatches(
+      item.identifier,
+      item.name,
+      item.tags,
+      diagnosisComposerMenuSearch
+    )
+  );
+  $: filteredComposerExpertGroups = expertGroups.filter((item) =>
     composerReferenceMatches(
       item.identifier,
       item.name,
@@ -1425,10 +1476,14 @@
               height="28px"
               placeholder={diagnosisComposerMenu === 'skill'
                 ? '搜索技能'
-                : '搜索专家'}
+                : diagnosisComposerMenu === 'expert-group'
+                  ? '搜索专家组'
+                  : '搜索专家'}
               ariaLabel={diagnosisComposerMenu === 'skill'
                 ? '搜索技能'
-                : '搜索专家'}
+                : diagnosisComposerMenu === 'expert-group'
+                  ? '搜索专家组'
+                  : '搜索专家'}
             />
             <div class="diagnosis-composer-token-list">
               {#if diagnosisComposerMenu === 'skill'}
@@ -1443,7 +1498,7 @@
                         : item.category}</span
                     ></button
                   >{:else}<span>暂无可用技能</span>{/each}
-              {:else}
+              {:else if diagnosisComposerMenu === 'expert'}
                 {#each filteredComposerExperts as item}<button
                     type="button"
                     role="option"
@@ -1455,6 +1510,18 @@
                         : item.description || '专家'}</span
                     ></button
                   >{:else}<span>暂无可用专家</span>{/each}
+              {:else}
+                {#each filteredComposerExpertGroups as item}<button
+                    type="button"
+                    role="option"
+                    aria-selected={diagnosisComposerExpertGroupID === item.id}
+                    on:click={() => chooseComposerItem('expert-group', item)}
+                    ><strong>#{item.identifier}({item.name})</strong><span
+                      >{diagnosisComposerExpertGroupID === item.id
+                        ? '已选择'
+                        : item.description || '专家组'}</span
+                    ></button
+                  >{:else}<span>暂无可用专家组</span>{/each}
               {/if}
             </div>
           </div>{/if}
@@ -1491,6 +1558,12 @@
               data-tooltip="选择专家"
               on:click={(event) => toggleComposerMenu('expert', event)}
               ><Bot size={15} />专家</button
+            ><button
+              type="button"
+              class="diagnosis-tool"
+              data-tooltip="选择专家组"
+              on:click={(event) => toggleComposerMenu('expert-group', event)}
+              ><UsersRound size={15} />专家组</button
             >
             <div
               class="diagnosis-collaboration-picker"

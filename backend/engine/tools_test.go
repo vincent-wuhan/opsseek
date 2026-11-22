@@ -312,7 +312,7 @@ func TestResourceContextResolverRestrictsWorkerDomainBeforeResolvingTools(t *tes
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	if len(resolved.Resources) != 1 || resolved.Resources[0].ID != "database" || len(resolved.Tools) != 1 || resolved.Tools[0].ResourceID != "database" {
-		t.Fatalf("worker context escaped its resource domain: %+v", resolved)
+		t.Fatalf("restricted context included an unrelated resource: %+v", resolved)
 	}
 }
 

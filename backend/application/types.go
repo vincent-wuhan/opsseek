@@ -170,6 +170,7 @@ type DiagnosticScopeProject struct {
 type DiagnosticScopeContext struct {
 	ScopeType   string `json:"scope_type"`
 	TeamName    string `json:"team_name,omitempty"`
+	ProjectID   string `json:"-"`
 	ProjectName string `json:"project_name,omitempty"`
 	ProjectCode string `json:"project_code,omitempty"`
 }

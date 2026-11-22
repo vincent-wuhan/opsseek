@@ -17,6 +17,8 @@ type ExpertResolver struct {
 	Catalog  ExpertCatalog
 }
 
+const BuiltinProjectDiagnosisExpertID = "builtin:project-diagnosis"
+
 // ExpertService provides the management boundary for versioned experts.
 type ExpertService struct {
 	Versions ExpertVersionStore
@@ -26,6 +28,7 @@ type ExpertService struct {
 type Expert struct {
 	ID          string         `json:"id"`
 	ScopeID     string         `json:"scope_id"`
+	Source      string         `json:"source"`
 	Identifier  string         `json:"identifier"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
@@ -58,6 +61,15 @@ type ExpertCatalogWriter interface {
 	ExpertCatalog
 	CreateExpert(context.Context, ExpertInput) (Expert, error)
 	UpdateExpert(context.Context, string, ExpertPatch) (Expert, error)
+}
+
+type expertReferenceCatalog interface {
+	ValidateExpertReferences(context.Context, string, expertConfig) error
+	ResolveExpertResources(context.Context, string, expertConfig) ([]string, error)
+}
+
+type expertReferenceValidator interface {
+	ValidateExpertReferences(context.Context, string, expertConfig) error
 }
 
 func NewService(versions ExpertVersionStore, catalog ExpertCatalog) *ExpertService {
@@ -100,13 +112,19 @@ func (s *ExpertService) CreateExpert(ctx context.Context, input ExpertInput) (Ex
 	if err != nil {
 		return Expert{}, invalid("Expert config is invalid")
 	}
-	var config expertConfig
-	if err := json.Unmarshal(encoded, &config); err != nil {
-		return Expert{}, invalid("Expert config is invalid")
-	}
-	if err := validateExpertConfig(config); err != nil {
+	config, err := parseExpertConfig(encoded)
+	if err != nil {
 		return Expert{}, err
 	}
+	if err := normalizeExpertConfig(&config); err != nil {
+		return Expert{}, err
+	}
+	if validator, ok := s.Catalog.(expertReferenceCatalog); ok {
+		if err := validator.ValidateExpertReferences(ctx, input.ScopeID, config); err != nil {
+			return Expert{}, err
+		}
+	}
+	input.Config = expertConfigMap(config)
 	if !allowsScope(ctx, input.ScopeID) {
 		return Expert{}, authorization.ErrForbidden
 	}
@@ -155,6 +173,9 @@ func (s *ExpertService) UpdateExpert(ctx context.Context, id string, patch Exper
 	if patch.Description == nil && patch.Tags == nil {
 		return item, nil
 	}
+	if item.Source == "built-in" {
+		return Expert{}, authorization.ErrForbidden
+	}
 	return writer.UpdateExpert(ctx, id, patch)
 }
 
@@ -187,18 +208,26 @@ func (s *ExpertService) CreateVersion(ctx context.Context, actorID, expertID str
 	if item.Status != "active" {
 		return ExpertVersion{}, invalid("Expert is not active")
 	}
+	if item.Source == "built-in" {
+		return ExpertVersion{}, authorization.ErrForbidden
+	}
 	encoded, err := json.Marshal(config)
 	if err != nil {
 		return ExpertVersion{}, invalid("Expert config is invalid")
 	}
-	var parsed expertConfig
-	if err := json.Unmarshal(encoded, &parsed); err != nil {
-		return ExpertVersion{}, invalid("Expert config is invalid")
-	}
-	if err := validateExpertConfig(parsed); err != nil {
+	parsed, err := parseExpertConfig(encoded)
+	if err != nil {
 		return ExpertVersion{}, err
 	}
-	return s.Versions.CreateExpertVersion(ctx, item.ID, config, strings.TrimSpace(actorID))
+	if err := normalizeExpertConfig(&parsed); err != nil {
+		return ExpertVersion{}, err
+	}
+	if validator, ok := s.Catalog.(expertReferenceCatalog); ok {
+		if err := validator.ValidateExpertReferences(ctx, item.ScopeID, parsed); err != nil {
+			return ExpertVersion{}, err
+		}
+	}
+	return s.Versions.CreateExpertVersion(ctx, item.ID, expertConfigMap(parsed), strings.TrimSpace(actorID))
 }
 
 func (s *ExpertService) ListVersions(ctx context.Context, expertID string) ([]ExpertVersion, error) {
@@ -214,6 +243,9 @@ func (s *ExpertService) PublishVersion(ctx context.Context, expertID, versionID 
 	if err != nil {
 		return ExpertVersion{}, err
 	}
+	if item.Source == "built-in" {
+		return ExpertVersion{}, authorization.ErrForbidden
+	}
 	return s.Versions.PublishExpertVersion(ctx, item.ID, strings.TrimSpace(versionID))
 }
 
@@ -221,6 +253,9 @@ func (s *ExpertService) DisableVersion(ctx context.Context, expertID, versionID 
 	item, err := s.expert(ctx, expertID)
 	if err != nil {
 		return ExpertVersion{}, err
+	}
+	if item.Source == "built-in" {
+		return ExpertVersion{}, authorization.ErrForbidden
 	}
 	return s.Versions.DisableExpertVersion(ctx, item.ID, strings.TrimSpace(versionID))
 }
@@ -230,9 +265,24 @@ func NewResolver(catalog ExpertCatalog, versions ExpertVersionStore) ExpertResol
 }
 
 func (r ExpertResolver) Resolve(ctx context.Context, scopeID, expertID string) (engine.Expert, error) {
+	return r.resolve(ctx, scopeID, expertID, "")
+}
+
+func (r ExpertResolver) ResolveVersion(ctx context.Context, scopeID, expertID, versionID string) (engine.Expert, error) {
+	return r.resolve(ctx, scopeID, expertID, strings.TrimSpace(versionID))
+}
+
+func (r ExpertResolver) resolve(ctx context.Context, scopeID, expertID, versionID string) (engine.Expert, error) {
 	scopeID, expertID = strings.TrimSpace(scopeID), strings.TrimSpace(expertID)
 	if scopeID == "" || expertID == "" || r.Catalog == nil {
 		return engine.Expert{}, invalid("scope_id and expert_id are required")
+	}
+	if expertID == BuiltinProjectDiagnosisExpertID {
+		return engine.Expert{
+			ExpertID: expertID, ScopeID: scopeID, Name: "项目诊断专家", Version: 1, Enabled: true,
+			Instruction:  "你是项目诊断专家。围绕用户指定的项目或应用，先理解应用实例、运行时、关联资源和依赖关系，再按问题选择最小必要的只读工具取证。关联关系是调查入口，不代表实时调用链；区分事实、推断和未核验项，不把项目名称当团队名称，不泄露凭据，不执行写操作。",
+			Capabilities: []string{"text", "tool_calling", "stream"},
+		}, nil
 	}
 	var item Expert
 	var configSource map[string]any
@@ -256,7 +306,23 @@ func (r ExpertResolver) Resolve(ctx context.Context, scopeID, expertID string) (
 	}
 	publishedVersion := 0
 	if r.Versions != nil {
-		if published, versionErr := r.Versions.GetPublishedExpertVersion(ctx, item.ID); versionErr == nil {
+		var published ExpertVersion
+		var versionErr error
+		if versionID != "" {
+			reader, ok := r.Versions.(interface {
+				GetExpertVersion(context.Context, string, string) (ExpertVersion, error)
+			})
+			if !ok {
+				return engine.Expert{}, invalid("expert version resolver is unavailable")
+			}
+			published, versionErr = reader.GetExpertVersion(ctx, item.ID, versionID)
+			if versionErr == nil && published.Status != "published" {
+				versionErr = invalid("expert version is not published")
+			}
+		} else {
+			published, versionErr = r.Versions.GetPublishedExpertVersion(ctx, item.ID)
+		}
+		if versionErr == nil {
 			configSource = published.Config
 			publishedVersion = published.Version
 		} else if !errors.Is(versionErr, ErrNotFound) {
@@ -267,29 +333,42 @@ func (r ExpertResolver) Resolve(ctx context.Context, scopeID, expertID string) (
 	if err != nil {
 		return engine.Expert{}, fmt.Errorf("encode Expert config: %w", err)
 	}
-	var config expertConfig
-	if err := json.Unmarshal(encoded, &config); err != nil {
-		return engine.Expert{}, invalid("Expert config is invalid")
-	}
-	config.Role = strings.ToLower(strings.TrimSpace(config.Role))
-	config.Domain = strings.TrimSpace(config.Domain)
-	for index := range config.WorkerExpertIDs {
-		config.WorkerExpertIDs[index] = strings.TrimSpace(config.WorkerExpertIDs[index])
-	}
-	if err := validateExpertConfig(config); err != nil {
+	config, err := parseExpertConfig(encoded)
+	if err != nil {
 		return engine.Expert{}, err
 	}
+	if err := normalizeExpertConfig(&config); err != nil {
+		return engine.Expert{}, err
+	}
+	// Published expert versions are immutable, but their referenced skills and
+	// selected objects still need a fresh authorization check for this run.
+	// This prevents a previously valid version from retaining access after a
+	// skill is disabled or a scope relationship changes.
+	if validator, ok := r.Catalog.(expertReferenceValidator); ok {
+		if err := validator.ValidateExpertReferences(ctx, scopeID, config); err != nil {
+			return engine.Expert{}, err
+		}
+	}
+	resolvedResources := []string(nil)
+	if config.ScopeMode == "selected" {
+		validator, ok := r.Catalog.(expertReferenceCatalog)
+		if !ok {
+			return engine.Expert{}, invalid("Expert reference catalog is unavailable")
+		}
+		resolvedResources, err = validator.ResolveExpertResources(ctx, scopeID, config)
+		if err != nil {
+			return engine.Expert{}, err
+		}
+	}
 	profile := engine.Expert{
-		ExpertID: item.ID, ScopeID: item.ScopeID, Name: item.Name,
+		ExpertID: item.ID, ExpertVersionID: versionID, ScopeID: item.ScopeID, Name: item.Name,
 		Description: config.Description, Version: config.Version,
 		Instruction: config.Instruction, Capabilities: config.Capabilities,
 		AllowedTools: config.AllowedTools, InputSchema: config.InputSchema,
 		OutputSchema: config.OutputSchema, Enabled: config.Enabled,
-		Role: config.Role, Domain: config.Domain,
-		WorkerExpertIDs: config.WorkerExpertIDs,
-	}
-	if profile.Role == "" {
-		profile.Role = "worker"
+		ScopeMode: config.ScopeMode, SkillBindings: toEngineSkillBindings(config.SkillBindings),
+		ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs,
+		ResourceIDs: config.ResourceIDs, ResolvedResourceIDs: resolvedResources,
 	}
 	if publishedVersion > 0 {
 		profile.Version = publishedVersion
@@ -298,22 +377,46 @@ func (r ExpertResolver) Resolve(ctx context.Context, scopeID, expertID string) (
 }
 
 type expertConfig struct {
-	Description     string          `json:"description"`
-	Version         int             `json:"version"`
-	Instruction     string          `json:"instruction"`
-	Capabilities    []string        `json:"capabilities"`
-	AllowedTools    []string        `json:"allowed_tools"`
-	InputSchema     json.RawMessage `json:"input_schema"`
-	OutputSchema    json.RawMessage `json:"output_schema"`
-	Enabled         bool            `json:"enabled"`
-	Role            string          `json:"role"`
-	Domain          string          `json:"domain"`
-	WorkerExpertIDs []string        `json:"worker_expert_ids"`
+	Description    string          `json:"description"`
+	Version        int             `json:"version"`
+	Instruction    string          `json:"instruction"`
+	Capabilities   []string        `json:"capabilities"`
+	AllowedTools   []string        `json:"allowed_tools"`
+	InputSchema    json.RawMessage `json:"input_schema"`
+	OutputSchema   json.RawMessage `json:"output_schema"`
+	Enabled        bool            `json:"enabled"`
+	ScopeMode      string          `json:"scope_mode"`
+	SkillBindings  []skillBinding  `json:"skill_bindings"`
+	ProjectIDs     []string        `json:"project_ids"`
+	ApplicationIDs []string        `json:"application_ids"`
+	ResourceIDs    []string        `json:"resource_ids"`
+}
+
+type skillBinding struct {
+	SkillID        string `json:"skill_id"`
+	SkillVersionID string `json:"skill_version_id"`
+}
+
+func parseExpertConfig(encoded []byte) (expertConfig, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &raw); err != nil {
+		return expertConfig{}, invalid("Expert config is invalid")
+	}
+	for _, legacy := range []string{"role", "domain", "worker_expert_ids"} {
+		if _, exists := raw[legacy]; exists {
+			return expertConfig{}, invalid("Expert config uses retired " + legacy + "")
+		}
+	}
+	var config expertConfig
+	if err := json.Unmarshal(encoded, &config); err != nil {
+		return expertConfig{}, invalid("Expert config is invalid")
+	}
+	return config, nil
 }
 
 var expertToolNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:_-]{0,119}$`)
 
-func validateExpertConfig(config expertConfig) error {
+func normalizeExpertConfig(config *expertConfig) error {
 	if strings.TrimSpace(config.Instruction) == "" {
 		return invalid("Expert instruction is required")
 	}
@@ -324,7 +427,7 @@ func validateExpertConfig(config expertConfig) error {
 		return invalid("Expert declares at most 30 capabilities")
 	}
 	seen := make(map[string]struct{}, len(config.Capabilities))
-	for _, capability := range config.Capabilities {
+	for index, capability := range config.Capabilities {
 		capability = strings.TrimSpace(capability)
 		if capability == "" || len(capability) > 80 {
 			return invalid("Expert capability is invalid")
@@ -333,12 +436,13 @@ func validateExpertConfig(config expertConfig) error {
 			return invalid("Expert capabilities must be unique")
 		}
 		seen[capability] = struct{}{}
+		config.Capabilities[index] = capability
 	}
 	if len(config.AllowedTools) > 50 {
 		return invalid("Expert allows at most 50 tools")
 	}
 	seen = make(map[string]struct{}, len(config.AllowedTools))
-	for _, name := range config.AllowedTools {
+	for index, name := range config.AllowedTools {
 		name = strings.TrimSpace(name)
 		if !expertToolNamePattern.MatchString(name) {
 			return invalid("Expert contains an invalid allowed tool")
@@ -347,6 +451,7 @@ func validateExpertConfig(config expertConfig) error {
 			return invalid("Expert allowed tools must be unique")
 		}
 		seen[name] = struct{}{}
+		config.AllowedTools[index] = name
 	}
 	if err := validateObjectSchema(config.InputSchema); err != nil {
 		return invalid("Expert input_schema must be an object schema")
@@ -357,42 +462,48 @@ func validateExpertConfig(config expertConfig) error {
 	if !config.Enabled {
 		return invalid("Expert is disabled")
 	}
-	role := strings.TrimSpace(config.Role)
-	explicitRole := role != ""
-	if role == "" {
-		role = "worker"
+	config.ScopeMode = strings.ToLower(strings.TrimSpace(config.ScopeMode))
+	if config.ScopeMode == "" {
+		config.ScopeMode = "inherit"
 	}
-	config.Role = role
-	if role != "worker" && role != "manager" {
-		return invalid("Expert role must be worker or manager")
+	if config.ScopeMode != "inherit" && config.ScopeMode != "selected" {
+		return invalid("Expert scope_mode must be inherit or selected")
 	}
-	if role == "worker" && explicitRole && strings.TrimSpace(config.Domain) == "" {
-		return invalid("worker Expert domain is required")
+	if len(config.SkillBindings) > 64 || len(config.ProjectIDs) > 200 || len(config.ApplicationIDs) > 500 || len(config.ResourceIDs) > 1000 {
+		return invalid("Expert selection exceeds the maximum supported size")
 	}
-	if role == "worker" && len(config.WorkerExpertIDs) > 0 {
-		return invalid("worker Expert cannot configure dispatch")
-	}
-	if len(config.Domain) > 100 {
-		return invalid("Expert domain is too long")
-	}
-	if role == "manager" {
-		if len(config.AllowedTools) > 0 {
-			return invalid("manager Expert cannot directly allow resource tools")
+	bindings := make([]skillBinding, 0, len(config.SkillBindings))
+	seenBindings := make(map[string]struct{}, len(config.SkillBindings))
+	for _, binding := range config.SkillBindings {
+		binding.SkillID, binding.SkillVersionID = strings.TrimSpace(binding.SkillID), strings.TrimSpace(binding.SkillVersionID)
+		if binding.SkillID == "" || binding.SkillVersionID == "" {
+			return invalid("Expert skill bindings require skill_id and skill_version_id")
 		}
-		if len(config.WorkerExpertIDs) == 0 || len(config.WorkerExpertIDs) > 10 {
-			return invalid("manager Expert must configure between 1 and 10 worker experts")
+		key := binding.SkillID + ":" + binding.SkillVersionID
+		if _, exists := seenBindings[key]; exists {
+			return invalid("Expert skill bindings must be unique")
 		}
-		seenWorkers := make(map[string]struct{}, len(config.WorkerExpertIDs))
-		for _, id := range config.WorkerExpertIDs {
-			id = strings.TrimSpace(id)
-			if id == "" || len(id) > 128 {
-				return invalid("manager Expert worker expert id is required")
+		seenBindings[key] = struct{}{}
+		bindings = append(bindings, binding)
+	}
+	config.SkillBindings = bindings
+	for name, values := range map[string]*[]string{
+		"project": &config.ProjectIDs, "application": &config.ApplicationIDs, "resource": &config.ResourceIDs,
+	} {
+		seenIDs := make(map[string]struct{}, len(*values))
+		normalized := make([]string, 0, len(*values))
+		for _, value := range *values {
+			value = strings.TrimSpace(value)
+			if value == "" || len(value) > 128 {
+				return invalid("Expert " + name + " selection is invalid")
 			}
-			if _, exists := seenWorkers[id]; exists {
-				return invalid("manager Expert worker experts must be unique")
+			if _, exists := seenIDs[value]; exists {
+				return invalid("Expert " + name + " selections must be unique")
 			}
-			seenWorkers[id] = struct{}{}
+			seenIDs[value] = struct{}{}
+			normalized = append(normalized, value)
 		}
+		*values = normalized
 	}
 	return nil
 }
@@ -407,13 +518,36 @@ func validateExpert(profile engine.Expert, scopeID string) error {
 	if scopeID != "" && profile.ScopeID != "" && profile.ScopeID != scopeID {
 		return authorization.ErrForbidden
 	}
-	return validateExpertConfig(expertConfig{
+	return normalizeExpertConfig(&expertConfig{
 		Description: profile.Description, Version: profile.Version, Instruction: profile.Instruction,
 		Capabilities: profile.Capabilities, AllowedTools: profile.AllowedTools,
 		InputSchema: profile.InputSchema, OutputSchema: profile.OutputSchema, Enabled: profile.Enabled,
-		Role: profile.Role, Domain: profile.Domain,
-		WorkerExpertIDs: profile.WorkerExpertIDs,
+		ScopeMode: profile.ScopeMode, SkillBindings: fromEngineSkillBindings(profile.SkillBindings),
+		ProjectIDs: profile.ProjectIDs, ApplicationIDs: profile.ApplicationIDs, ResourceIDs: profile.ResourceIDs,
 	})
+}
+
+func expertConfigMap(config expertConfig) map[string]any {
+	encoded, _ := json.Marshal(config)
+	var value map[string]any
+	_ = json.Unmarshal(encoded, &value)
+	return value
+}
+
+func toEngineSkillBindings(bindings []skillBinding) []engine.SkillBinding {
+	result := make([]engine.SkillBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		result = append(result, engine.SkillBinding{SkillID: binding.SkillID, SkillVersionID: binding.SkillVersionID})
+	}
+	return result
+}
+
+func fromEngineSkillBindings(bindings []engine.SkillBinding) []skillBinding {
+	result := make([]skillBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		result = append(result, skillBinding{SkillID: binding.SkillID, SkillVersionID: binding.SkillVersionID})
+	}
+	return result
 }
 
 func validateObjectSchema(raw json.RawMessage) error {
