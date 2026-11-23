@@ -91,3 +91,26 @@ func resourceScopedPermission(permission authorization.Permission) bool {
 		return false
 	}
 }
+
+func requireScopedUse(writer http.ResponseWriter, request *http.Request, service authorizationService, scopeID string, permissions ...authorization.Permission) bool {
+	if service == nil {
+		return true
+	}
+	user, ok := request.Context().Value(authenticatedUserContextKey{}).(identity.User)
+	if !ok {
+		writeError(writer, request, http.StatusUnauthorized, "invalid_session", "Authentication is required")
+		return false
+	}
+	for _, permission := range permissions {
+		filter, err := service.ScopeFilter(request.Context(), authorization.Subject{UserID: user.ID}, permission)
+		if err != nil {
+			writeInternalError(writer, request, "scope permission lookup", err)
+			return false
+		}
+		if !filter.Allows(scopeID) {
+			writeError(writer, request, http.StatusForbidden, "forbidden", "You do not have permission for this operation")
+			return false
+		}
+	}
+	return true
+}

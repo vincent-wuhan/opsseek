@@ -19,8 +19,11 @@ type DiagnosisSessionActions = {
     body: {
       content: string;
       skill_id?: string;
+      skill_version_id?: string;
       expert_id?: string;
-    expert_group_id?: string;
+      expert_version_id?: string;
+      expert_group_id?: string;
+      expert_group_version_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }
@@ -39,8 +42,11 @@ type DiagnosisSessionActions = {
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
+    skill_version_id?: string;
     expert_id?: string;
+    expert_version_id?: string;
     expert_group_id?: string;
+    expert_group_version_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;

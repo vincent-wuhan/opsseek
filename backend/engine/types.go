@@ -100,6 +100,24 @@ type PlanResolver interface {
 	ResolvePlan(context.Context, string, string, string) (ExecutionPlan, error)
 }
 
+// BuiltinPlanResolver resolves a trusted platform skill by its stable package
+// identifier. Automatic activation is deliberately unavailable to user skills.
+type BuiltinPlanResolver interface {
+	ResolveBuiltinPlan(context.Context, string, string) (ExecutionPlan, error)
+}
+
+type BuiltinPlanVersionResolver interface {
+	ResolveBuiltinPlanVersion(context.Context, string, string, string) (ExecutionPlan, error)
+}
+
+// AutomaticSkill is a server-owned diagnostic routing decision. It is never
+// accepted from the public request payload.
+type AutomaticSkill struct {
+	Identifier string
+	Reason     string
+	VersionID  string
+}
+
 // Expert is a versioned expert prompt contract. It
 // narrows the tools and model capabilities an execution may use; it never
 // carries provider credentials or an upstream URL.
@@ -148,21 +166,26 @@ type ExpertGroupMember struct {
 }
 
 type ExpertGroup struct {
-	GroupID             string              `json:"group_id"`
-	ScopeID             string              `json:"scope_id"`
-	Name                string              `json:"name"`
-	Version             int                 `json:"version"`
-	Instruction         string              `json:"instruction"`
-	ScopeMode           string              `json:"scope_mode,omitempty"`
-	ProjectIDs          []string            `json:"project_ids,omitempty"`
-	ApplicationIDs      []string            `json:"application_ids,omitempty"`
-	ResourceIDs         []string            `json:"resource_ids,omitempty"`
-	ResolvedResourceIDs []string            `json:"-"`
-	Members             []ExpertGroupMember `json:"members"`
+	GroupID              string              `json:"group_id"`
+	ExpertGroupVersionID string              `json:"expert_group_version_id,omitempty"`
+	ScopeID              string              `json:"scope_id"`
+	Name                 string              `json:"name"`
+	Version              int                 `json:"version"`
+	Instruction          string              `json:"instruction"`
+	ScopeMode            string              `json:"scope_mode,omitempty"`
+	ProjectIDs           []string            `json:"project_ids,omitempty"`
+	ApplicationIDs       []string            `json:"application_ids,omitempty"`
+	ResourceIDs          []string            `json:"resource_ids,omitempty"`
+	ResolvedResourceIDs  []string            `json:"-"`
+	Members              []ExpertGroupMember `json:"members"`
 }
 
 type ExpertGroupResolver interface {
 	ResolveGroup(context.Context, string, string) (ExpertGroup, error)
+}
+
+type ExpertGroupVersionResolver interface {
+	ResolveGroupVersion(context.Context, string, string, string) (ExpertGroup, error)
 }
 
 type Requirements struct {
@@ -194,31 +217,33 @@ func DefaultBudget() Budget {
 }
 
 type Request struct {
-	ExecutionID     string          `json:"execution_id,omitempty"`
-	ActorID         string          `json:"actor_id,omitempty"`
-	ScopeID         string          `json:"scope_id"`
-	Purpose         Purpose         `json:"purpose,omitempty"`
-	ProviderID      string          `json:"provider_id,omitempty"`
-	ModelName       string          `json:"model_name,omitempty"`
-	Profile         Profile         `json:"profile"`
-	Task            string          `json:"task,omitempty"`
-	Messages        []Message       `json:"messages,omitempty"`
-	Input           map[string]any  `json:"input,omitempty"`
-	Context         ContextRequest  `json:"context,omitempty"`
-	SkillID         string          `json:"skill_id,omitempty"`
-	SkillVersionID  string          `json:"skill_version_id,omitempty"`
-	ExpertID        string          `json:"expert_id,omitempty"`
-	ExpertVersionID string          `json:"expert_version_id,omitempty"`
-	ExpertGroupID   string          `json:"expert_group_id,omitempty"`
-	WorkflowID      string          `json:"workflow_id,omitempty"`
-	Instruction     string          `json:"instruction,omitempty"`
-	InputSchema     json.RawMessage `json:"input_schema,omitempty"`
-	OutputSchema    json.RawMessage `json:"output_schema,omitempty"`
-	AllowedTools    []string        `json:"allowed_tools,omitempty"`
-	RestrictTools   bool            `json:"restrict_tools,omitempty"`
-	Requirements    Requirements    `json:"requirements,omitempty"`
-	Budget          Budget          `json:"budget,omitempty"`
-	Stream          bool            `json:"stream,omitempty"`
+	ExecutionID          string           `json:"execution_id,omitempty"`
+	ActorID              string           `json:"actor_id,omitempty"`
+	ScopeID              string           `json:"scope_id"`
+	Purpose              Purpose          `json:"purpose,omitempty"`
+	ProviderID           string           `json:"provider_id,omitempty"`
+	ModelName            string           `json:"model_name,omitempty"`
+	Profile              Profile          `json:"profile"`
+	Task                 string           `json:"task,omitempty"`
+	Messages             []Message        `json:"messages,omitempty"`
+	Input                map[string]any   `json:"input,omitempty"`
+	Context              ContextRequest   `json:"context,omitempty"`
+	SkillID              string           `json:"skill_id,omitempty"`
+	SkillVersionID       string           `json:"skill_version_id,omitempty"`
+	AutomaticSkills      []AutomaticSkill `json:"-"`
+	ExpertID             string           `json:"expert_id,omitempty"`
+	ExpertVersionID      string           `json:"expert_version_id,omitempty"`
+	ExpertGroupID        string           `json:"expert_group_id,omitempty"`
+	ExpertGroupVersionID string           `json:"expert_group_version_id,omitempty"`
+	WorkflowID           string           `json:"workflow_id,omitempty"`
+	Instruction          string           `json:"instruction,omitempty"`
+	InputSchema          json.RawMessage  `json:"input_schema,omitempty"`
+	OutputSchema         json.RawMessage  `json:"output_schema,omitempty"`
+	AllowedTools         []string         `json:"allowed_tools,omitempty"`
+	RestrictTools        bool             `json:"restrict_tools,omitempty"`
+	Requirements         Requirements     `json:"requirements,omitempty"`
+	Budget               Budget           `json:"budget,omitempty"`
+	Stream               bool             `json:"stream,omitempty"`
 
 	EventSink       EventSink        `json:"-"`
 	ResolvedContext *ResolvedContext `json:"-"`
@@ -255,9 +280,18 @@ func (r *Request) Normalize() error {
 	r.Task = strings.TrimSpace(r.Task)
 	r.SkillID = strings.TrimSpace(r.SkillID)
 	r.SkillVersionID = strings.TrimSpace(r.SkillVersionID)
+	for index := range r.AutomaticSkills {
+		r.AutomaticSkills[index].Identifier = strings.TrimSpace(r.AutomaticSkills[index].Identifier)
+		r.AutomaticSkills[index].Reason = strings.TrimSpace(r.AutomaticSkills[index].Reason)
+		r.AutomaticSkills[index].VersionID = strings.TrimSpace(r.AutomaticSkills[index].VersionID)
+		if r.AutomaticSkills[index].Identifier == "" {
+			return &ValidationError{Message: "automatic skill identifier is required"}
+		}
+	}
 	r.ExpertID = strings.TrimSpace(r.ExpertID)
 	r.ExpertVersionID = strings.TrimSpace(r.ExpertVersionID)
 	r.ExpertGroupID = strings.TrimSpace(r.ExpertGroupID)
+	r.ExpertGroupVersionID = strings.TrimSpace(r.ExpertGroupVersionID)
 	r.WorkflowID = strings.TrimSpace(r.WorkflowID)
 	if r.ScopeID == "" {
 		return &ValidationError{Message: "scope_id is required"}

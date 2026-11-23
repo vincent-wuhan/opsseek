@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -23,6 +24,26 @@ type packageAPIStub struct {
 	skillService
 	previews int
 	readErr  error
+}
+
+type draftVersionAPIStub struct {
+	skillService
+	updated skill.CreateVersionInput
+}
+
+type patchSkillAPIStub struct {
+	skillService
+	patch skill.SkillPatch
+}
+
+func (s *patchSkillAPIStub) Update(_ context.Context, id string, patch skill.SkillPatch) (skill.Skill, error) {
+	s.patch = patch
+	return skill.Skill{ID: id, ScopeID: "scope", Identifier: *patch.Identifier, Category: *patch.Category, Tags: *patch.Tags, Status: *patch.Status}, nil
+}
+
+func (s *draftVersionAPIStub) UpdateDraftVersion(_ context.Context, _ string, input skill.CreateVersionInput) (skill.Version, error) {
+	s.updated = input
+	return skill.Version{ID: input.VersionID, SkillID: input.SkillID, Status: "draft"}, nil
 }
 
 func TestSkillImportRoutesRequireManagePermission(t *testing.T) {
@@ -157,5 +178,35 @@ func TestSkillFilesAreDownloadsNotExecutableHTML(t *testing.T) {
 		if tc.status == 200 && (w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment")) {
 			t.Fatalf("unsafe headers: %+v", w.Header())
 		}
+	}
+}
+
+func TestUpdateDraftSkillVersionPassesFilesAndMetadata(t *testing.T) {
+	stub := &draftVersionAPIStub{}
+	body, err := json.Marshal(createSkillVersionRequest{SourceVersionID: "source", ReleaseNote: "补充边界", Files: []skill.FileInput{{Path: "SKILL.md", Content: []byte("---\nname: demo\ndescription: Test\n---\nBody")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := chi.NewRouteContext()
+	route.URLParams.Add("skillID", "skill")
+	route.URLParams.Add("versionID", "version")
+	request := httptest.NewRequest(http.MethodPut, "/skills/skill/versions/version", bytes.NewReader(body)).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, route))
+	response := httptest.NewRecorder()
+	aiHandler{skills: stub}.updateDraftVersion(response, request)
+	if response.Code != http.StatusOK || stub.updated.SkillID != "skill" || stub.updated.VersionID != "version" || stub.updated.SourceVersionID != "source" || stub.updated.ReleaseNote != "补充边界" || len(stub.updated.Files) != 1 {
+		t.Fatalf("status=%d updated=%#v body=%s", response.Code, stub.updated, response.Body)
+	}
+}
+
+func TestUpdateSkillPassesPlatformMetadata(t *testing.T) {
+	stub := &patchSkillAPIStub{}
+	body := bytes.NewBufferString(`{"identifier":"demo-skill","category":"diagnosis","tags":["database"],"status":"active"}`)
+	route := chi.NewRouteContext()
+	route.URLParams.Add("skillID", "skill")
+	request := httptest.NewRequest(http.MethodPatch, "/skills/skill", body).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, route))
+	response := httptest.NewRecorder()
+	aiHandler{skills: stub}.updateSkill(response, request)
+	if response.Code != http.StatusOK || stub.patch.Identifier == nil || *stub.patch.Identifier != "demo-skill" || stub.patch.Category == nil || *stub.patch.Category != "diagnosis" || stub.patch.Tags == nil || len(*stub.patch.Tags) != 1 || stub.patch.Status == nil || *stub.patch.Status != "active" {
+		t.Fatalf("status=%d patch=%#v body=%s", response.Code, stub.patch, response.Body)
 	}
 }

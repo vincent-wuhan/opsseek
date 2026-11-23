@@ -133,14 +133,15 @@ func TestServiceAskMessagePersistsComposerMetadata(t *testing.T) {
 	service := NewService(store, fakeResources{}, nil)
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
 	input := AppendMessageInput{
-		Content:     "investigate",
-		SkillID:     "skill-1",
-		ExpertID:    "expert-1",
-		Links:       []string{"https://example.test/runbook"},
-		Attachments: []Attachment{{Name: "app.log", MediaType: "text/plain", Content: "failed to connect"}},
+		Content:        "investigate",
+		SkillID:        "skill-1",
+		SkillVersionID: "skill-version-2",
+		ExpertID:       "expert-1",
+		Links:          []string{"https://example.test/runbook"},
+		Attachments:    []Attachment{{Name: "app.log", MediaType: "text/plain", Content: "failed to connect"}},
 	}
 	message, err := service.AskMessage(ctx, "session-1", input)
-	if err != nil || message.Content != input.Content || store.appended.SkillID != input.SkillID || store.appended.ExpertID != input.ExpertID || len(store.appended.Links) != 1 || len(store.appended.Attachments) != 1 {
+	if err != nil || message.Content != input.Content || store.appended.SkillID != input.SkillID || store.appended.SkillVersionID != input.SkillVersionID || store.appended.ExpertID != input.ExpertID || len(store.appended.Links) != 1 || len(store.appended.Attachments) != 1 {
 		t.Fatalf("AskMessage() = %#v, %v; stored=%#v", message, err, store.appended)
 	}
 }
@@ -328,6 +329,16 @@ func (*memoryStore) Messages(context.Context, string, int) ([]Message, error)  {
 func (m *memoryStore) AppendMessage(_ context.Context, id string, input AppendMessageInput) (Message, error) {
 	m.appended = input
 	return Message{ID: "message-1", SessionID: id, Role: input.Role, Content: input.Content, CreatedAt: time.Now()}, nil
+}
+func (*memoryStore) PinMessageSkillVersion(context.Context, string, string, string, string) (Message, error) {
+	return Message{}, nil
+}
+func (*memoryStore) PinMessageExecutionVersions(context.Context, string, string, AppendMessageInput) (Message, error) {
+	return Message{}, nil
+}
+func (m *memoryStore) PinSessionSkillSnapshot(_ context.Context, _ string, versions map[string]string) (Session, error) {
+	m.session.SkillSnapshot = mustJSON(versions)
+	return m.session, nil
 }
 func (*memoryStore) CreatePlan(context.Context, string, string, []PlanStep) (Plan, error) {
 	return Plan{}, nil

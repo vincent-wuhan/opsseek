@@ -452,10 +452,12 @@ export interface SkillImportSelection {
 export interface SkillVersion {
   id: string;
   skill_id: string;
+  source_version_id?: string;
   version: number;
   document: SkillDocument;
   content_sha256: string;
   origin: string;
+  release_note?: string;
   issues: SkillPackageIssue[];
   files: SkillFile[];
   status: string;
@@ -503,7 +505,11 @@ export interface InspectionPolicy {
   target_application_ids: string[];
   target_labels: Record<string, string>;
   expert_id?: string;
+  expert_version_id?: string;
   expert_group_id?: string;
+  expert_group_version_id?: string;
+  skill_id?: string;
+  skill_version_id?: string;
   timeout: number;
   timeout_seconds?: number;
   retries: number;
@@ -705,7 +711,11 @@ export interface DiagnosisMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   skill_id?: string;
+  skill_version_id?: string;
   expert_id?: string;
+  expert_version_id?: string;
+  expert_group_id?: string;
+  expert_group_version_id?: string;
   links?: string[];
   attachments?: DiagnosisAttachment[];
   created_at: string;
@@ -1439,6 +1449,19 @@ export const api = {
     ),
   deleteSkill: (skillId: string) =>
     request<void>(`api/v1/skills/${skillId}`, { method: 'DELETE' }),
+  updateSkill: (
+    skillId: string,
+    body: {
+      identifier?: string;
+      category?: string;
+      tags?: string[];
+      status?: string;
+    }
+  ) =>
+    request<SkillCatalogItem>(`api/v1/skills/${skillId}`, {
+      ...json(body),
+      method: 'PATCH'
+    }),
   disableSkillVersion: (skillId: string, versionId: string) =>
     request<SkillVersion>(
       `api/v1/skills/${skillId}/versions/${versionId}/disable`,
@@ -1446,10 +1469,19 @@ export const api = {
     ),
   createSkillVersion: (skillId: string, body: Record<string, unknown>) =>
     request<SkillVersion>(`api/v1/skills/${skillId}/versions`, json(body)),
-  publishSkillVersion: (skillId: string, versionId: string) =>
+  updateSkillDraftVersion: (
+    skillId: string,
+    versionId: string,
+    body: Record<string, unknown>
+  ) =>
+    request<SkillVersion>(`api/v1/skills/${skillId}/versions/${versionId}`, {
+      ...json(body),
+      method: 'PUT'
+    }),
+  publishSkillVersion: (skillId: string, versionId: string, releaseNote = '') =>
     request<SkillVersion>(
       `api/v1/skills/${skillId}/versions/${versionId}/publish`,
-      { method: 'POST' }
+      { ...json({ release_note: releaseNote }), method: 'POST' }
     ),
   providers: (scopeId: string) =>
     request<{ items: Provider[] }>(
@@ -1645,8 +1677,11 @@ export const api = {
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
+    skill_version_id?: string;
     expert_id?: string;
+    expert_version_id?: string;
     expert_group_id?: string;
+    expert_group_version_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -1677,8 +1712,11 @@ export const api = {
     body: {
       content: string;
       skill_id?: string;
+      skill_version_id?: string;
       expert_id?: string;
+      expert_version_id?: string;
       expert_group_id?: string;
+      expert_group_version_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }

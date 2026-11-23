@@ -27,6 +27,7 @@ import (
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
 	"opsseek/backend/skill"
+	skillbuiltin "opsseek/backend/skill/builtin"
 	"opsseek/backend/version"
 )
 
@@ -89,7 +90,17 @@ func main() {
 	connectorProvider := connectors.EngineProvider()
 	mcpProvider := mcpService.EngineProvider()
 	llmService := llm.NewService(llm.NewStore(pool), llm.NewProviderStore(pool, encryptor))
-	skillService := skill.NewService(skill.NewStore(pool), skill.NewCatalog(pool), resourceService)
+	skillStore := skill.NewStore(pool)
+	builtInPackages, err := skillbuiltin.Packages()
+	if err != nil {
+		logger.Error("load built-in skills", "kind", "error", "error_type", "builtin-skills", "error", err)
+		os.Exit(1)
+	}
+	if _, err = skillStore.InstallBuiltins(ctx, builtInPackages); err != nil {
+		logger.Error("install built-in skills", "kind", "error", "error_type", "builtin-skills", "error", err)
+		os.Exit(1)
+	}
+	skillService := skill.NewService(skillStore, skill.NewCatalog(pool), resourceService)
 	expertVersions := expert.NewVersionStore(pool)
 	expertResolver := expert.NewResolver(expert.NewExpertCatalog(pool), expertVersions)
 	contextTooling := engine.NewContextTooling(engine.ResourceServiceReader{Reader: resourceService}, connectorProvider, mcpProvider)
@@ -342,10 +353,12 @@ func (e inspectionExplainer) Explain(ctx context.Context, run inspection.Run, po
 			return
 		}
 		result, executeErr := e.engine.Execute(ctx, engine.Request{
-			ScopeID: policy.ScopeID, Profile: engine.ProfileInspection, ExpertID: policy.ExpertID, ExpertGroupID: policy.ExpertGroupID,
-			ResolvedExpert: inspectionExpert(policy),
-			Instruction:    "仅基于确定性巡检 Finding 和所给应用拓扑解释异常。需要时按实例运行时逐个检查，并检查关联资源；存在代码仓库时可按应用绑定目录读取源码验证。区分事实与推断，不执行写操作。",
-			Input:          input, Context: engine.ContextRequest{ResourceIDs: resourceIDs, ResourceBindings: bindings},
+			ScopeID: policy.ScopeID, Profile: engine.ProfileInspection, Purpose: engine.PurposeInspection,
+			SkillID: policy.SkillID, SkillVersionID: policy.SkillVersionID,
+			ExpertID: policy.ExpertID, ExpertVersionID: policy.ExpertVersionID,
+			ExpertGroupID: policy.ExpertGroupID, ExpertGroupVersionID: policy.ExpertGroupVersionID,
+			Instruction: "仅基于确定性巡检 Finding 和所给应用拓扑解释异常。需要时按实例运行时逐个检查，并检查关联资源；存在代码仓库时可按应用绑定目录读取源码验证。区分事实与推断，不执行写操作。",
+			Input:       input, Context: engine.ContextRequest{ResourceIDs: resourceIDs, ResourceBindings: bindings},
 			Budget: engine.Budget{MaxToolCalls: remainingTools, MaxTokens: remainingTokens, Timeout: policy.Timeout},
 		})
 		remainingTools -= result.ToolCallCount
@@ -423,16 +436,6 @@ func (e inspectionExplainer) Explain(ctx context.Context, run inspection.Run, po
 	return nil
 }
 
-func inspectionExpert(policy inspection.Policy) *engine.Expert {
-	if policy.ExpertID != "" {
-		return nil
-	}
-	return &engine.Expert{
-		ExpertID: "builtin:inspection-expert", ScopeID: policy.ScopeID, Name: "巡检解释专家", Version: 1, Enabled: true,
-		Instruction:  "你是 OpsSeek 巡检解释专家。仅基于确定性巡检结果和授权只读上下文解释异常，明确区分事实与推断，不执行写操作，不泄露凭据。输出简洁的原因分析与建议。",
-		Capabilities: []string{"text", "tool_calling", "stream"},
-	}
-}
 func hostname() string {
 	host, err := os.Hostname()
 	if err != nil {

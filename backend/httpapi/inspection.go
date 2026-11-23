@@ -41,8 +41,9 @@ type notificationAdminService interface {
 }
 
 type inspectionHandler struct {
-	service inspectionService
-	auditor audit.Logger
+	service       inspectionService
+	auditor       audit.Logger
+	authorization authorizationService
 }
 
 type notificationCatalogHTTPService interface {
@@ -71,7 +72,11 @@ type policyRequest struct {
 	TargetResourceIDs    []string                       `json:"target_resource_ids"`
 	TargetApplicationIDs []string                       `json:"target_application_ids"`
 	ExpertID             string                         `json:"expert_id"`
+	ExpertVersionID      string                         `json:"expert_version_id"`
 	ExpertGroupID        string                         `json:"expert_group_id"`
+	ExpertGroupVersionID string                         `json:"expert_group_version_id"`
+	SkillID              string                         `json:"skill_id"`
+	SkillVersionID       string                         `json:"skill_version_id"`
 	TargetLabels         map[string]string              `json:"target_labels"`
 	TimeoutSeconds       int                            `json:"timeout_seconds"`
 	Retries              int                            `json:"retries"`
@@ -117,7 +122,7 @@ type notificationRuleRequest struct {
 	ShareWithChildren  *bool                          `json:"share_with_children,omitempty"`
 }
 
-func registerInspectionRoutes(router chi.Router, service inspectionService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+func registerInspectionRoutes(router chi.Router, service inspectionService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler, authorizationServices ...authorizationService) {
 	if service == nil {
 		return
 	}
@@ -127,7 +132,11 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 		}
 		return requirePermission(p)
 	}
-	h := inspectionHandler{service: service, auditor: auditor}
+	var access authorizationService
+	if len(authorizationServices) > 0 {
+		access = authorizationServices[0]
+	}
+	h := inspectionHandler{service: service, auditor: auditor, authorization: access}
 	router.With(guard(authorization.InspectionManage)).Post("/inspection-policies", h.createPolicy)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-policies", h.listPolicies)
 	if _, ok := service.(inspectionApplicationService); ok {
@@ -172,7 +181,12 @@ func (h inspectionHandler) createPolicy(w http.ResponseWriter, r *http.Request) 
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.CreatePolicy(r.Context(), inspection.Policy{ScopeID: body.ScopeID, Name: body.Name, Cron: body.Cron, Timezone: body.Timezone, Status: inspection.PolicyActive, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxConcurrent: body.MaxConcurrent, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens, Maintenance: body.Maintenance}, currentUser(r).ID)
+	if (body.SkillID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.SkillExecute)) ||
+		(body.ExpertID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertUse)) ||
+		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
+		return
+	}
+	item, err := h.service.CreatePolicy(r.Context(), inspection.Policy{ScopeID: body.ScopeID, Name: body.Name, Cron: body.Cron, Timezone: body.Timezone, Status: inspection.PolicyActive, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxConcurrent: body.MaxConcurrent, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens, Maintenance: body.Maintenance}, currentUser(r).ID)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

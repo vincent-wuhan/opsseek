@@ -21,6 +21,7 @@
   import FormField from '../../components/FormField.svelte';
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
+  import FileUpload from '../../components/FileUpload.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import SkillImportDialog from './SkillImportDialog.svelte';
   export let skills: SkillCatalogItem[] = [];
@@ -38,7 +39,7 @@
   let loading = false;
   let detailError = '';
   let busy = false;
-  let tab: 'files' | 'report' | 'versions' = 'files';
+  let tab: 'files' | 'report' | 'versions' | 'config' = 'files';
   let selectedPath = 'SKILL.md';
   let fileText = '';
   let binary = false;
@@ -51,10 +52,30 @@
   let editorText = '';
   let editorError = '';
   let editorFiles: { path: string; content: string }[] = [];
-  let dialog: '' | 'copy' | 'delete' | 'disable' = '';
+  let dialog: '' | 'copy' | 'delete' | 'disable' | 'publish' = '';
   let dialogError = '';
   let copyScope = '';
   let copyIdentifier = '';
+  let editorVersionId = '';
+  let editorSourceVersionId = '';
+  let publishNote = '';
+  let editorMode: 'form' | 'raw' = 'form';
+  let editorName = '';
+  let editorDescription = '';
+  let editorBody = '';
+  let editorExtraFrontmatter = '';
+  let editorSelectedPath = 'SKILL.md';
+  let editorFileText = '';
+  let editorFileBinary = false;
+  let editorReplacementFile: File | null = null;
+  let editorFileDialog: '' | 'add' | 'rename' = '';
+  let editorFilePath = '';
+  let editorFileDialogError = '';
+  let configSkillId = '';
+  let configIdentifier = '';
+  let configCategory = 'diagnosis';
+  let configTags = '';
+  let configStatus = 'active';
   const categories: Record<string, string> = {
     all: '全部',
     diagnosis: '诊断',
@@ -77,6 +98,13 @@
         .includes(query.trim().toLowerCase())
   );
   $: selectedSkill = skills.find((s) => s.id === selectedSkillId) ?? null;
+  $: if (selectedSkill && selectedSkill.id !== configSkillId) {
+    configSkillId = selectedSkill.id;
+    configIdentifier = selectedSkill.identifier;
+    configCategory = selectedSkill.category;
+    configTags = selectedSkill.tags.join(', ');
+    configStatus = selectedSkill.status;
+  }
   $: canEdit =
     !!selectedSkill &&
     selectedSkill.source !== 'built-in' &&
@@ -195,6 +223,152 @@
       text += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return btoa(text);
   }
+  function base64Bytes(value: string) {
+    const raw = atob(value);
+    const bytes = new Uint8Array(raw.length);
+    for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
+    return bytes;
+  }
+  function yamlText(value: string) {
+    return JSON.stringify(value.trim());
+  }
+  function plainYamlText(value: string) {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('"')) {
+      try {
+        return String(JSON.parse(trimmed));
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed.replace(/^'(.*)'$/, '$1');
+  }
+  function parseEditorDocument(source: string) {
+    const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+    if (!match) throw new Error('SKILL.md 必须以 YAML frontmatter 开始。');
+    const lines = match[1].split(/\r?\n/);
+    const take = (key: string) => {
+      const index = lines.findIndex((line) => line.startsWith(`${key}:`));
+      if (index < 0) return '';
+      const value = lines[index].slice(key.length + 1);
+      lines.splice(index, 1);
+      return plainYamlText(value);
+    };
+    const name = take('name');
+    const description = take('description');
+    if (!name || !description) throw new Error('SKILL.md 必须包含 name 和 description。');
+    return { name, description, extra: lines.join('\n').trim(), body: match[2].replace(/^\r?\n/, '') };
+  }
+  function editorDocument() {
+    const frontmatter = [
+      `name: ${yamlText(editorName)}`,
+      `description: ${yamlText(editorDescription)}`,
+      editorExtraFrontmatter
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return `---\n${frontmatter}\n---\n\n${editorBody}`;
+  }
+  function switchEditorMode(mode: typeof editorMode) {
+    if (mode === editorMode) return;
+    try {
+      if (mode === 'raw') {
+        editorText = editorDocument();
+      } else {
+        const parsed = parseEditorDocument(editorText);
+        editorName = parsed.name;
+        editorDescription = parsed.description;
+        editorExtraFrontmatter = parsed.extra;
+        editorBody = parsed.body;
+      }
+      editorMode = mode;
+      editorError = '';
+    } catch (e) {
+      editorError = errorMessage(e, '无法切换编辑视图');
+    }
+  }
+  function selectEditorFile(path: string) {
+    const file = editorFiles.find((item) => item.path === path);
+    if (!file) return;
+    editorSelectedPath = path;
+    editorReplacementFile = null;
+    const bytes = base64Bytes(file.content);
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      editorFileBinary = text.includes('\0');
+      editorFileText = editorFileBinary ? '' : text;
+    } catch {
+      editorFileBinary = true;
+      editorFileText = '';
+    }
+  }
+  function updateEditorFileText(value: string) {
+    editorFileText = value;
+    editorFiles = editorFiles.map((file) =>
+      file.path === editorSelectedPath
+        ? { ...file, content: base64(new TextEncoder().encode(value)) }
+        : file
+    );
+  }
+  function validEditorPath(value: string, currentPath = '') {
+    const path = value.trim().replaceAll('\\', '/');
+    if (!path || path.startsWith('/') || path.includes('\0'))
+      throw new Error('文件路径不能为空，且不能使用绝对路径。');
+    const parts = path.split('/');
+    if (parts.some((part) => !part || part === '.' || part === '..'))
+      throw new Error('文件路径不能包含空目录、. 或 ..。');
+    if (
+      editorFiles.some(
+        (file) =>
+          file.path !== currentPath && file.path.toLowerCase() === path.toLowerCase()
+      )
+    )
+      throw new Error('已存在相同路径的文件。');
+    return path;
+  }
+  function openEditorFileDialog(kind: 'add' | 'rename') {
+    editorFileDialog = kind;
+    editorFilePath = kind === 'rename' ? editorSelectedPath : 'references/new.md';
+    editorFileDialogError = '';
+  }
+  function confirmEditorFileDialog() {
+    try {
+      const path = validEditorPath(
+        editorFilePath,
+        editorFileDialog === 'rename' ? editorSelectedPath : ''
+      );
+      if (editorFileDialog === 'add') {
+        editorFiles = [
+          ...editorFiles,
+          { path, content: base64(new Uint8Array()) }
+        ];
+      } else {
+        editorFiles = editorFiles.map((file) =>
+          file.path === editorSelectedPath ? { ...file, path } : file
+        );
+      }
+      editorSelectedPath = path;
+      editorFileBinary = false;
+      editorFileText = '';
+      editorReplacementFile = null;
+      editorFileDialog = '';
+    } catch (e) {
+      editorFileDialogError = errorMessage(e, '文件路径无效');
+    }
+  }
+  function removeEditorFile() {
+    if (editorSelectedPath === 'SKILL.md') return;
+    editorFiles = editorFiles.filter((file) => file.path !== editorSelectedPath);
+    selectEditorFile('SKILL.md');
+  }
+  async function replaceEditorFile(file: File | null) {
+    if (!file) return;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    editorFiles = editorFiles.map((item) =>
+      item.path === editorSelectedPath ? { ...item, content: base64(bytes) } : item
+    );
+    selectEditorFile(editorSelectedPath);
+  }
   async function startEdit() {
     if (!canEdit || !selectedVersion) return;
     busy = true;
@@ -206,11 +380,26 @@
         const blob = await api.skillFile(id, file.path);
         const bytes = new Uint8Array(await blob.arrayBuffer());
         files.push({ path: file.path, content: base64(bytes) });
-        if (file.path === 'SKILL.md')
+        if (file.path === 'SKILL.md') {
           editorText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          const parsed = parseEditorDocument(editorText);
+          editorName = parsed.name;
+          editorDescription = parsed.description;
+          editorExtraFrontmatter = parsed.extra;
+          editorBody = parsed.body;
+        }
       }
       if (selectedVersion?.id === id) {
         editorFiles = files;
+        editorVersionId = selectedVersion.status === 'draft' ? id : '';
+        editorSourceVersionId =
+          selectedVersion.status === 'draft'
+            ? (selectedVersion.source_version_id ?? '')
+            : id;
+        editorMode = 'form';
+        editorSelectedPath = 'SKILL.md';
+        editorFileBinary = false;
+        editorReplacementFile = null;
         editing = true;
       }
     } catch (e) {
@@ -224,36 +413,74 @@
     busy = true;
     editorError = '';
     try {
+      if (editorMode === 'form') editorText = editorDocument();
       const files = editorFiles.map((f) =>
         f.path === 'SKILL.md'
           ? { ...f, content: base64(new TextEncoder().encode(editorText)) }
           : f
       );
-      const v = await api.createSkillVersion(selectedSkillId, { files });
-      versions = [v, ...versions];
+      const body = {
+        files,
+        source_version_id: editorSourceVersionId || undefined
+      };
+      const v = editorVersionId
+        ? await api.updateSkillDraftVersion(
+            selectedSkillId,
+            editorVersionId,
+            body
+          )
+        : await api.createSkillVersion(selectedSkillId, body);
+      versions = editorVersionId
+        ? versions.map((item) => (item.id === v.id ? v : item))
+        : [v, ...versions];
       editing = false;
       await selectVersion(v.id);
-      onNotice('已创建新草稿，原版本与附件保持不变。');
+      onNotice(editorVersionId ? '草稿已保存。' : '已创建新草稿，原版本与附件保持不变。');
     } catch (e) {
       editorError = errorMessage(e, '保存草稿失败');
     } finally {
       busy = false;
     }
   }
+  async function saveConfig() {
+    if (!canEdit || !selectedSkill || busy) return;
+    busy = true;
+    detailError = '';
+    try {
+      await api.updateSkill(selectedSkill.id, {
+        identifier: configIdentifier,
+        category: configCategory,
+        tags: configTags
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean),
+        status: configStatus
+      });
+      await onReload();
+      onNotice('技能平台配置已保存。');
+    } catch (e) {
+      detailError = errorMessage(e, '保存技能平台配置失败');
+    } finally {
+      busy = false;
+    }
+  }
   async function publish() {
-    if (!selectedVersion || !canEdit) return;
+    if (!selectedVersion || !canEdit) return false;
     busy = true;
     try {
       const v = await api.publishSkillVersion(
         selectedSkillId,
-        selectedVersion.id
+        selectedVersion.id,
+        publishNote
       );
       selectedVersion = v;
       versions = versions.map((x) => (x.id === v.id ? v : x));
       await onReload();
       onNotice('技能版本已发布');
+      return true;
     } catch (e) {
       detailError = errorMessage(e, '发布失败');
+      return false;
     } finally {
       busy = false;
     }
@@ -321,6 +548,10 @@
         selectedVersion = v;
         versions = versions.map((x) => (x.id === v.id ? v : x));
         onNotice('技能版本已停用。');
+      } else if (dialog === 'publish') {
+        if (!(await publish())) return;
+        dialog = '';
+        return;
       }
       dialog = '';
       await onReload();
@@ -444,7 +675,7 @@
           >
         </header>
         <nav class="skill-detail-tabs" aria-label="技能详情选项卡">
-          {#each [['files', '文件'], ['report', '兼容性'], ['versions', '版本']] as [key, label]}<button
+          {#each [['files', '文件'], ['config', '配置'], ['report', '兼容性'], ['versions', '版本']] as [key, label]}<button
               class:active={tab === key}
               on:click={() => (tab = key as typeof tab)}>{label}</button
             >{/each}
@@ -490,6 +721,38 @@
                   </p>{:else}<pre
                     class="skill-file-preview">{fileText}</pre>{/if}
               </div>
+            {:else if tab === 'config'}<div class="skill-detail-section skill-config">
+                <FormField label="所属范围"><p>{scopeName(selectedSkill.scope_id)}</p></FormField>
+                <FormField label="平台标识" required>
+                  {#if canEdit}<TextInput bind:value={configIdentifier} ariaLabel="技能平台标识" disabled={busy} />{:else}<p>{selectedSkill.identifier}</p>{/if}
+                </FormField>
+                <FormField label="分类" asLabel={false}>
+                  {#if canEdit}<DropdownSelect
+                      options={Object.entries(categories).filter(([key]) => key !== 'all').map(([value, label]) => ({ value, label }))}
+                      value={configCategory}
+                      ariaLabel="技能分类"
+                      disabled={busy}
+                      on:change={(event) => (configCategory = String(event.detail))}
+                    />{:else}<p>{categories[selectedSkill.category] || selectedSkill.category}</p>{/if}
+                </FormField>
+                <FormField label="标签">
+                  {#if canEdit}<TextInput bind:value={configTags} ariaLabel="技能标签" placeholder="用逗号分隔" disabled={busy} />{:else}<p>{selectedSkill.tags.join('、') || '未设置'}</p>{/if}
+                </FormField>
+                <FormField label="启用状态" asLabel={false}>
+                  {#if canEdit}<DropdownSelect
+                      options={[{ value: 'active', label: '启用' }, { value: 'disabled', label: '停用' }]}
+                      value={configStatus}
+                      ariaLabel="技能启用状态"
+                      disabled={busy}
+                      on:change={(event) => (configStatus = String(event.detail))}
+                    />{:else}<p>{selectedSkill.status === 'active' ? '启用' : '停用'}</p>{/if}
+                </FormField>
+                <FormField label="来源版本"><p>{selectedVersion.source_version_id ? `基于 ${versions.find((item) => item.id === selectedVersion?.source_version_id)?.version ? `v${versions.find((item) => item.id === selectedVersion?.source_version_id)?.version}` : '历史版本'}` : '此版本无来源版本'}</p></FormField>
+                {#if canEdit}<div class="skill-config-actions"><button class="primary" disabled={busy} on:click={saveConfig}>保存平台配置</button></div>{/if}
+                <p class="skill-hint">
+                  名称、简介和技能正文始终以版本中的 SKILL.md 为准。需改变所属范围时，请复制为目标范围的新技能，避免影响已固定的版本引用。
+                </p>
+              </div>
             {:else if tab === 'report'}<div class="skill-detail-section">
                 <h3>环境与工具声明</h3>
                 <p>
@@ -526,6 +789,13 @@
                         version.status
                       )}</strong
                     ><small>{version.origin} · {version.created_at}</small
+                    >{#if version.source_version_id}<small
+                        >基于 {versions.find((item) => item.id === version.source_version_id)?.version
+                          ? `v${versions.find((item) => item.id === version.source_version_id)?.version}`
+                          : '历史版本'}</small
+                      >{/if}{#if version.release_note}<small
+                        >{version.release_note}</small
+                      >{/if}
                     ></button
                   >{/each}
               </div>{/if}
@@ -556,7 +826,10 @@
               >{#if selectedVersion.status === 'draft'}<button
                   class="primary"
                   disabled={busy}
-                  on:click={publish}>发布</button
+                  on:click={() => {
+                    publishNote = selectedVersion?.release_note || '';
+                    dialog = 'publish';
+                  }}>发布</button
                 >{:else if selectedVersion.status === 'published'}<button
                   class="secondary"
                   disabled={busy}
@@ -582,36 +855,146 @@
     onImported={imported}
   />{/if}
 {#if editing}<ModalDialog
-    title="编辑技能新版本"
+    title={editorVersionId ? '编辑技能草稿' : '创建技能新版本'}
     size="large"
     {busy}
     message={editorError}
-    confirmLabel="保存草稿"
-    onCancel={() => (editing = false)}
+    confirmLabel={editorVersionId ? '保存修改' : '保存草稿'}
+    onCancel={() => {
+      editing = false;
+      editorVersionId = '';
+      editorSourceVersionId = '';
+    }}
     onConfirm={saveDraft}
-    ><FormField label="SKILL.md" required
-      ><TextArea
-        bind:value={editorText}
-        rows={20}
-        ariaLabel="编辑 SKILL.md"
-        placeholder="标准 SKILL.md"
-        disabled={busy}
-      /></FormField
-    >
+    ><nav class="skill-detail-tabs skill-editor-tabs" aria-label="技能编辑模式">
+      <button
+        class:active={editorMode === 'form'}
+        on:click={() => switchEditorMode('form')}>常规编辑</button
+      ><button
+        class:active={editorMode === 'raw'}
+        on:click={() => switchEditorMode('raw')}>原始 SKILL.md</button
+      >
+    </nav>
+    {#if editorFiles.length > 1}<nav class="skill-file-tree skill-editor-files" aria-label="技能编辑文件树">
+        {#each editorFiles as file}
+          <button
+            class:active={editorSelectedPath === file.path}
+            on:click={() => selectEditorFile(file.path)}
+          >{file.path}</button>
+        {/each}
+      </nav>{/if}
+    <div class="skill-editor-file-actions">
+      <button class="secondary" type="button" disabled={busy} on:click={() => openEditorFileDialog('add')}
+        ><Plus size={14} />添加文件</button
+      >
+      {#if editorSelectedPath !== 'SKILL.md'}<button
+          class="secondary"
+          type="button"
+          disabled={busy}
+          on:click={() => openEditorFileDialog('rename')}><Pencil size={14} />重命名</button
+        ><button
+          class="icon-button delete-action"
+          type="button"
+          disabled={busy}
+          aria-label={`删除 ${editorSelectedPath}`}
+          data-tooltip="删除文件"
+          on:click={removeEditorFile}><Trash2 size={15} /></button
+        >{/if}
+    </div>
+    {#if editorSelectedPath === 'SKILL.md' && editorMode === 'form'}<div class="skill-editor-form">
+        <FormField label="名称" required
+          ><TextInput
+            bind:value={editorName}
+            ariaLabel="技能名称"
+            disabled={busy}
+          /></FormField
+        ><FormField label="简介" required
+          ><TextInput
+            bind:value={editorDescription}
+            ariaLabel="技能简介"
+            disabled={busy}
+          /></FormField
+        ><FormField label="正文" required
+          ><TextArea
+            bind:value={editorBody}
+            rows={18}
+            ariaLabel="技能 Markdown 正文"
+            placeholder="以 Markdown 描述技能的调查方法、边界和报告要求"
+            disabled={busy}
+          /></FormField
+        >
+      </div>
+    {:else if editorSelectedPath === 'SKILL.md'}<FormField label="SKILL.md" required
+        ><TextArea
+          bind:value={editorText}
+          rows={24}
+          ariaLabel="编辑原始 SKILL.md"
+          placeholder="标准 SKILL.md"
+          disabled={busy}
+        /></FormField
+      >{:else if editorFileBinary}<div class="skill-editor-form">
+        <p class="skill-hint">二进制文件不直接编辑，可选择新文件替换当前内容。</p>
+        <FileUpload
+          bind:file={editorReplacementFile}
+          ariaLabel={`替换 ${editorSelectedPath}`}
+          placeholder="选择替换文件"
+          disabled={busy}
+          on:change={(event) => replaceEditorFile(event.detail)}
+        />
+      </div>{:else}<FormField label={editorSelectedPath} required
+        ><TextArea
+          value={editorFileText}
+          rows={20}
+          ariaLabel={`编辑 ${editorSelectedPath}`}
+          disabled={busy}
+          on:input={(event) =>
+            updateEditorFileText(
+              (event.detail.target as HTMLTextAreaElement).value
+            )}
+        /></FormField
+      >{/if}
+    {#if editorSelectedPath !== 'SKILL.md' && !editorFileBinary}<FormField label="替换文件" asLabel={false}
+        ><FileUpload
+          bind:file={editorReplacementFile}
+          ariaLabel={`替换 ${editorSelectedPath}`}
+          placeholder="选择新文件以替换当前内容"
+          disabled={busy}
+          on:change={(event) => replaceEditorFile(event.detail)}
+        /></FormField
+      >{/if}
     <p class="skill-hint">
-      保存生成新版本；参考资料、脚本及二进制附件原样保留。可通过导入新的完整技能包更新其他文件。
+      草稿可继续修改；从已发布版本创建时会保留来源版本。附属文件可新增、重命名、删除或替换，发布后即成为不可变版本快照。
     </p></ModalDialog
   >{/if}
+{#if editorFileDialog}<ModalDialog
+    title={editorFileDialog === 'add' ? '添加技能文件' : '重命名技能文件'}
+    size="small"
+    message={editorFileDialogError}
+    confirmLabel="确认"
+    onCancel={() => (editorFileDialog = '')}
+    onConfirm={confirmEditorFileDialog}
+  ><FormField label="文件路径" required
+      ><TextInput
+        bind:value={editorFilePath}
+        ariaLabel="技能文件路径"
+        placeholder="例如：references/example.md"
+      /></FormField
+    ><p class="skill-hint">
+      路径相对技能根目录，不能包含绝对路径、`..` 或重复文件名。
+    </p>
+  </ModalDialog>{/if}
 {#if dialog}<ModalDialog
     title={dialog === 'copy'
       ? '复制技能'
       : dialog === 'delete'
         ? '删除技能'
-        : '停用版本'}
+        : dialog === 'disable'
+          ? '停用版本'
+          : '发布技能版本'}
     {busy}
     message={dialogError}
     confirmLabel="确认"
-    confirmVariant={dialog === 'copy' ? 'primary' : 'danger'}
+    confirmVariant={dialog === 'copy' || dialog === 'publish' ? 'primary' : 'danger'}
     onCancel={() => (dialog = '')}
     onConfirm={confirmDialog}
   >
@@ -635,7 +1018,15 @@
       </div>
     {:else if dialog === 'delete'}<p>
         删除“{selectedSkill?.name}”后不能再用于新任务。已保存的历史版本和文件保留供执行记录追溯。
-      </p>{:else}<p>
+      </p>{:else if dialog === 'disable'}<p>
         停用此版本后，新任务不能再选择它。已有执行记录不会删除。
-      </p>{/if}
+      </p>{:else}<FormField label="发布说明" asLabel={false}
+        ><TextArea
+          bind:value={publishNote}
+          rows={3}
+          ariaLabel="技能发布说明"
+          placeholder="说明本次版本的主要变更"
+          disabled={busy}
+        /></FormField
+      >{/if}
   </ModalDialog>{/if}

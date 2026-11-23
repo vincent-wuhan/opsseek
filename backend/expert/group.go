@@ -17,16 +17,34 @@ import (
 // version for one execution. Member restrictions are kept separate; callers
 // must execute members through their own Engine requests.
 func (r ExpertResolver) ResolveGroup(ctx context.Context, scopeID, groupID string) (engine.ExpertGroup, error) {
+	return r.resolveGroup(ctx, scopeID, groupID, "")
+}
+
+func (r ExpertResolver) ResolveGroupVersion(ctx context.Context, scopeID, groupID, versionID string) (engine.ExpertGroup, error) {
+	return r.resolveGroup(ctx, scopeID, groupID, strings.TrimSpace(versionID))
+}
+
+func (r ExpertResolver) resolveGroup(ctx context.Context, scopeID, groupID, versionID string) (engine.ExpertGroup, error) {
 	scopeID, groupID = strings.TrimSpace(scopeID), strings.TrimSpace(groupID)
 	groups, ok := r.Catalog.(ExpertGroupCatalog)
 	if !ok || scopeID == "" || groupID == "" {
 		return engine.ExpertGroup{}, invalid("scope_id and expert_group_id are required")
 	}
-	item, err := groups.GetExpertGroup(ctx, groupID)
+	if !allowsScope(ctx, scopeID) {
+		return engine.ExpertGroup{}, authorization.ErrForbidden
+	}
+	visible, err := groups.ListExpertGroups(ctx, scopeID)
 	if err != nil {
 		return engine.ExpertGroup{}, err
 	}
-	if !allowsScope(ctx, item.ScopeID) || item.ScopeID != scopeID && !allowsScope(ctx, item.ScopeID) {
+	var item ExpertGroup
+	for _, candidate := range visible {
+		if candidate.ID == groupID {
+			item = candidate
+			break
+		}
+	}
+	if item.ID == "" {
 		return engine.ExpertGroup{}, authorization.ErrForbidden
 	}
 	if item.Status != "active" || item.Source == "" {
@@ -38,7 +56,7 @@ func (r ExpertResolver) ResolveGroup(ctx context.Context, scopeID, groupID strin
 	}
 	var published *ExpertGroupVersion
 	for index := range versions {
-		if versions[index].Status == "published" && (published == nil || versions[index].Version > published.Version) {
+		if versions[index].Status == "published" && (versionID == "" || versions[index].ID == versionID) && (published == nil || versions[index].Version > published.Version) {
 			published = &versions[index]
 		}
 	}
@@ -54,7 +72,7 @@ func (r ExpertResolver) ResolveGroup(ctx context.Context, scopeID, groupID strin
 			return engine.ExpertGroup{}, err
 		}
 	}
-	resolved := engine.ExpertGroup{GroupID: item.ID, ScopeID: item.ScopeID, Name: item.Name, Version: published.Version, Instruction: config.Instruction, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}
+	resolved := engine.ExpertGroup{GroupID: item.ID, ExpertGroupVersionID: published.ID, ScopeID: item.ScopeID, Name: item.Name, Version: published.Version, Instruction: config.Instruction, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}
 	if config.ScopeMode == "selected" {
 		validator, ok := r.Catalog.(expertReferenceCatalog)
 		if !ok {
@@ -190,7 +208,7 @@ func (s *ExpertService) CreateExpertGroup(ctx context.Context, input ExpertGroup
 	if !allowsScope(ctx, input.ScopeID) {
 		return ExpertGroup{}, authorization.ErrForbidden
 	}
-	input.Config = expertGroupConfigMap(config)
+	input.Config = map[string]any{}
 	return groups.CreateExpertGroup(ctx, input)
 }
 

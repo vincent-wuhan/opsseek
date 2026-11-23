@@ -11,6 +11,7 @@ import (
 
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
 	"opsseek/backend/expert"
 	"opsseek/backend/notification"
 	"opsseek/backend/resource"
@@ -29,6 +30,13 @@ type ExpertGroupReader interface {
 	GetExpertGroup(context.Context, string) (expert.ExpertGroup, error)
 }
 
+type executionExpertResolver interface {
+	Resolve(context.Context, string, string) (engine.Expert, error)
+	ResolveVersion(context.Context, string, string, string) (engine.Expert, error)
+	ResolveGroup(context.Context, string, string) (engine.ExpertGroup, error)
+	ResolveGroupVersion(context.Context, string, string, string) (engine.ExpertGroup, error)
+}
+
 type Service struct {
 	store        policyStore
 	resources    ResourceReader
@@ -39,6 +47,8 @@ type Service struct {
 	}
 	experts      ExpertReader
 	expertGroups ExpertGroupReader
+	execution    executionExpertResolver
+	plans        engine.PlanResolver
 	cipher       secret.Cipher
 	providers    notification.ProviderRegistry
 	tester       NotificationTester
@@ -55,6 +65,16 @@ func (s *Service) WithApplications(reader interface {
 
 func (s *Service) WithExpertGroups(reader ExpertGroupReader) *Service {
 	s.expertGroups = reader
+	return s
+}
+
+func (s *Service) WithExecutionResolver(resolver executionExpertResolver) *Service {
+	s.execution = resolver
+	return s
+}
+
+func (s *Service) WithPlanResolver(resolver engine.PlanResolver) *Service {
+	s.plans = resolver
 	return s
 }
 
@@ -162,6 +182,61 @@ func (s *Service) CreatePolicy(ctx context.Context, input Policy, actorID string
 		if group.Status != "active" || !allowsScope(ctx, group.ScopeID) {
 			return Policy{}, authorization.ErrForbidden
 		}
+	}
+	if policy.SkillID != "" {
+		if s.plans == nil {
+			return Policy{}, invalid("skill plan resolver is unavailable")
+		}
+		plan, resolveErr := s.plans.ResolvePlan(ctx, policy.ScopeID, policy.SkillID, policy.SkillVersionID)
+		if resolveErr != nil {
+			return Policy{}, resolveErr
+		}
+		if strings.TrimSpace(plan.SourceSkillID) == "" || strings.TrimSpace(plan.SourceVersionID) == "" {
+			return Policy{}, invalid("skill plan did not resolve an exact version")
+		}
+		policy.SkillID, policy.SkillVersionID = plan.SourceSkillID, plan.SourceVersionID
+	}
+	if policy.ExpertID != "" {
+		if s.execution == nil {
+			return Policy{}, invalid("expert resolver is unavailable")
+		}
+		var (
+			profile    engine.Expert
+			resolveErr error
+		)
+		if policy.ExpertVersionID != "" {
+			profile, resolveErr = s.execution.ResolveVersion(ctx, policy.ScopeID, policy.ExpertID, policy.ExpertVersionID)
+		} else {
+			profile, resolveErr = s.execution.Resolve(ctx, policy.ScopeID, policy.ExpertID)
+		}
+		if resolveErr != nil {
+			return Policy{}, resolveErr
+		}
+		if strings.TrimSpace(profile.ExpertVersionID) == "" {
+			return Policy{}, invalid("expert did not resolve an exact version")
+		}
+		policy.ExpertVersionID = profile.ExpertVersionID
+	}
+	if policy.ExpertGroupID != "" {
+		if s.execution == nil {
+			return Policy{}, invalid("expert group resolver is unavailable")
+		}
+		var (
+			group      engine.ExpertGroup
+			resolveErr error
+		)
+		if policy.ExpertGroupVersionID != "" {
+			group, resolveErr = s.execution.ResolveGroupVersion(ctx, policy.ScopeID, policy.ExpertGroupID, policy.ExpertGroupVersionID)
+		} else {
+			group, resolveErr = s.execution.ResolveGroup(ctx, policy.ScopeID, policy.ExpertGroupID)
+		}
+		if resolveErr != nil {
+			return Policy{}, resolveErr
+		}
+		if strings.TrimSpace(group.ExpertGroupVersionID) == "" {
+			return Policy{}, invalid("expert group did not resolve an exact version")
+		}
+		policy.ExpertGroupVersionID = group.ExpertGroupVersionID
 	}
 	return s.store.CreatePolicy(ctx, policy, strings.TrimSpace(actorID))
 }

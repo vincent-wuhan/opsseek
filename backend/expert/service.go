@@ -17,8 +17,6 @@ type ExpertResolver struct {
 	Catalog  ExpertCatalog
 }
 
-const BuiltinProjectDiagnosisExpertID = "builtin:project-diagnosis"
-
 // ExpertService provides the management boundary for versioned experts.
 type ExpertService struct {
 	Versions ExpertVersionStore
@@ -124,11 +122,19 @@ func (s *ExpertService) CreateExpert(ctx context.Context, input ExpertInput) (Ex
 			return Expert{}, err
 		}
 	}
-	input.Config = expertConfigMap(config)
+	versionConfig := expertConfigMap(config)
+	input.Config = map[string]any{}
 	if !allowsScope(ctx, input.ScopeID) {
 		return Expert{}, authorization.ErrForbidden
 	}
-	return writer.CreateExpert(ctx, input)
+	item, err := writer.CreateExpert(ctx, input)
+	if err != nil {
+		return Expert{}, err
+	}
+	if _, err = s.Versions.CreateExpertVersion(ctx, item.ID, versionConfig, ""); err != nil {
+		return Expert{}, err
+	}
+	return item, nil
 }
 
 func (s *ExpertService) UpdateExpert(ctx context.Context, id string, patch ExpertPatch) (Expert, error) {
@@ -277,58 +283,61 @@ func (r ExpertResolver) resolve(ctx context.Context, scopeID, expertID, versionI
 	if scopeID == "" || expertID == "" || r.Catalog == nil {
 		return engine.Expert{}, invalid("scope_id and expert_id are required")
 	}
-	if expertID == BuiltinProjectDiagnosisExpertID {
-		return engine.Expert{
-			ExpertID: expertID, ScopeID: scopeID, Name: "项目诊断专家", Version: 1, Enabled: true,
-			Instruction:  "你是项目诊断专家。围绕用户指定的项目或应用，先理解应用实例、运行时、关联资源和依赖关系，再按问题选择最小必要的只读工具取证。关联关系是调查入口，不代表实时调用链；区分事实、推断和未核验项，不把项目名称当团队名称，不泄露凭据，不执行写操作。",
-			Capabilities: []string{"text", "tool_calling", "stream"},
-		}, nil
+	if !allowsScope(ctx, scopeID) {
+		return engine.Expert{}, authorization.ErrForbidden
 	}
 	var item Expert
 	var configSource map[string]any
 	var err error
-	item, err = r.Catalog.GetExpert(ctx, expertID)
+	visible, listErr := r.Catalog.ListExperts(ctx, scopeID)
+	if listErr != nil {
+		return engine.Expert{}, listErr
+	}
+	for _, candidate := range visible {
+		if candidate.ID == expertID {
+			item = candidate
+			break
+		}
+	}
+	if item.ID == "" {
+		return engine.Expert{}, authorization.ErrForbidden
+	}
+	item, err = r.Catalog.GetExpert(ctx, item.ID)
 	if err != nil {
 		return engine.Expert{}, err
-	}
-	if !allowsScope(ctx, item.ScopeID) {
-		return engine.Expert{}, authorization.ErrForbidden
 	}
 	if len(strings.Fields(item.Name)) != 1 {
 		return engine.Expert{}, invalid("Expert name must not contain whitespace")
 	}
-	configSource = item.Config
 	if item.Status != "active" {
 		return engine.Expert{}, invalid("Expert is not active")
 	}
-	if item.ScopeID != scopeID && !allowsScope(ctx, item.ScopeID) {
-		return engine.Expert{}, authorization.ErrForbidden
+	if r.Versions == nil {
+		return engine.Expert{}, invalid("expert version resolver is unavailable")
 	}
-	publishedVersion := 0
-	if r.Versions != nil {
-		var published ExpertVersion
-		var versionErr error
-		if versionID != "" {
-			reader, ok := r.Versions.(interface {
-				GetExpertVersion(context.Context, string, string) (ExpertVersion, error)
-			})
-			if !ok {
-				return engine.Expert{}, invalid("expert version resolver is unavailable")
-			}
-			published, versionErr = reader.GetExpertVersion(ctx, item.ID, versionID)
-			if versionErr == nil && published.Status != "published" {
-				versionErr = invalid("expert version is not published")
-			}
-		} else {
-			published, versionErr = r.Versions.GetPublishedExpertVersion(ctx, item.ID)
+	var published ExpertVersion
+	var versionErr error
+	if versionID != "" {
+		reader, ok := r.Versions.(interface {
+			GetExpertVersion(context.Context, string, string) (ExpertVersion, error)
+		})
+		if !ok {
+			return engine.Expert{}, invalid("expert version resolver is unavailable")
 		}
-		if versionErr == nil {
-			configSource = published.Config
-			publishedVersion = published.Version
-		} else if !errors.Is(versionErr, ErrNotFound) {
-			return engine.Expert{}, fmt.Errorf("resolve Expert version: %w", versionErr)
+		published, versionErr = reader.GetExpertVersion(ctx, item.ID, versionID)
+		if versionErr == nil && published.Status != "published" {
+			versionErr = invalid("expert version is not published")
 		}
+	} else {
+		published, versionErr = r.Versions.GetPublishedExpertVersion(ctx, item.ID)
 	}
+	if versionErr != nil {
+		if errors.Is(versionErr, ErrNotFound) {
+			return engine.Expert{}, invalid("Expert has no published version")
+		}
+		return engine.Expert{}, fmt.Errorf("resolve Expert version: %w", versionErr)
+	}
+	configSource = published.Config
 	encoded, err := json.Marshal(configSource)
 	if err != nil {
 		return engine.Expert{}, fmt.Errorf("encode Expert config: %w", err)
@@ -361,7 +370,7 @@ func (r ExpertResolver) resolve(ctx context.Context, scopeID, expertID, versionI
 		}
 	}
 	profile := engine.Expert{
-		ExpertID: item.ID, ExpertVersionID: versionID, ScopeID: item.ScopeID, Name: item.Name,
+		ExpertID: item.ID, ExpertVersionID: published.ID, ScopeID: item.ScopeID, Name: item.Name,
 		Description: config.Description, Version: config.Version,
 		Instruction: config.Instruction, Capabilities: config.Capabilities,
 		AllowedTools: config.AllowedTools, InputSchema: config.InputSchema,
@@ -370,9 +379,7 @@ func (r ExpertResolver) resolve(ctx context.Context, scopeID, expertID, versionI
 		ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs,
 		ResourceIDs: config.ResourceIDs, ResolvedResourceIDs: resolvedResources,
 	}
-	if publishedVersion > 0 {
-		profile.Version = publishedVersion
-	}
+	profile.Version = published.Version
 	return profile, nil
 }
 
@@ -469,7 +476,7 @@ func normalizeExpertConfig(config *expertConfig) error {
 	if config.ScopeMode != "inherit" && config.ScopeMode != "selected" {
 		return invalid("Expert scope_mode must be inherit or selected")
 	}
-	if len(config.SkillBindings) > 64 || len(config.ProjectIDs) > 200 || len(config.ApplicationIDs) > 500 || len(config.ResourceIDs) > 1000 {
+	if len(config.SkillBindings) > 3 || len(config.ProjectIDs) > 200 || len(config.ApplicationIDs) > 500 || len(config.ResourceIDs) > 1000 {
 		return invalid("Expert selection exceeds the maximum supported size")
 	}
 	bindings := make([]skillBinding, 0, len(config.SkillBindings))

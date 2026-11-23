@@ -361,7 +361,13 @@ func TestFindingNotificationEventsAreTransactional(t *testing.T) {
 		t.Fatal(err)
 	}
 	batchSnapshotHash := sha256.Sum256(routeSnapshot)
+	if _, err := pool.Exec(ctx, `UPDATE notification_deliveries SET available_at=now()+interval '1 hour' WHERE scope_id=$1::uuid AND status='queued'`, scope); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO notification_deliveries(scope_id,rule_scope_id,event_id,policy_id,rule_id,route_id,channel_id,channel_version_id,template_version_id,finding_id,run_id,idempotency_key,route_snapshot,snapshot_hash,available_at) SELECT scope_id,rule_scope_id,$2::uuid,policy_id,rule_id,route_id,channel_id,$3::uuid,$4::uuid,finding_id,run_id,$2::text||':'||route_id::text,$5::jsonb,$6,now() FROM notification_deliveries WHERE event_id=$1::uuid`, firstEvent, batchEvent, channelVersionID, templateVersionID, routeSnapshot, hex.EncodeToString(batchSnapshotHash[:])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE notification_deliveries SET available_at=now() WHERE event_id=ANY(ARRAY[$1::uuid,$2::uuid])`, firstEvent, batchEvent); err != nil {
 		t.Fatal(err)
 	}
 	notifier := NotificationWorker{Store: s, Cipher: cipher, Owner: "integration-worker", LeaseDuration: time.Minute, Sender: NotifySender{Client: server.Client()}}
@@ -370,7 +376,7 @@ func TestFindingNotificationEventsAreTransactional(t *testing.T) {
 		t.Fatalf("NotificationWorker.RunOnce() = %t, %v", claimed, err)
 	}
 	var webhookPayload map[string]string
-	if err := json.Unmarshal(<-requests, &webhookPayload); err != nil || !strings.Contains(webhookPayload["body"], "second-batch-event") {
+	if err := json.Unmarshal(<-requests, &webhookPayload); err != nil || !strings.Contains(webhookPayload["message"], "second-batch-event") {
 		t.Fatalf("aggregated webhook payload = %v, %v", webhookPayload, err)
 	}
 	var batchAttemptCount int

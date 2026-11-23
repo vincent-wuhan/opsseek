@@ -18,9 +18,11 @@ type Store interface {
 	GetVersion(context.Context, string) (Version, error)
 	ListVersions(context.Context, string) ([]Version, error)
 	ReadFile(context.Context, string, string) (PackageFile, error)
-	PublishVersion(context.Context, string, string) (Version, error)
+	UpdateDraftVersion(context.Context, string, string, string, string, Package) (Version, error)
+	PublishVersion(context.Context, string, string, string) (Version, error)
 	DisableVersion(context.Context, string, string) (Version, error)
 	DeleteSkill(context.Context, string) error
+	UpdateSkill(context.Context, string, SkillPatch) (Skill, error)
 	SetDefault(context.Context, Default, string) (Default, error)
 	ResolveDefault(context.Context, string) (Default, error)
 	InstallBuiltins(context.Context, []Package) (int, error)
@@ -29,13 +31,18 @@ type SkillReader interface {
 	GetSkill(context.Context, string) (Skill, error)
 	ListSkills(context.Context, string) ([]Skill, error)
 }
+
+type builtinSkillFinder interface {
+	FindBuiltin(context.Context, string, string) (Skill, error)
+}
 type store struct{ pool *pgxpool.Pool }
 
 func NewStore(pool *pgxpool.Pool) Store         { return &store{pool} }
 func NewCatalog(pool *pgxpool.Pool) SkillReader { return &store{pool} }
 
 const skillSelect = `SELECT s.id::text,s.scope_id::text,s.name,s.identifier,s.description,s.source,
- COALESCE((SELECT id::text FROM skill_versions WHERE skill_id=s.id AND status='published' ORDER BY version DESC LIMIT 1),''),
+ COALESCE(CASE WHEN s.source='built-in' THEN s.builtin_default_version_id::text ELSE
+ (SELECT id::text FROM skill_versions WHERE skill_id=s.id AND status='published' ORDER BY version DESC LIMIT 1) END,''),
  s.category,s.tags,s.maintainer,s.status,s.created_at,s.updated_at FROM skills s`
 
 type rowScanner interface{ Scan(...any) error }
@@ -70,12 +77,17 @@ func (s *store) ListSkills(ctx context.Context, scopeID string) ([]Skill, error)
 		if err != nil {
 			return nil, err
 		}
-		if filter, ok := authorization.ScopeFilterFromContext(ctx); ok && !filter.Allows(item.ScopeID) {
-			continue
-		}
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+// FindBuiltin resolves a platform package visible from an execution scope.
+// It intentionally does not require the caller to manage the platform scope.
+func (s *store) FindBuiltin(ctx context.Context, scopeID, identifier string) (Skill, error) {
+	return scanSkill(s.pool.QueryRow(ctx, skillSelect+` WHERE s.deleted_at IS NULL
+ AND s.source='built-in' AND s.status='active' AND lower(s.identifier)=lower($1)
+ AND resource_scope_contains(s.scope_id,$2::uuid)`, identifier, scopeID))
 }
 
 // Import creates all selected directories/versions atomically. Locking the
@@ -113,7 +125,7 @@ func (s *store) Import(ctx context.Context, scopeID, actorID, origin string, imp
 		if err != nil {
 			return nil, mapStoreError(err)
 		}
-		version, err := insertPackage(ctx, tx, id, actorID, origin, input.Package)
+		version, err := insertPackage(ctx, tx, id, actorID, origin, input.SourceVersionID, input.ReleaseNote, input.Package)
 		if err != nil {
 			return nil, err
 		}
@@ -162,31 +174,31 @@ func (s *store) InstallBuiltins(ctx context.Context, packages []Package) (int, e
 		if source != "built-in" {
 			return 0, invalid("built-in skill identifier conflicts with user skill: " + identifier)
 		}
-		var exists bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM skill_versions WHERE skill_id=$1::uuid AND content_sha256=$2 AND status='published')`, skillID, pkg.SHA256).Scan(&exists); err != nil {
+		var versionID string
+		err = tx.QueryRow(ctx, `SELECT id::text FROM skill_versions WHERE skill_id=$1::uuid AND content_sha256=$2 AND status='published' ORDER BY version DESC LIMIT 1`, skillID, pkg.SHA256).Scan(&versionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			version, insertErr := insertPackage(ctx, tx, skillID, "", "builtin", "", "", pkg)
+			if insertErr != nil {
+				return 0, insertErr
+			}
+			if _, err = tx.Exec(ctx, `UPDATE skill_versions SET status='published',published_at=now() WHERE id=$1::uuid`, version.ID); err != nil {
+				return 0, mapStoreError(err)
+			}
+			versionID = version.ID
+			installed++
+		} else if err != nil {
 			return 0, err
 		}
-		if exists {
-			continue
-		}
-		version, err := insertPackage(ctx, tx, skillID, "", "builtin", pkg)
-		if err != nil {
-			return 0, err
-		}
-		if _, err = tx.Exec(ctx, `UPDATE skill_versions SET status='published',published_at=now() WHERE id=$1::uuid`, version.ID); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE skills SET name=$2,description=$3,status='active',builtin_default_version_id=$4::uuid,updated_at=now() WHERE id=$1::uuid`, skillID, identifier, pkg.Document.FrontMatter.Description, versionID); err != nil {
 			return 0, mapStoreError(err)
 		}
-		if _, err = tx.Exec(ctx, `UPDATE skills SET name=$2,description=$3,status='active',updated_at=now() WHERE id=$1::uuid`, skillID, identifier, pkg.Document.FrontMatter.Description); err != nil {
-			return 0, mapStoreError(err)
-		}
-		installed++
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit built-in skill install: %w", err)
 	}
 	return installed, nil
 }
-func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin string, p Package) (Version, error) {
+func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin, sourceVersionID, releaseNote string, p Package) (Version, error) {
 	document, err := json.Marshal(p.Document)
 	if err != nil {
 		return Version{}, err
@@ -196,9 +208,9 @@ func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin string, p
 		return Version{}, err
 	}
 	var versionID string
-	err = tx.QueryRow(ctx, `INSERT INTO skill_versions(skill_id,version,document,content_sha256,origin,issues,created_by)
-  SELECT $1::uuid,COALESCE(max(version),0)+1,$2::jsonb,$3,$4,$5::jsonb,NULLIF($6,'')::uuid
-  FROM skill_versions WHERE skill_id=$1::uuid RETURNING id::text`, id, document, p.SHA256, origin, issues, actorID).Scan(&versionID)
+	err = tx.QueryRow(ctx, `INSERT INTO skill_versions(skill_id,source_version_id,version,document,content_sha256,origin,release_note,issues,created_by)
+  SELECT $1::uuid,NULLIF($2,'')::uuid,COALESCE(max(version),0)+1,$3::jsonb,$4,$5,$6,$7::jsonb,NULLIF($8,'')::uuid
+  FROM skill_versions WHERE skill_id=$1::uuid RETURNING id::text`, id, sourceVersionID, document, p.SHA256, origin, releaseNote, issues, actorID).Scan(&versionID)
 	if err != nil {
 		return Version{}, mapStoreError(err)
 	}
@@ -210,12 +222,12 @@ func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin string, p
 	return getVersion(ctx, tx, versionID)
 }
 
-const versionSelect = `SELECT id::text,skill_id::text,version,document,content_sha256,origin,issues,status,created_by::text,created_at,published_at FROM skill_versions`
+const versionSelect = `SELECT id::text,skill_id::text,COALESCE(source_version_id::text,''),version,document,content_sha256,origin,release_note,issues,status,created_by::text,created_at,published_at FROM skill_versions`
 
 func scanVersion(row rowScanner) (Version, error) {
 	var v Version
 	var document, issues []byte
-	err := row.Scan(&v.ID, &v.SkillID, &v.Version, &document, &v.ContentSHA256, &v.Origin, &issues, &v.Status, &v.CreatedBy, &v.CreatedAt, &v.PublishedAt)
+	err := row.Scan(&v.ID, &v.SkillID, &v.SourceVersionID, &v.Version, &document, &v.ContentSHA256, &v.Origin, &v.ReleaseNote, &issues, &v.Status, &v.CreatedBy, &v.CreatedAt, &v.PublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFound
 	}
@@ -286,7 +298,63 @@ func (s *store) ReadFile(ctx context.Context, id, name string) (PackageFile, err
 	}
 	return f, nil
 }
-func (s *store) PublishVersion(ctx context.Context, id, versionID string) (Version, error) {
+func (s *store) UpdateDraftVersion(ctx context.Context, id, versionID, sourceVersionID, releaseNote string, p Package) (Version, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Version{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var source, status string
+	err = tx.QueryRow(ctx, `SELECT s.source,v.status
+FROM skills s JOIN skill_versions v ON v.skill_id=s.id
+WHERE s.id=$1::uuid AND v.id=$2::uuid AND s.deleted_at IS NULL FOR UPDATE`, id, versionID).Scan(&source, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Version{}, ErrNotFound
+	}
+	if err != nil {
+		return Version{}, mapStoreError(err)
+	}
+	if source == "built-in" {
+		return Version{}, authorization.ErrForbidden
+	}
+	if status != "draft" {
+		return Version{}, invalid("only draft skill versions may be edited")
+	}
+	document, err := json.Marshal(p.Document)
+	if err != nil {
+		return Version{}, err
+	}
+	issues, err := json.Marshal(p.Issues)
+	if err != nil {
+		return Version{}, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE skill_versions
+SET source_version_id=NULLIF($3,'')::uuid, document=$4::jsonb, content_sha256=$5, release_note=$6, issues=$7::jsonb
+WHERE id=$2::uuid AND skill_id=$1::uuid`, id, versionID, sourceVersionID, document, p.SHA256, releaseNote, issues); err != nil {
+		return Version{}, mapStoreError(err)
+	}
+	paths := make([]string, 0, len(p.Files))
+	for _, file := range p.Files {
+		paths = append(paths, file.Path)
+		if _, err = tx.Exec(ctx, `INSERT INTO skill_files(version_id,path,size,sha256,content) VALUES($1::uuid,$2,$3,$4,$5)
+ON CONFLICT (version_id,path) DO UPDATE SET size=EXCLUDED.size,sha256=EXCLUDED.sha256,content=EXCLUDED.content`, versionID, file.Path, file.Size, file.SHA256, file.Content); err != nil {
+			return Version{}, mapStoreError(err)
+		}
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM skill_files WHERE version_id=$1::uuid AND NOT (path = ANY($2::text[]))`, versionID, paths); err != nil {
+		return Version{}, mapStoreError(err)
+	}
+	v, err := getVersion(ctx, tx, versionID)
+	if err != nil {
+		return Version{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return Version{}, err
+	}
+	return v, nil
+}
+
+func (s *store) PublishVersion(ctx context.Context, id, versionID, releaseNote string) (Version, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Version{}, err
@@ -310,10 +378,13 @@ func (s *store) PublishVersion(ctx context.Context, id, versionID string) (Versi
 	if v.SkillID != id {
 		return Version{}, ErrNotFound
 	}
+	if v.Status != "draft" {
+		return Version{}, invalid("only draft skill versions may be published")
+	}
 	if strings.TrimSpace(v.Document.Body) == "" {
 		return Version{}, invalid("skill instructions are empty")
 	}
-	if _, err = tx.Exec(ctx, `UPDATE skill_versions SET status='published',published_at=COALESCE(published_at,now()) WHERE id=$1::uuid`, versionID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE skill_versions SET release_note=$2,status='published',published_at=COALESCE(published_at,now()) WHERE id=$1::uuid`, versionID, releaseNote); err != nil {
 		return Version{}, mapStoreError(err)
 	}
 	if _, err = tx.Exec(ctx, `UPDATE skills SET name=$2,description=$3,updated_at=now() WHERE id=$1::uuid`, id, v.Document.FrontMatter.Name, v.Document.FrontMatter.Description); err != nil {
@@ -348,6 +419,38 @@ func (s *store) DeleteSkill(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+func (s *store) UpdateSkill(ctx context.Context, id string, patch SkillPatch) (Skill, error) {
+	current, err := s.GetSkill(ctx, id)
+	if err != nil {
+		return Skill{}, err
+	}
+	if patch.Identifier != nil {
+		current.Identifier = *patch.Identifier
+	}
+	if patch.Category != nil {
+		current.Category = *patch.Category
+	}
+	if patch.Tags != nil {
+		current.Tags = *patch.Tags
+	}
+	if patch.Status != nil {
+		current.Status = *patch.Status
+	}
+	tags, err := json.Marshal(current.Tags)
+	if err != nil {
+		return Skill{}, fmt.Errorf("encode skill tags: %w", err)
+	}
+	result, err := s.pool.Exec(ctx, `UPDATE skills
+SET identifier=$2,category=$3,tags=$4::jsonb,status=$5,updated_at=now()
+WHERE id=$1::uuid AND deleted_at IS NULL`, id, current.Identifier, current.Category, tags, current.Status)
+	if err != nil {
+		return Skill{}, mapStoreError(err)
+	}
+	if result.RowsAffected() == 0 {
+		return Skill{}, ErrNotFound
+	}
+	return s.GetSkill(ctx, id)
 }
 func (s *store) SetDefault(ctx context.Context, input Default, actorID string) (Default, error) {
 	var item Default
@@ -385,7 +488,7 @@ func mapStoreError(err error) error {
 		case "23503", "23514", "22P02":
 			return invalid("skill references invalid or unavailable data")
 		case "23505":
-			return ErrConflict
+			return fmt.Errorf("%w: %s", ErrConflict, pgErr.Message)
 		}
 	}
 	return fmt.Errorf("store skill data: %w", err)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"opsseek/backend/authorization"
 )
 
 func TestPackageFromInputRejectsInvalidFileSets(t *testing.T) {
@@ -29,9 +31,38 @@ func TestPackageFromInputRejectsInvalidFileSets(t *testing.T) {
 type planStore struct {
 	Store
 	version Version
+	builtin Skill
+}
+
+type draftStore struct {
+	Store
+	called bool
+	input  CreateVersionInput
+}
+
+type patchStore struct {
+	Store
+	patch SkillPatch
+}
+
+func (s *patchStore) UpdateSkill(_ context.Context, id string, patch SkillPatch) (Skill, error) {
+	s.patch = patch
+	return Skill{ID: id, Identifier: *patch.Identifier, Category: *patch.Category, Tags: *patch.Tags, Status: *patch.Status}, nil
+}
+
+func (s *draftStore) UpdateDraftVersion(_ context.Context, skillID, versionID, sourceVersionID, releaseNote string, pkg Package) (Version, error) {
+	s.called = true
+	s.input = CreateVersionInput{SkillID: skillID, VersionID: versionID, SourceVersionID: sourceVersionID, ReleaseNote: releaseNote, Files: []FileInput{{Path: "SKILL.md", Content: pkg.Files[0].Content}}}
+	return Version{ID: versionID, SkillID: skillID, Status: "draft", ReleaseNote: releaseNote}, nil
 }
 
 func (s planStore) GetVersion(context.Context, string) (Version, error) { return s.version, nil }
+func (s planStore) FindBuiltin(context.Context, string, string) (Skill, error) {
+	if s.builtin.ID == "" {
+		return Skill{}, ErrNotFound
+	}
+	return s.builtin, nil
+}
 
 type planCatalog struct{ item Skill }
 
@@ -55,5 +86,52 @@ func TestResolvePlanDistinguishesAbsentAndEmptyTools(t *testing.T) {
 		if strings.Contains(decl, "read_resource") && len(plan.ToolHints) != 2 {
 			t.Fatalf("tools: %+v", plan)
 		}
+	}
+}
+
+func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
+	doc, err := ParseDocument([]byte("---\nname: application-diagnosis\ndescription: Inspect an application.\n---\nUse application context."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := Version{ID: "version", SkillID: "builtin", Status: "published", Document: doc}
+	for _, source := range []string{"built-in", "user"} {
+		t.Run(source, func(t *testing.T) {
+			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Identifier: "application-diagnosis", Source: source, Status: "active", DefaultVersionID: "version"}}
+			service := NewService(planStore{version: version, builtin: catalog.item}, catalog, nil)
+			ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope"}})
+			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-diagnosis")
+			if source == "built-in" {
+				if resolveErr != nil || plan.SourceSkillID != "builtin" || plan.Instruction != "Use application context." {
+					t.Fatalf("plan=%+v err=%v", plan, resolveErr)
+				}
+				return
+			}
+			if resolveErr == nil {
+				t.Fatal("user skill must not satisfy an automatic built-in route")
+			}
+		})
+	}
+}
+
+func TestUpdateDraftVersionReplacesTheExistingDraft(t *testing.T) {
+	store := &draftStore{}
+	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
+	service := NewService(store, catalog, nil)
+	updated, err := service.UpdateDraftVersion(context.Background(), "actor", CreateVersionInput{SkillID: "skill", VersionID: "draft", ReleaseNote: "补充边界", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
+	if err != nil || !store.called || updated.ID != "draft" || store.input.ReleaseNote != "补充边界" || len(store.input.Files) != 1 {
+		t.Fatalf("UpdateDraftVersion() = %#v, %v; store=%#v", updated, err, store)
+	}
+}
+
+func TestUpdateSkillNormalizesPlatformMetadata(t *testing.T) {
+	store := &patchStore{}
+	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
+	service := NewService(store, catalog, nil)
+	identifier, category, status := " demo-skill ", " diagnosis ", " active "
+	tags := []string{" database ", "database", "", "incident "}
+	updated, err := service.Update(context.Background(), "skill", SkillPatch{Identifier: &identifier, Category: &category, Tags: &tags, Status: &status})
+	if err != nil || updated.Identifier != "demo-skill" || updated.Category != "diagnosis" || updated.Status != "active" || len(updated.Tags) != 2 || store.patch.Identifier == nil || *store.patch.Identifier != "demo-skill" {
+		t.Fatalf("Update() = %#v, %v; patch=%#v", updated, err, store.patch)
 	}
 }

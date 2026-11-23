@@ -12,7 +12,8 @@
     type Application,
     type ExpertCatalogItem,
     type ExpertGroupCatalogItem,
-    type Resource
+    type Resource,
+    type SkillCatalogItem
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
 
@@ -21,6 +22,7 @@
   let applicationTargets: Application[] = [];
   export let experts: ExpertCatalogItem[] = [];
   export let expertGroups: ExpertGroupCatalogItem[] = [];
+  export let skills: SkillCatalogItem[] = [];
   export let scopeName: (id: string) => string;
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
@@ -35,6 +37,7 @@
   let targetApplicationIds: string[] = [];
   let expertId = '';
   let expertGroupId = '';
+  let skillId = '';
   let targetLabels = '{}';
   let timeoutSeconds = 120;
   let retries = 1;
@@ -56,6 +59,13 @@
       value: group.id,
       label: group.name,
       description: scopeName(group.scope_id)
+    }));
+  $: skillOptions = skills
+    .filter((item) => item.default_version_id)
+    .map((item) => ({
+      value: item.id,
+      label: item.name,
+      description: item.description
     }));
 
   $: if (scopeId && scopeId !== loadedScopeId) {
@@ -140,6 +150,7 @@
         target_labels: JSON.parse(targetLabels),
         expert_id: expertId || undefined,
         expert_group_id: expertGroupId || undefined,
+        skill_id: skillId || undefined,
         timeout_seconds: timeoutSeconds,
         retries,
         max_concurrent: maxConcurrent,
@@ -268,6 +279,14 @@
           options={expertOptions}
           placeholder="使用内置巡检解释 Expert"
           ariaLabel="解释 Expert"
+        /></FormField
+      >
+      <FormField label="巡检技能（可选）" asLabel={false}
+        ><DropdownSelect
+          bind:value={skillId}
+          options={skillOptions}
+          placeholder="使用已发布技能补充巡检范围"
+          ariaLabel="巡检技能"
         /></FormField
       >
       <FormField label="解释 Expert 组（可选）" asLabel={false}

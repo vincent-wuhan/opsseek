@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"opsseek/backend/authorization"
 	"opsseek/backend/diagnosis"
 	"opsseek/backend/identity"
 )
@@ -19,18 +21,73 @@ var testDiagnosisHTTPUser = identity.User{ID: "user-1"}
 func TestDiagnosisStartPassesActorAndPayload(t *testing.T) {
 	service := &stubDiagnosisService{}
 	handler := diagnosisHandler{service: service}
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/diagnosis-sessions", strings.NewReader(`{"scope_id":"scope-1","question":"why","target_resource_ids":["resource-1"],"scope_shared":true}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/diagnosis-sessions", strings.NewReader(`{"scope_id":"scope-1","question":"why","target_resource_ids":["resource-1"],"skill_id":"skill-1","skill_version_id":"version-2","scope_shared":true}`))
 	request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser))
 	response := httptest.NewRecorder()
 
 	handler.start(response, request)
 
-	if response.Code != http.StatusCreated || service.start.ActorUserID != testDiagnosisHTTPUser.ID || service.start.ScopeID != "scope-1" || len(service.start.TargetResourceIDs) != 1 || !service.start.ScopeShared {
+	if response.Code != http.StatusCreated || service.start.ActorUserID != testDiagnosisHTTPUser.ID || service.start.ScopeID != "scope-1" || service.start.SkillID != "skill-1" || service.start.SkillVersionID != "version-2" || len(service.start.TargetResourceIDs) != 1 || !service.start.ScopeShared {
 		t.Fatalf("status=%d input=%#v body=%s", response.Code, service.start, response.Body.String())
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil || payload["id"] != "session-1" || payload["scope_id"] != "scope-1" {
 		t.Fatalf("diagnosis session JSON payload = %#v, err=%v", payload, err)
+	}
+}
+
+type selectiveUseAuthorization struct {
+	allowed map[authorization.Permission]bool
+}
+
+func (s selectiveUseAuthorization) ScopeFilter(_ context.Context, _ authorization.Subject, permission authorization.Permission) (authorization.ScopeFilter, error) {
+	if s.allowed[permission] {
+		return authorization.ScopeFilter{Permission: permission, ScopeIDs: []string{"scope-1"}}, nil
+	}
+	return authorization.ScopeFilter{Permission: permission}, nil
+}
+
+func (s selectiveUseAuthorization) ResourceFilter(_ context.Context, _ authorization.Subject, permission authorization.Permission) (authorization.ResourceFilter, error) {
+	return authorization.ResourceFilter{Permission: permission}, nil
+}
+
+func TestDiagnosisRejectsExplicitSelectionWithoutUsePermission(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{name: "skill", body: `{"scope_id":"scope-1","question":"why","skill_id":"skill-1"}`},
+		{name: "expert", body: `{"scope_id":"scope-1","question":"why","expert_id":"expert-1"}`},
+		{name: "expert group", body: `{"scope_id":"scope-1","question":"why","expert_group_id":"group-1"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service := &stubDiagnosisService{}
+			handler := diagnosisHandler{service: service, authorization: selectiveUseAuthorization{allowed: map[authorization.Permission]bool{}}}
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/diagnosis-sessions", strings.NewReader(test.body))
+			request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser))
+			response := httptest.NewRecorder()
+
+			handler.start(response, request)
+
+			if response.Code != http.StatusForbidden || service.start.Question != "" {
+				t.Fatalf("response=%d input=%+v body=%s", response.Code, service.start, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestDiagnosisFollowUpRejectsExplicitSkillWithoutUsePermission(t *testing.T) {
+	service := &stubDiagnosisService{snapshot: diagnosis.Snapshot{Session: diagnosis.Session{ScopeID: "scope-1"}}}
+	handler := diagnosisHandler{service: service, authorization: selectiveUseAuthorization{allowed: map[authorization.Permission]bool{}}}
+	request := routeRequest(http.MethodPost, "/api/v1/diagnosis-sessions/session-1/messages", "session-1")
+	request.Body = io.NopCloser(strings.NewReader(`{"content":"continue","skill_id":"skill-1"}`))
+	request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser))
+	response := httptest.NewRecorder()
+
+	handler.ask(response, request)
+
+	if response.Code != http.StatusForbidden || service.askCalls != 0 {
+		t.Fatalf("response=%d askCalls=%d body=%s", response.Code, service.askCalls, response.Body.String())
 	}
 }
 
@@ -72,18 +129,20 @@ func routeRequest(method, path, sessionID string) *http.Request {
 }
 
 type stubDiagnosisService struct {
-	start  diagnosis.StartInput
-	events []diagnosis.Event
-	after  int64
-	cancel context.CancelFunc
+	start    diagnosis.StartInput
+	snapshot diagnosis.Snapshot
+	events   []diagnosis.Event
+	after    int64
+	cancel   context.CancelFunc
+	askCalls int
 }
 
 func (s *stubDiagnosisService) Start(_ context.Context, input diagnosis.StartInput) (diagnosis.Session, error) {
 	s.start = input
 	return diagnosis.Session{ID: "session-1", ScopeID: input.ScopeID, Status: diagnosis.StatusQueued}, nil
 }
-func (*stubDiagnosisService) Get(context.Context, string) (diagnosis.Snapshot, error) {
-	return diagnosis.Snapshot{}, nil
+func (s *stubDiagnosisService) Get(context.Context, string) (diagnosis.Snapshot, error) {
+	return s.snapshot, nil
 }
 func (*stubDiagnosisService) List(context.Context, string, int) ([]diagnosis.Session, error) {
 	return nil, nil
@@ -91,7 +150,8 @@ func (*stubDiagnosisService) List(context.Context, string, int) ([]diagnosis.Ses
 func (*stubDiagnosisService) AddTarget(context.Context, string, string) (diagnosis.Target, error) {
 	return diagnosis.Target{}, nil
 }
-func (*stubDiagnosisService) Ask(context.Context, string, string) (diagnosis.Message, error) {
+func (s *stubDiagnosisService) Ask(context.Context, string, string) (diagnosis.Message, error) {
+	s.askCalls++
 	return diagnosis.Message{}, nil
 }
 func (s *stubDiagnosisService) EventsAfter(_ context.Context, _ string, after int64, limit int) ([]diagnosis.Event, error) {

@@ -14,7 +14,7 @@ func (s *expertCatalog) ListExpertGroups(ctx context.Context, scopeID string) ([
 	rows, err := s.pool.Query(ctx, `SELECT g.id::text,g.scope_id::text,g.source,g.identifier,g.name,g.description,g.tags,COALESCE(v.config,g.config),g.status
  FROM expert_groups g LEFT JOIN LATERAL (
    SELECT config FROM expert_group_versions WHERE group_id=g.id AND status='published' ORDER BY version DESC LIMIT 1
- ) v ON true WHERE g.scope_id=$1::uuid AND g.deleted_at IS NULL ORDER BY g.name`, scopeID)
+ ) v ON true WHERE g.deleted_at IS NULL AND resource_scope_contains(g.scope_id,$1::uuid) ORDER BY g.name`, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("list expert groups: %w", err)
 	}
@@ -159,6 +159,13 @@ func (s *expertCatalog) PublishExpertGroupVersion(ctx context.Context, groupID, 
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, groupID); err != nil {
 		return ExpertGroupVersion{}, err
+	}
+	var members int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM expert_group_members WHERE group_version_id=$1::uuid`, versionID).Scan(&members); err != nil {
+		return ExpertGroupVersion{}, mapStoreError(err)
+	}
+	if members == 0 {
+		return ExpertGroupVersion{}, invalid("Expert group version must contain at least one member")
 	}
 	if tag, err := tx.Exec(ctx, `UPDATE expert_group_versions SET status='published',published_at=now() WHERE id=$1::uuid AND group_id=$2::uuid AND status IN ('draft','disabled')`, versionID, groupID); err != nil {
 		return ExpertGroupVersion{}, mapStoreError(err)

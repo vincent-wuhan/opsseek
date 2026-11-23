@@ -51,10 +51,12 @@ type skillService interface {
 	Export(context.Context, string) (string, []byte, error)
 	Copy(context.Context, string, string, string, string) (skill.Version, error)
 	Delete(context.Context, string) error
+	Update(context.Context, string, skill.SkillPatch) (skill.Skill, error)
 	ListSkills(context.Context, string) ([]skill.Skill, error)
 	CreateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
+	UpdateDraftVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	ListVersions(context.Context, string) ([]skill.Version, error)
-	Publish(context.Context, string, string) (skill.Version, error)
+	Publish(context.Context, string, string, string) (skill.Version, error)
 	Disable(context.Context, string, string) (skill.Version, error)
 	SetDefault(context.Context, string, string, string, string) (skill.Default, error)
 	Resolve(context.Context, string, string, string) (skill.Version, error)
@@ -118,7 +120,18 @@ type updateProviderRequest struct {
 	APIKey  *string             `json:"api_key"`
 }
 type createSkillVersionRequest struct {
-	Files []skill.FileInput `json:"files"`
+	Files           []skill.FileInput `json:"files"`
+	SourceVersionID string            `json:"source_version_id,omitempty"`
+	ReleaseNote     string            `json:"release_note,omitempty"`
+}
+type publishSkillVersionRequest struct {
+	ReleaseNote string `json:"release_note,omitempty"`
+}
+type updateSkillRequest struct {
+	Identifier *string   `json:"identifier"`
+	Category   *string   `json:"category"`
+	Tags       *[]string `json:"tags"`
+	Status     *string   `json:"status"`
 }
 type setSkillDefaultRequest struct {
 	ScopeID        string `json:"scope_id"`
@@ -224,6 +237,7 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		router.With(guard(authorization.SkillRead)).Get("/skill-versions/{versionID}/export", h.exportSkill)
 		router.With(guard(authorization.SkillRead)).Post("/skill-versions/{versionID}/copy", h.copySkill)
 		router.With(guard(authorization.SkillManage)).Delete("/skills/{skillID}", h.deleteSkill)
+		router.With(guard(authorization.SkillManage)).Patch("/skills/{skillID}", h.updateSkill)
 		router.With(guard(authorization.SkillRead)).Get("/skills", func(w http.ResponseWriter, r *http.Request) {
 			items, err := skills.ListSkills(r.Context(), r.URL.Query().Get("scope_id"))
 			if err != nil {
@@ -254,6 +268,7 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 	}
 	if skills != nil {
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions", h.createVersion)
+		router.With(guard(authorization.SkillManage)).Put("/skills/{skillID}/versions/{versionID}", h.updateDraftVersion)
 		router.With(guard(authorization.SkillRead)).Get("/skills/{skillID}/versions", h.listVersions)
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions/{versionID}/publish", h.publishVersion)
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions/{versionID}/disable", h.disableVersion)
@@ -533,13 +548,39 @@ func (h aiHandler) createVersion(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequestLimit(w, r, &body, skill.MaxExpandedBytes*4/3+(1<<20)) {
 		return
 	}
-	item, err := h.skills.CreateVersion(r.Context(), currentUser(r).ID, skill.CreateVersionInput{SkillID: chi.URLParam(r, "skillID"), Files: body.Files})
+	item, err := h.skills.CreateVersion(r.Context(), currentUser(r).ID, skill.CreateVersionInput{SkillID: chi.URLParam(r, "skillID"), SourceVersionID: body.SourceVersionID, ReleaseNote: body.ReleaseNote, Files: body.Files})
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
 	h.record(r, "skill.version.create", "skill_version", item.ID, "")
 	writeJSON(w, http.StatusCreated, item)
+}
+func (h aiHandler) updateSkill(w http.ResponseWriter, r *http.Request) {
+	var body updateSkillRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := h.skills.Update(r.Context(), chi.URLParam(r, "skillID"), skill.SkillPatch{Identifier: body.Identifier, Category: body.Category, Tags: body.Tags, Status: body.Status})
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	h.record(r, "skill.update", "skill", item.ID, item.ScopeID)
+	writeJSON(w, http.StatusOK, item)
+}
+func (h aiHandler) updateDraftVersion(w http.ResponseWriter, r *http.Request) {
+	var body createSkillVersionRequest
+	if !decodeRequestLimit(w, r, &body, skill.MaxExpandedBytes*4/3+(1<<20)) {
+		return
+	}
+	item, err := h.skills.UpdateDraftVersion(r.Context(), currentUser(r).ID, skill.CreateVersionInput{SkillID: chi.URLParam(r, "skillID"), VersionID: chi.URLParam(r, "versionID"), SourceVersionID: body.SourceVersionID, ReleaseNote: body.ReleaseNote, Files: body.Files})
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	h.record(r, "skill.version.update", "skill_version", item.ID, "")
+	writeJSON(w, http.StatusOK, item)
 }
 func (h aiHandler) listVersions(w http.ResponseWriter, r *http.Request) {
 	items, err := h.skills.ListVersions(r.Context(), chi.URLParam(r, "skillID"))
@@ -550,7 +591,11 @@ func (h aiHandler) listVersions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 func (h aiHandler) publishVersion(w http.ResponseWriter, r *http.Request) {
-	item, err := h.skills.Publish(r.Context(), chi.URLParam(r, "skillID"), chi.URLParam(r, "versionID"))
+	var body publishSkillVersionRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := h.skills.Publish(r.Context(), chi.URLParam(r, "skillID"), chi.URLParam(r, "versionID"), body.ReleaseNote)
 	if err != nil {
 		writeAIError(w, r, err)
 		return

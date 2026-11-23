@@ -235,11 +235,131 @@ func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 	if !strings.Contains(captured.Instruction, "当前选择了应用") || !strings.Contains(captured.Instruction, "application_context") {
 		t.Fatalf("relationship-focused instruction missing: %q", captured.Instruction)
 	}
+	if len(captured.AutomaticSkills) != 1 || captured.AutomaticSkills[0].Identifier != "application-diagnosis" {
+		t.Fatalf("application context must route the standard built-in skill: %#v", captured.AutomaticSkills)
+	}
 	if captured.Context.ResourceBindings["db-1"]["database"] != "orders" {
 		t.Fatalf("resource bindings = %#v, want server-side database target", captured.Context.ResourceBindings)
 	}
 	if len(captured.LocatorHints["db-1"]) != 0 {
 		t.Fatalf("database connection fields must not be injected as model operation arguments: %#v", captured.LocatorHints)
+	}
+}
+
+func TestOrchestratorRoutesRepositoryTargetAsAutomaticSkill(t *testing.T) {
+	store := newRecordingStore()
+	store.targets = []Target{{SessionID: store.session.ID, ResourceID: "repo-1"}}
+	var captured engine.Request
+	orchestrator := NewOrchestrator(&Service{store: store, resources: fakeResources{items: map[string]resource.Resource{"repo-1": {ID: "repo-1", ScopeID: "scope-1", Kind: "Repository"}}}}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		captured = request
+		return engine.Result{Output: "仓库已检查。"}, nil
+	}}, time.Second)
+	orchestrator.run(context.Background(), store.session.ID)
+	if len(captured.AutomaticSkills) != 1 || captured.AutomaticSkills[0].Identifier != "repository-diagnosis" {
+		t.Fatalf("repository target must route the standard built-in skill: %#v", captured.AutomaticSkills)
+	}
+}
+
+func TestAutomaticDiagnosisSkillsPreserveContextOrder(t *testing.T) {
+	items := automaticDiagnosisSkills(true, true)
+	if len(items) != 2 || items[0].Identifier != "application-diagnosis" || items[1].Identifier != "repository-diagnosis" {
+		t.Fatalf("automatic skill routing = %#v", items)
+	}
+}
+
+func TestOrchestratorPinsResolvedUserSkillVersion(t *testing.T) {
+	store := newRecordingStore()
+	store.messages[0].SkillID = "skill-a"
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		if request.SkillID != "skill-a" || request.SkillVersionID != "" {
+			t.Fatalf("unresolved user skill request = %#v", request)
+		}
+		if err := request.EventSink(engine.Event{Type: "execution.skill.activated", Payload: map[string]any{"source": "user", "skill_id": "skill-a", "skill_version_id": "version-a"}}); err != nil {
+			return engine.Result{}, err
+		}
+		return engine.Result{Output: "已完成。"}, nil
+	}}, time.Second)
+	orchestrator.run(context.Background(), store.session.ID)
+
+	if message := store.messages[0]; message.SkillID != "skill-a" || message.SkillVersionID != "version-a" {
+		t.Fatalf("resolved skill version was not pinned: %#v", message)
+	}
+}
+
+func TestOrchestratorReusesPinnedSkillForFollowUp(t *testing.T) {
+	store := newRecordingStore()
+	store.messages = []Message{
+		{ID: "message-1", SessionID: store.session.ID, Role: "user", Content: "先检查", SkillID: "skill-a", SkillVersionID: "version-a"},
+		{ID: "message-2", SessionID: store.session.ID, Role: "assistant", Content: "已检查"},
+		{ID: "message-3", SessionID: store.session.ID, Role: "user", Content: "继续分析"},
+	}
+	var captured engine.Request
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		captured = request
+		return engine.Result{Output: "继续完成。"}, nil
+	}}, time.Second)
+	orchestrator.run(context.Background(), store.session.ID)
+
+	if captured.SkillID != "skill-a" || captured.SkillVersionID != "version-a" {
+		t.Fatalf("follow-up must reuse pinned skill: %#v", captured)
+	}
+}
+
+func TestOrchestratorDoesNotReuseOldVersionForNewUserSkill(t *testing.T) {
+	store := newRecordingStore()
+	store.messages = []Message{
+		{ID: "message-1", SessionID: store.session.ID, Role: "user", Content: "先检查", SkillID: "skill-a", SkillVersionID: "version-a"},
+		{ID: "message-2", SessionID: store.session.ID, Role: "assistant", Content: "已检查"},
+		{ID: "message-3", SessionID: store.session.ID, Role: "user", Content: "改用新技能", SkillID: "skill-b"},
+	}
+	var captured engine.Request
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		captured = request
+		if err := request.EventSink(engine.Event{Type: "execution.skill.activated", Payload: map[string]any{"source": "user", "skill_id": "skill-b", "skill_version_id": "version-b"}}); err != nil {
+			return engine.Result{}, err
+		}
+		return engine.Result{Output: "改用新技能完成。"}, nil
+	}}, time.Second)
+	orchestrator.run(context.Background(), store.session.ID)
+
+	if captured.SkillID != "skill-b" || captured.SkillVersionID != "" {
+		t.Fatalf("new user skill must not inherit the old version: %#v", captured)
+	}
+	if message := store.messages[2]; message.SkillID != "skill-b" || message.SkillVersionID != "version-b" {
+		t.Fatalf("new skill version was not pinned: %#v", message)
+	}
+}
+
+func TestOrchestratorDoesNotPinAutomaticSkillToUserMessage(t *testing.T) {
+	store := newRecordingStore()
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		if err := request.EventSink(engine.Event{Type: "execution.skill.activated", Payload: map[string]any{"source": "context", "skill_id": "application-diagnosis", "skill_version_id": "version-context"}}); err != nil {
+			return engine.Result{}, err
+		}
+		return engine.Result{Output: "已完成。"}, nil
+	}}, time.Second)
+	orchestrator.run(context.Background(), store.session.ID)
+
+	if message := store.messages[0]; message.SkillID != "" || message.SkillVersionID != "" {
+		t.Fatalf("automatic skill must not be persisted as a user choice: %#v", message)
+	}
+}
+
+func TestOrchestratorDoesNotInjectDefaultProjectExpert(t *testing.T) {
+	store := newRecordingStore()
+	store.session.ApplicationID = "app-primary"
+	store.session.ApplicationContext = json.RawMessage(`{"applications":[{"application":{"name":"Orders"}}]}`)
+	var captured engine.Request
+	orchestrator := NewOrchestrator(&Service{store: store, applications: scopeToolApplications{}}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		captured = request
+		return engine.Result{Output: "已完成。"}, nil
+	}}, time.Second)
+	orchestrator.run(context.Background(), store.session.ID)
+	if captured.ExpertID != "" || captured.ExpertGroupID != "" {
+		t.Fatalf("default project expert must not be injected: expert=%q group=%q", captured.ExpertID, captured.ExpertGroupID)
+	}
+	if len(captured.AutomaticSkills) != 1 || captured.AutomaticSkills[0].Identifier != "application-diagnosis" {
+		t.Fatalf("application context must retain the platform skill route: %#v", captured.AutomaticSkills)
 	}
 }
 
@@ -699,10 +819,31 @@ func (s *recordingStore) Messages(context.Context, string, int) ([]Message, erro
 func (s *recordingStore) AppendMessage(_ context.Context, sessionID string, input AppendMessageInput) (Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	message := Message{ID: fmt.Sprintf("message-%d", len(s.messages)+1), SessionID: sessionID, Role: input.Role, Content: input.Content, CreatedAt: time.Now()}
+	message := Message{ID: fmt.Sprintf("message-%d", len(s.messages)+1), SessionID: sessionID, Role: input.Role, Content: input.Content, SkillID: input.SkillID, SkillVersionID: input.SkillVersionID, ExpertID: input.ExpertID, ExpertGroupID: input.ExpertGroupID, CreatedAt: time.Now()}
 	s.messages = append(s.messages, message)
 	s.log = append(s.log, "message:"+input.Role)
 	return message, nil
+}
+func (s *recordingStore) PinMessageSkillVersion(_ context.Context, sessionID, messageID, skillID, skillVersionID string) (Message, error) {
+	return s.PinMessageExecutionVersions(context.Background(), sessionID, messageID, AppendMessageInput{SkillID: skillID, SkillVersionID: skillVersionID})
+}
+func (s *recordingStore) PinMessageExecutionVersions(_ context.Context, sessionID, messageID string, input AppendMessageInput) (Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := range s.messages {
+		message := &s.messages[index]
+		if message.ID == messageID && message.SessionID == sessionID && message.Role == "user" {
+			message.SkillID, message.SkillVersionID = input.SkillID, input.SkillVersionID
+			message.ExpertID, message.ExpertVersionID = input.ExpertID, input.ExpertVersionID
+			message.ExpertGroupID, message.ExpertGroupVersionID = input.ExpertGroupID, input.ExpertGroupVersionID
+			return *message, nil
+		}
+	}
+	return Message{}, ErrNotFound
+}
+func (s *recordingStore) PinSessionSkillSnapshot(_ context.Context, _ string, versions map[string]string) (Session, error) {
+	s.session.SkillSnapshot = mustJSON(versions)
+	return s.session, nil
 }
 func (s *recordingStore) CreatePlan(_ context.Context, sessionID, summary string, steps []PlanStep) (Plan, error) {
 	s.mu.Lock()

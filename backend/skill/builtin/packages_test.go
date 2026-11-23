@@ -2,9 +2,8 @@ package builtin
 
 import (
 	"slices"
+	"strings"
 	"testing"
-
-	"opsseek/backend/skill"
 )
 
 func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
@@ -17,6 +16,14 @@ func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
 		if pkg.HasErrors() || pkg.Document.Body == "" {
 			t.Fatalf("invalid built-in package %s: %#v", pkg.Root, pkg.Issues)
 		}
+		if len(pkg.Files) != 1 || pkg.Files[0].Path != "SKILL.md" {
+			t.Errorf("%s must contain only SKILL.md, got %#v", pkg.Document.FrontMatter.Name, pkg.Files)
+		}
+		for _, heading := range []string{"适用范围", "调查路径", "工具协同", "证据边界", "巡检要点", "报告口径"} {
+			if !strings.Contains(pkg.Document.Body, "\n## "+heading+"\n") {
+				t.Errorf("%s must document %s", pkg.Document.FrontMatter.Name, heading)
+			}
+		}
 		got = append(got, pkg.Document.FrontMatter.Name)
 	}
 	slices.Sort(got)
@@ -25,14 +32,5 @@ func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("built-in skills mismatch\n got: %v\nwant: %v", got, want)
-	}
-	for _, pkg := range packages {
-		switch pkg.Document.FrontMatter.Name {
-		case "application-diagnosis", "mcpserver-diagnosis", "artifact-diagnosis", "knowledgebase-diagnosis", "tongrds-diagnosis", "nginx-diagnosis", "tong-http-server-diagnosis", "tempo-diagnosis", "jaeger-diagnosis", "skywalking-diagnosis", "alertmanager-diagnosis":
-			continue
-		}
-		if !slices.ContainsFunc(pkg.Files, func(file skill.PackageFile) bool { return file.Path == "references/tools.md" }) {
-			t.Errorf("%s is missing generated tool reference", pkg.Document.FrontMatter.Name)
-		}
 	}
 }

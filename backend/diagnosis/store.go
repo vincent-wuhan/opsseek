@@ -26,6 +26,9 @@ type Store interface {
 	RemoveTarget(context.Context, string, string) error
 	Messages(context.Context, string, int) ([]Message, error)
 	AppendMessage(context.Context, string, AppendMessageInput) (Message, error)
+	PinMessageSkillVersion(context.Context, string, string, string, string) (Message, error)
+	PinMessageExecutionVersions(context.Context, string, string, AppendMessageInput) (Message, error)
+	PinSessionSkillSnapshot(context.Context, string, map[string]string) (Session, error)
 	CreatePlan(context.Context, string, string, []PlanStep) (Plan, error)
 	Plan(context.Context, string) (Plan, error)
 	UpdateStep(context.Context, string, string, string) (PlanStep, error)
@@ -101,7 +104,7 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 			return Session{}, mapStoreError(err)
 		}
 	}
-	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, ExpertID: input.ExpertID, Links: input.Links, Attachments: input.Attachments})
+	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, SkillVersionID: input.SkillVersionID, ExpertID: input.ExpertID, ExpertVersionID: input.ExpertVersionID, ExpertGroupID: input.ExpertGroupID, ExpertGroupVersionID: input.ExpertGroupVersionID, Links: input.Links, Attachments: input.Attachments})
 	if err != nil {
 		return Session{}, fmt.Errorf("encode diagnosis message metadata: %w", err)
 	}
@@ -234,9 +237,55 @@ func (s *store) AppendMessage(ctx context.Context, sessionID string, input Appen
 	return item, nil
 }
 
+// PinMessageSkillVersion records the exact published version that the engine
+// resolved for a user-selected skill. Published versions are immutable, so a
+// later follow-up can safely reuse this version even if the skill default moves.
+func (s *store) PinMessageSkillVersion(ctx context.Context, sessionID, messageID, skillID, skillVersionID string) (Message, error) {
+	return s.PinMessageExecutionVersions(ctx, sessionID, messageID, AppendMessageInput{SkillID: skillID, SkillVersionID: skillVersionID})
+}
+
+func (s *store) PinMessageExecutionVersions(ctx context.Context, sessionID, messageID string, input AppendMessageInput) (Message, error) {
+	var item Message
+	var metadata []byte
+	err := s.pool.QueryRow(ctx, `UPDATE diagnosis_messages
+SET metadata = jsonb_set(
+    jsonb_set(
+      jsonb_set(
+        jsonb_set(
+          jsonb_set(
+            jsonb_set(metadata, '{skill_id}', to_jsonb($3::text), true),
+            '{skill_version_id}', to_jsonb($4::text), true
+          ),
+          '{expert_id}', to_jsonb($5::text), true
+        ),
+        '{expert_version_id}', to_jsonb($6::text), true
+      ),
+      '{expert_group_id}', to_jsonb($7::text), true
+    ),
+    '{expert_group_version_id}', to_jsonb($8::text), true
+)
+WHERE id = $2::uuid AND session_id = $1::uuid AND role = 'user'
+RETURNING id::text, session_id::text, role, content, metadata, created_at`, sessionID, messageID, input.SkillID, input.SkillVersionID, input.ExpertID, input.ExpertVersionID, input.ExpertGroupID, input.ExpertGroupVersionID).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt)
+	if err != nil {
+		return Message{}, mapStoreError(err)
+	}
+	if err := json.Unmarshal(metadata, &item); err != nil {
+		return Message{}, fmt.Errorf("decode diagnosis message metadata: %w", err)
+	}
+	return item, nil
+}
+
+func (s *store) PinSessionSkillSnapshot(ctx context.Context, sessionID string, versions map[string]string) (Session, error) {
+	encoded, err := json.Marshal(versions)
+	if err != nil {
+		return Session{}, fmt.Errorf("encode diagnosis skill snapshot: %w", err)
+	}
+	return scanSession(s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions SET skill_snapshot=$2::jsonb,updated_at=now() WHERE id=$1::uuid RETURNING `+sessionFields, sessionID, encoded))
+}
+
 func marshalMessageMetadata(input AppendMessageInput) ([]byte, error) {
 	return json.Marshal(map[string]any{
-		"skill_id": input.SkillID, "expert_id": input.ExpertID, "expert_group_id": input.ExpertGroupID,
+		"skill_id": input.SkillID, "skill_version_id": input.SkillVersionID, "expert_id": input.ExpertID, "expert_version_id": input.ExpertVersionID, "expert_group_id": input.ExpertGroupID, "expert_group_version_id": input.ExpertGroupVersionID,
 		"links": input.Links, "attachments": input.Attachments,
 	})
 }
@@ -698,14 +747,14 @@ func (s *store) Plan(ctx context.Context, sessionID string) (Plan, error) {
 	return s.plan(ctx, sessionID)
 }
 
-const sessionFields = `id::text, scope_id::text, COALESCE(application_id::text, ''), application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration`
+const sessionFields = `id::text, scope_id::text, COALESCE(application_id::text, ''), application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, skill_snapshot, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration`
 const sessionSelect = `SELECT ` + sessionFields + ` FROM diagnosis_sessions`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanSession(row rowScanner) (Session, error) {
 	var item Session
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.SkillSnapshot, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Session{}, ErrNotFound
 		}

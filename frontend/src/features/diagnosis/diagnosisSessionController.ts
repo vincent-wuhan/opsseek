@@ -27,8 +27,11 @@ type DiagnosisSessionAPI = {
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
+    skill_version_id?: string;
     expert_id?: string;
+    expert_version_id?: string;
     expert_group_id?: string;
+    expert_group_version_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -47,8 +50,11 @@ type DiagnosisSessionAPI = {
     body: {
       content: string;
       skill_id?: string;
+      skill_version_id?: string;
       expert_id?: string;
+      expert_version_id?: string;
       expert_group_id?: string;
+      expert_group_version_id?: string;
       links?: string[];
       attachments?: DiagnosisAttachment[];
     }
@@ -305,7 +311,8 @@ export function createDiagnosisSessionController(
         options.onError(error, '诊断实时连接失败，请检查 API 服务和网络配置。');
         // EventSource cannot refresh an expired access cookie. A normal API
         // request can rotate it before the stream resumes from eventCursor.
-        if (reconnecting || sessionID !== options.getSelectedDiagnosisId()) return;
+        if (reconnecting || sessionID !== options.getSelectedDiagnosisId())
+          return;
         reconnecting = true;
         void refreshState(sessionID)
           .then((ok) => {
@@ -333,7 +340,8 @@ export function createDiagnosisSessionController(
   }
 
   async function refreshState(sessionID = options.getSelectedDiagnosisId()) {
-    if (!sessionID || sessionID !== options.getSelectedDiagnosisId()) return false;
+    if (!sessionID || sessionID !== options.getSelectedDiagnosisId())
+      return false;
     const currentRefreshToken = ++refreshToken;
     try {
       const snapshot = await options.api.diagnosisSession(sessionID);
@@ -423,7 +431,9 @@ export function createDiagnosisSessionController(
     }
   }
 
-  async function refresh(sessionID = options.getSelectedDiagnosisId()): Promise<void> {
+  async function refresh(
+    sessionID = options.getSelectedDiagnosisId()
+  ): Promise<void> {
     await refreshState(sessionID);
   }
 

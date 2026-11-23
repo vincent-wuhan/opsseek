@@ -54,26 +54,30 @@ type diagnosisCollaborationUpdater interface {
 }
 
 type diagnosisHandler struct {
-	service diagnosisService
-	auditor audit.Logger
+	service       diagnosisService
+	auditor       audit.Logger
+	authorization authorizationService
 }
 
 type startDiagnosisRequest struct {
-	Collaboration     int                    `json:"collaboration,omitempty"`
-	ScopeID           string                 `json:"scope_id"`
-	ApplicationID     string                 `json:"application_id,omitempty"`
-	ApplicationIDs    []string               `json:"application_ids,omitempty"`
-	Title             string                 `json:"title"`
-	Question          string                 `json:"question"`
-	TargetResourceIDs []string               `json:"target_resource_ids"`
-	ProviderID        string                 `json:"provider_id,omitempty"`
-	ModelName         string                 `json:"model_name,omitempty"`
-	SkillID           string                 `json:"skill_id,omitempty"`
-	ExpertID          string                 `json:"expert_id,omitempty"`
-	ExpertGroupID     string                 `json:"expert_group_id,omitempty"`
-	Links             []string               `json:"links,omitempty"`
-	Attachments       []diagnosis.Attachment `json:"attachments,omitempty"`
-	ScopeShared       bool                   `json:"scope_shared"`
+	Collaboration        int                    `json:"collaboration,omitempty"`
+	ScopeID              string                 `json:"scope_id"`
+	ApplicationID        string                 `json:"application_id,omitempty"`
+	ApplicationIDs       []string               `json:"application_ids,omitempty"`
+	Title                string                 `json:"title"`
+	Question             string                 `json:"question"`
+	TargetResourceIDs    []string               `json:"target_resource_ids"`
+	ProviderID           string                 `json:"provider_id,omitempty"`
+	ModelName            string                 `json:"model_name,omitempty"`
+	SkillID              string                 `json:"skill_id,omitempty"`
+	SkillVersionID       string                 `json:"skill_version_id,omitempty"`
+	ExpertID             string                 `json:"expert_id,omitempty"`
+	ExpertVersionID      string                 `json:"expert_version_id,omitempty"`
+	ExpertGroupID        string                 `json:"expert_group_id,omitempty"`
+	ExpertGroupVersionID string                 `json:"expert_group_version_id,omitempty"`
+	Links                []string               `json:"links,omitempty"`
+	Attachments          []diagnosis.Attachment `json:"attachments,omitempty"`
+	ScopeShared          bool                   `json:"scope_shared"`
 }
 
 type updateDiagnosisSharingRequest struct {
@@ -84,19 +88,26 @@ type addDiagnosisTargetRequest struct {
 	ResourceID string `json:"resource_id"`
 }
 type askDiagnosisRequest struct {
-	Content       string                 `json:"content"`
-	SkillID       string                 `json:"skill_id,omitempty"`
-	ExpertID      string                 `json:"expert_id,omitempty"`
-	ExpertGroupID string                 `json:"expert_group_id,omitempty"`
-	Links         []string               `json:"links,omitempty"`
-	Attachments   []diagnosis.Attachment `json:"attachments,omitempty"`
+	Content              string                 `json:"content"`
+	SkillID              string                 `json:"skill_id,omitempty"`
+	SkillVersionID       string                 `json:"skill_version_id,omitempty"`
+	ExpertID             string                 `json:"expert_id,omitempty"`
+	ExpertVersionID      string                 `json:"expert_version_id,omitempty"`
+	ExpertGroupID        string                 `json:"expert_group_id,omitempty"`
+	ExpertGroupVersionID string                 `json:"expert_group_version_id,omitempty"`
+	Links                []string               `json:"links,omitempty"`
+	Attachments          []diagnosis.Attachment `json:"attachments,omitempty"`
 }
 
-func registerDiagnosisRoutes(router chi.Router, service diagnosisService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+func registerDiagnosisRoutes(router chi.Router, service diagnosisService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler, authorizationServices ...authorizationService) {
 	if service == nil {
 		return
 	}
-	h := diagnosisHandler{service: service, auditor: auditor}
+	var access authorizationService
+	if len(authorizationServices) > 0 {
+		access = authorizationServices[0]
+	}
+	h := diagnosisHandler{service: service, auditor: auditor, authorization: access}
 	guard := func(permission authorization.Permission) func(http.Handler) http.Handler {
 		if requirePermission == nil {
 			return func(next http.Handler) http.Handler { return next }
@@ -189,7 +200,12 @@ func (h diagnosisHandler) start(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.Start(r.Context(), diagnosis.StartInput{Collaboration: body.Collaboration, ScopeID: body.ScopeID, ApplicationID: body.ApplicationID, ApplicationIDs: body.ApplicationIDs, ActorUserID: currentUser(r).ID, Title: body.Title, Question: body.Question, TargetResourceIDs: body.TargetResourceIDs, ProviderID: body.ProviderID, ModelName: body.ModelName, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, Links: body.Links, Attachments: body.Attachments, ScopeShared: body.ScopeShared})
+	if (body.SkillID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.SkillExecute)) ||
+		(body.ExpertID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertUse)) ||
+		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
+		return
+	}
+	item, err := h.service.Start(r.Context(), diagnosis.StartInput{Collaboration: body.Collaboration, ScopeID: body.ScopeID, ApplicationID: body.ApplicationID, ApplicationIDs: body.ApplicationIDs, ActorUserID: currentUser(r).ID, Title: body.Title, Question: body.Question, TargetResourceIDs: body.TargetResourceIDs, ProviderID: body.ProviderID, ModelName: body.ModelName, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments, ScopeShared: body.ScopeShared})
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
@@ -255,7 +271,19 @@ func (h diagnosisHandler) ask(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	input := diagnosis.AppendMessageInput{Content: body.Content, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, Links: body.Links, Attachments: body.Attachments}
+	if body.SkillID != "" || body.ExpertID != "" || body.ExpertGroupID != "" {
+		snapshot, err := h.service.Get(r.Context(), chi.URLParam(r, "sessionID"))
+		if err != nil {
+			writeDiagnosisError(w, r, err)
+			return
+		}
+		if (body.SkillID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.SkillExecute)) ||
+			(body.ExpertID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.ExpertUse)) ||
+			(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.ExpertGroupUse)) {
+			return
+		}
+	}
+	input := diagnosis.AppendMessageInput{Content: body.Content, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments}
 	var item diagnosis.Message
 	var err error
 	if asker, ok := h.service.(diagnosisMessageAsker); ok {

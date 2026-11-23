@@ -199,7 +199,7 @@ func run(logger *slog.Logger, cfg config.Config) error {
 	expertGroupCatalog := expert.NewExpertGroupCatalog(pool)
 	expertService := expert.NewService(expertVersions, expertCatalog)
 	expertResolver := expert.NewResolver(expertCatalog, expertVersions)
-	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, expertCatalog).WithApplications(applicationService).WithExpertGroups(expertGroupCatalog).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
+	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, expertCatalog).WithApplications(applicationService).WithExpertGroups(expertGroupCatalog).WithExecutionResolver(expertResolver).WithPlanResolver(skillService).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
 	mcpService := mcp.NewServiceWithSecurity(resourceService, mcp.NewStore(pool), cfg.MCPEnhancedSecurity)
 	connectorProvider := connectorService.EngineProvider()
 	mcpProvider := mcpService.EngineProvider()

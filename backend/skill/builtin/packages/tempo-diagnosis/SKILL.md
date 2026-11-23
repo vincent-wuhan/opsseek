@@ -1,6 +1,6 @@
 ---
 name: tempo-diagnosis
-description: Investigate Tempo tracing only through dynamically discovered and authorized trace tools or corroborating runtime and log evidence.
+description: 通过动态发现且已授权的 trace 工具，或可相互印证的运行时、日志和指标证据调查 Tempo 追踪，不虚构追踪查询能力。
 metadata:
   platform: opsseek
   resource-kind: Tempo
@@ -8,6 +8,28 @@ metadata:
 
 # Tempo 诊断
 
-当前没有 Tempo 专用链路查询适配器。仅当本轮发现并授权了相关 MCP 工具时，才根据其 Schema 查询 trace；否则只能使用关联日志、指标和运行时事实做交叉验证。
+Tempo 当前没有专用链路查询适配器。此技能用于约束 trace 调查的前提：只有本轮实际发现并授权的工具才可查询，其他情况下只能做有限的旁路证据关联。
 
-不能虚构 trace ID、服务名、标签或查询语法，也不能将日志时间相近直接表述为已追踪到调用链。要区分“未发现追踪工具”和“追踪查询无结果”。
+## 适用范围
+
+适用于服务调用、trace 可见性、延迟和错误关联问题。它不修改采样、保留策略或数据，也不编造 trace ID、service 标签、查询语言或 Tempo API。
+
+## 调查路径
+
+先确定应用、实例、时间窗口和已知关联标识。动态 trace 工具存在时，先阅读 Schema 和返回范围，再从已知服务、trace 或时间线索开始查询。缺少工具时，使用实际运行时状态、日志中的关联标识与 Prometheus 指标建立时间相关性，但不把它描述为完整追踪。
+
+## 工具协同
+
+动态工具产生的 trace/跨度事实应与同一对象和窗口的日志、指标对照；运行时工具确认实例与部署背景。每一步输入必须来自绑定或前一步结果，不能通过名称猜测或自行生成标识。
+
+## 证据边界
+
+日志时间接近、服务名相似或错误指标上升都不能单独证明调用链。无结果可能是采样、标签、时间窗口、权限或工具缺失；部分 trace 不代表调用链完整。
+
+## 巡检要点
+
+巡检可检查已发现 trace 能力、关键服务的可见性以及 trace 与日志/指标的交叉异常线索。无专用工具时，应明确不覆盖 trace 完整性、采样率和跨度属性。
+
+## 报告口径
+
+报告区分实际 trace 查询结果、旁路关联证据和无法验证项，标明服务、时间窗口、工具能力和采样/截断限制。

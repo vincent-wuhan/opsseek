@@ -135,6 +135,31 @@
   display: flex;
   padding: 0 8px;
 }
+.skill-editor-tabs {
+  margin-bottom: 12px;
+  border: 1px solid var(--theme-divider);
+}
+.skill-editor-form {
+  display: grid;
+  gap: 12px;
+}
+.skill-editor-file-actions,
+.skill-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.skill-config {
+  display: grid;
+  gap: 10px;
+}
+.skill-config p {
+  margin: 0;
+}
+.skill-editor-files {
+  margin-bottom: 12px;
+}
 .skill-detail-scroll {
   max-height: 580px;
   overflow: auto;

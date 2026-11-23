@@ -24,6 +24,12 @@ type Runtime struct {
 
 const maxConcurrentExecutions = 8
 
+const (
+	maxDiagnosisAutomaticSkills = 2
+	maxDiagnosisActiveSkills    = 6
+	maxDiagnosisSkillBytes      = 32 << 10
+)
+
 type activeExecution struct{ cancel context.CancelFunc }
 
 func New(runner Runner) *Runtime { return &Runtime{runner: runner} }
@@ -51,12 +57,28 @@ func (r *Runtime) ResolveExpert(ctx context.Context, scopeID, expertID string) (
 	return r.expertResolver.Resolve(ctx, scopeID, expertID)
 }
 
+func (r *Runtime) ResolveExpertVersion(ctx context.Context, scopeID, expertID, versionID string) (Expert, error) {
+	resolver, ok := r.expertResolver.(ExpertVersionResolver)
+	if !ok {
+		return Expert{}, errors.New("expert version resolver is unavailable")
+	}
+	return resolver.ResolveVersion(ctx, scopeID, expertID, versionID)
+}
+
 func (r *Runtime) ResolveExpertGroup(ctx context.Context, scopeID, groupID string) (ExpertGroup, error) {
 	resolver, ok := r.expertResolver.(ExpertGroupResolver)
 	if !ok {
 		return ExpertGroup{}, errors.New("expert group resolver is unavailable")
 	}
 	return resolver.ResolveGroup(ctx, scopeID, groupID)
+}
+
+func (r *Runtime) ResolveExpertGroupVersion(ctx context.Context, scopeID, groupID, versionID string) (ExpertGroup, error) {
+	resolver, ok := r.expertResolver.(ExpertGroupVersionResolver)
+	if !ok {
+		return ExpertGroup{}, errors.New("expert group version resolver is unavailable")
+	}
+	return resolver.ResolveGroupVersion(ctx, scopeID, groupID, versionID)
 }
 
 // WithPlanResolver attaches a side-effect-free source of execution plans.
@@ -68,6 +90,152 @@ func (r *Runtime) WithPlanResolver(resolver PlanResolver) *Runtime {
 }
 
 func (r *Runtime) Name() string { return "Engine" }
+
+type diagnosisSkillCandidate struct {
+	source         string
+	reason         string
+	identifier     string
+	skillID        string
+	skillVersionID string
+}
+
+type activatedDiagnosisSkill struct {
+	source string
+	plan   ExecutionPlan
+}
+
+func (r *Runtime) activateDiagnosisSkills(ctx context.Context, request *Request, sink EventSink) error {
+	candidates := make([]diagnosisSkillCandidate, 0, maxDiagnosisActiveSkills)
+	seenAutomatic := make(map[string]struct{}, len(request.AutomaticSkills))
+	for _, item := range request.AutomaticSkills {
+		identifier := strings.TrimSpace(item.Identifier)
+		versionID := strings.TrimSpace(item.VersionID)
+		if _, exists := seenAutomatic[identifier]; exists {
+			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "identifier": identifier, "reason": "duplicate context skill"}})
+			continue
+		}
+		if len(seenAutomatic) >= maxDiagnosisAutomaticSkills {
+			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "identifier": identifier, "reason": "automatic context skill budget exceeded"}})
+			continue
+		}
+		seenAutomatic[identifier] = struct{}{}
+		candidates = append(candidates, diagnosisSkillCandidate{source: "context", identifier: identifier, skillVersionID: versionID, reason: item.Reason})
+	}
+	if request.SkillID != "" || request.SkillVersionID != "" {
+		candidates = append(candidates, diagnosisSkillCandidate{source: "user", reason: "用户指定的技能", skillID: request.SkillID, skillVersionID: request.SkillVersionID})
+	}
+	if request.ResolvedExpert != nil {
+		for _, binding := range request.ResolvedExpert.SkillBindings {
+			candidates = append(candidates, diagnosisSkillCandidate{source: "expert", reason: "专家绑定的技能", skillID: binding.SkillID, skillVersionID: binding.SkillVersionID})
+		}
+	}
+	if request.ResolvedExpertGroup != nil {
+		for _, member := range request.ResolvedExpertGroup.Members {
+			for _, binding := range member.Expert.SkillBindings {
+				candidates = append(candidates, diagnosisSkillCandidate{source: "expert", reason: "专家组成员绑定的技能", skillID: binding.SkillID, skillVersionID: binding.SkillVersionID})
+			}
+		}
+	}
+	if len(candidates) > 0 && r.plans == nil {
+		return errors.New("execution plan resolver is unavailable")
+	}
+
+	activated := make([]activatedDiagnosisSkill, 0, len(candidates))
+	seenSkills := make(map[string]struct{}, len(candidates))
+	instructionBytes := 0
+	for _, candidate := range candidates {
+		if len(activated) >= maxDiagnosisActiveSkills {
+			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": candidate.source, "skill_id": candidate.skillID, "identifier": candidate.identifier, "reason": "active skill budget exceeded"}})
+			continue
+		}
+		var (
+			plan ExecutionPlan
+			err  error
+		)
+		if candidate.source == "context" {
+			resolver, ok := r.plans.(BuiltinPlanResolver)
+			if !ok {
+				return errors.New("built-in skill resolver is unavailable")
+			}
+			if candidate.skillVersionID == "" {
+				plan, err = resolver.ResolveBuiltinPlan(ctx, request.ScopeID, candidate.identifier)
+			} else if versionResolver, ok := r.plans.(BuiltinPlanVersionResolver); ok {
+				plan, err = versionResolver.ResolveBuiltinPlanVersion(ctx, request.ScopeID, candidate.identifier, candidate.skillVersionID)
+			} else {
+				return errors.New("built-in skill version resolver is unavailable")
+			}
+		} else {
+			plan, err = r.plans.ResolvePlan(ctx, request.ScopeID, candidate.skillID, candidate.skillVersionID)
+		}
+		if err != nil {
+			return fmt.Errorf("resolve %s skill: %w", candidate.source, err)
+		}
+		if strings.TrimSpace(plan.SourceSkillID) == "" || strings.TrimSpace(plan.Instruction) == "" {
+			return fmt.Errorf("%s skill plan is incomplete", candidate.source)
+		}
+		if _, exists := seenSkills[plan.SourceSkillID]; exists {
+			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "name": plan.Name, "reason": "higher-priority skill is already active"}})
+			continue
+		}
+		if instructionBytes+len(plan.Instruction) > maxDiagnosisSkillBytes {
+			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "name": plan.Name, "reason": "combined skill instruction budget exceeded"}})
+			continue
+		}
+		seenSkills[plan.SourceSkillID] = struct{}{}
+		instructionBytes += len(plan.Instruction)
+		activated = append(activated, activatedDiagnosisSkill{source: candidate.source, plan: plan})
+		if candidate.source == "user" {
+			request.InputSchema = plan.InputSchema
+			request.OutputSchema = plan.OutputSchema
+			request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
+		}
+		payload := map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "name": plan.Name, "reason": candidate.reason}
+		if candidate.identifier != "" {
+			payload["identifier"] = candidate.identifier
+		}
+		_ = sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: payload})
+	}
+
+	sections := []string{strings.TrimSpace(request.Instruction)}
+	for _, source := range []string{"context", "user"} {
+		for _, item := range activated {
+			if item.source == source {
+				sections = append(sections, "## "+diagnosisSkillSectionTitle(source, item.plan.Name)+"\n"+strings.TrimSpace(item.plan.Instruction))
+			}
+		}
+	}
+	if request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
+		sections = append(sections, "## 执行专家\n"+strings.TrimSpace(request.ResolvedExpert.Instruction))
+	}
+	if request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Instruction) != "" {
+		sections = append(sections, "## 执行专家组\n"+strings.TrimSpace(request.ResolvedExpertGroup.Instruction))
+	}
+	for _, item := range activated {
+		if item.source == "expert" {
+			sections = append(sections, "## "+diagnosisSkillSectionTitle(item.source, item.plan.Name)+"\n"+strings.TrimSpace(item.plan.Instruction))
+		}
+	}
+	request.Instruction = strings.TrimSpace(strings.Join(sections, "\n\n"))
+	return nil
+}
+
+func diagnosisSkillSectionTitle(source, name string) string {
+	label := map[string]string{"context": "平台上下文技能", "user": "用户选择的技能", "expert": "专家绑定技能"}[source]
+	if strings.TrimSpace(name) == "" {
+		return label
+	}
+	return label + "：" + strings.TrimSpace(name)
+}
+
+func joinInstructions(parts ...string) string {
+	sections := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			sections = append(sections, part)
+		}
+	}
+	return strings.Join(sections, "\n\n")
+}
 
 func (r *Runtime) Execute(parent context.Context, request Request) (Result, error) {
 	if err := request.Normalize(); err != nil {
@@ -188,7 +356,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 		return result, err
 	}
-	if request.SkillID != "" || request.SkillVersionID != "" {
+	if request.Purpose != PurposeDiagnosis && (request.SkillID != "" || request.SkillVersionID != "") {
 		if r.plans == nil {
 			return failedRuntimeResult(request, sink, "plan_unavailable", "execution plan resolver is unavailable")
 		}
@@ -209,7 +377,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
 		_ = sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "name": plan.Name, "tool_count": len(plan.Tools), "tool_hint_count": len(plan.ToolHints)}})
 	}
-	if request.ExpertID != "" {
+	if request.ExpertID != "" && request.ResolvedExpert == nil {
 		if r.expertResolver == nil {
 			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "expert_unavailable", ErrorMessage: "expert resolver is unavailable"}
 			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
@@ -233,17 +401,49 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 			return result, profileErr
 		}
 		request.ResolvedExpert = &profile
-		if profile.Instruction != "" && request.Instruction != "" {
-			request.Instruction = profile.Instruction + "\n\n" + request.Instruction
-		} else if profile.Instruction != "" {
-			request.Instruction = profile.Instruction
+	}
+	if request.ExpertGroupID != "" && request.ResolvedExpertGroup == nil {
+		resolver, ok := r.expertResolver.(ExpertGroupResolver)
+		if !ok {
+			return failedRuntimeResult(request, sink, "expert_group_unavailable", "expert group resolver is unavailable")
 		}
-		_ = sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"expert_id": profile.ExpertID, "name": profile.Name, "version": profile.Version, "capabilities": profile.Capabilities, "allowed_tool_count": len(profile.AllowedTools)}})
-		if len(profile.SkillBindings) > 0 {
+		var group ExpertGroup
+		var groupErr error
+		if request.ExpertGroupVersionID != "" {
+			versionResolver, ok := r.expertResolver.(ExpertGroupVersionResolver)
+			if !ok {
+				return failedRuntimeResult(request, sink, "expert_group_version_unavailable", "expert group version resolver is unavailable")
+			}
+			group, groupErr = versionResolver.ResolveGroupVersion(ctx, request.ScopeID, request.ExpertGroupID, request.ExpertGroupVersionID)
+		} else {
+			group, groupErr = resolver.ResolveGroup(ctx, request.ScopeID, request.ExpertGroupID)
+		}
+		if groupErr != nil {
+			return failedRuntimeError(request, sink, "expert_group_resolution", groupErr)
+		}
+		request.ResolvedExpertGroup = &group
+	}
+	if request.Purpose != PurposeDiagnosis && request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Instruction) != "" {
+		request.Instruction = joinInstructions(request.ResolvedExpertGroup.Instruction, request.Instruction)
+	}
+	if request.Purpose != PurposeDiagnosis && request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
+		request.Instruction = joinInstructions(request.ResolvedExpert.Instruction, request.Instruction)
+	}
+	if request.Purpose != PurposeDiagnosis {
+		bindings := []SkillBinding(nil)
+		if request.ResolvedExpert != nil {
+			bindings = append(bindings, request.ResolvedExpert.SkillBindings...)
+		}
+		if request.ResolvedExpertGroup != nil {
+			for _, member := range request.ResolvedExpertGroup.Members {
+				bindings = append(bindings, member.Expert.SkillBindings...)
+			}
+		}
+		if len(bindings) > 0 {
 			if r.plans == nil {
 				return failedRuntimeResult(request, sink, "skill_unavailable", "expert skill resolver is unavailable")
 			}
-			for _, binding := range profile.SkillBindings {
+			for _, binding := range bindings {
 				skillPlan, skillErr := r.plans.ResolvePlan(ctx, request.ScopeID, binding.SkillID, binding.SkillVersionID)
 				if skillErr != nil {
 					return failedRuntimeError(request, sink, "skill_resolution", skillErr)
@@ -251,34 +451,21 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 				if strings.TrimSpace(skillPlan.Instruction) == "" {
 					return failedRuntimeResult(request, sink, "skill_invalid", "expert skill instruction is empty")
 				}
-				request.Instruction += "\n\n" + skillPlan.Instruction
-				// allowed-tools in a portable SKILL.md is a requirement hint, not
-				// an authorization grant. Expert and Engine policy remain authoritative.
-				_ = sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{
-					"skill_id": skillPlan.SourceSkillID, "skill_version_id": skillPlan.SourceVersionID,
-					"name": skillPlan.Name,
-				}})
+				request.Instruction = joinInstructions(request.Instruction, skillPlan.Instruction)
+				_ = sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{"source": "expert", "skill_id": skillPlan.SourceSkillID, "skill_version_id": skillPlan.SourceVersionID, "name": skillPlan.Name}})
 			}
 		}
 	}
-	if request.ExpertGroupID != "" {
-		resolver, ok := r.expertResolver.(ExpertGroupResolver)
-		if !ok {
-			return failedRuntimeResult(request, sink, "expert_group_unavailable", "expert group resolver is unavailable")
+	if request.ResolvedExpert != nil {
+		_ = sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"expert_id": request.ResolvedExpert.ExpertID, "expert_version_id": request.ResolvedExpert.ExpertVersionID, "name": request.ResolvedExpert.Name, "version": request.ResolvedExpert.Version, "capabilities": request.ResolvedExpert.Capabilities, "allowed_tool_count": len(request.ResolvedExpert.AllowedTools)}})
+	}
+	if request.ResolvedExpertGroup != nil {
+		_ = sink(Event{Type: "expert_group.resolved", Status: StatusRunning, Payload: map[string]any{"expert_group_id": request.ResolvedExpertGroup.GroupID, "expert_group_version_id": request.ResolvedExpertGroup.ExpertGroupVersionID, "name": request.ResolvedExpertGroup.Name, "version": request.ResolvedExpertGroup.Version, "member_count": len(request.ResolvedExpertGroup.Members)}})
+	}
+	if request.Purpose == PurposeDiagnosis {
+		if err := r.activateDiagnosisSkills(ctx, &request, sink); err != nil {
+			return failedRuntimeError(request, sink, "skill_activation", err)
 		}
-		group, groupErr := resolver.ResolveGroup(ctx, request.ScopeID, request.ExpertGroupID)
-		if groupErr != nil {
-			return failedRuntimeError(request, sink, "expert_group_resolution", groupErr)
-		}
-		request.ResolvedExpertGroup = &group
-		if group.Instruction != "" {
-			if request.Instruction != "" {
-				request.Instruction = group.Instruction + "\n\n" + request.Instruction
-			} else {
-				request.Instruction = group.Instruction
-			}
-		}
-		_ = sink(Event{Type: "expert_group.resolved", Status: StatusRunning, Payload: map[string]any{"expert_group_id": group.GroupID, "name": group.Name, "version": group.Version, "member_count": len(group.Members)}})
 	}
 	if request.ResolvedExpert != nil && request.ResolvedExpert.ScopeMode == "selected" {
 		request.Context.ResourceIDs = intersectResourceIDs(request.Context.ResourceIDs, request.ResolvedExpert.ResolvedResourceIDs)

@@ -70,7 +70,7 @@ func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expe
 			WHERE expert_id = p.id AND status = 'published'
 			ORDER BY version DESC LIMIT 1
 		) published ON true
-		WHERE p.scope_id = $1::uuid AND p.deleted_at IS NULL
+		WHERE p.deleted_at IS NULL AND resource_scope_contains(p.scope_id,$1::uuid)
 		ORDER BY p.name`, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("list experts: %w", err)

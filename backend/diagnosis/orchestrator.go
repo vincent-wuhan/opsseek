@@ -13,7 +13,6 @@ import (
 
 	"opsseek/backend/application"
 	"opsseek/backend/engine"
-	"opsseek/backend/expert"
 )
 
 type Orchestrator struct {
@@ -116,6 +115,53 @@ func (o *Orchestrator) Cancel(ctx context.Context, sessionID string) error {
 		return err
 	}
 	return o.engine.Cancel(ctx, diagnosisExecutionID(session.ID))
+}
+
+func effectiveUserSkillSelection(messages []Message) (string, string) {
+	if len(messages) == 0 {
+		return "", ""
+	}
+	latest := messages[len(messages)-1]
+	skillID := strings.TrimSpace(latest.SkillID)
+	skillVersionID := strings.TrimSpace(latest.SkillVersionID)
+	if skillID == "" && skillVersionID == "" {
+		for index := len(messages) - 2; index >= 0; index-- {
+			message := messages[index]
+			if message.Role == "user" && strings.TrimSpace(message.SkillID) != "" {
+				return strings.TrimSpace(message.SkillID), strings.TrimSpace(message.SkillVersionID)
+			}
+		}
+		return "", ""
+	}
+	if skillID == "" || skillVersionID != "" {
+		return skillID, skillVersionID
+	}
+	for index := len(messages) - 2; index >= 0; index-- {
+		message := messages[index]
+		if message.Role == "user" && strings.TrimSpace(message.SkillID) == skillID && strings.TrimSpace(message.SkillVersionID) != "" {
+			return skillID, strings.TrimSpace(message.SkillVersionID)
+		}
+	}
+	return skillID, ""
+}
+
+func effectiveExpertSelection(messages []Message) (string, string, string, string) {
+	for index := len(messages) - 1; index >= 0; index-- {
+		message := messages[index]
+		if message.Role != "user" {
+			continue
+		}
+		if message.ExpertID != "" || message.ExpertGroupID != "" {
+			return message.ExpertID, message.ExpertVersionID, message.ExpertGroupID, message.ExpertGroupVersionID
+		}
+	}
+	return "", "", "", ""
+}
+
+func automaticSkillSnapshot(raw json.RawMessage) map[string]string {
+	versions := map[string]string{}
+	_ = json.Unmarshal(raw, &versions)
+	return versions
 }
 
 func (o *Orchestrator) hasRepositoryTarget(ctx context.Context, targets []Target) bool {
@@ -307,7 +353,9 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 	if len(scopeTools) > 0 {
 		instruction += " 只有当前上下文不足以回答用户所问的范围信息时才查询；依据工具描述选择集合查询或单对象查询，并使用与目标范围类型匹配的名称。"
 	}
-	instruction = buildResponseInstructionFor(instruction, hasApplicationContext, o.hasRepositoryTarget(ctx, targets))
+	hasRepositoryTarget := o.hasRepositoryTarget(ctx, targets)
+	automaticResourceSkills := o.automaticResourceSkills(ctx, targets)
+	instruction = buildResponseInstructionFor(instruction)
 	var assistantMu sync.Mutex
 	assistantPersisted := false
 	var assistantPersistErr error
@@ -371,14 +419,59 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 		}
 	}
 	latestMessage := messages[len(messages)-1]
-	effectiveExpertID := latestMessage.ExpertID
-	effectiveExpertGroupID := latestMessage.ExpertGroupID
-	if strings.TrimSpace(effectiveExpertID) == "" && strings.TrimSpace(effectiveExpertGroupID) == "" && hasApplicationContext {
-		// Application sessions get the built-in project expert as the main
-		// execution contract; this is not a second model call.
-		effectiveExpertID = expert.BuiltinProjectDiagnosisExpertID
+	effectiveSkillID, effectiveSkillVersionID := effectiveUserSkillSelection(messages)
+	effectiveExpertID, effectiveExpertVersionID, effectiveExpertGroupID, effectiveExpertGroupVersionID := effectiveExpertSelection(messages)
+	var resolvedExpert *engine.Expert
+	var resolvedExpertGroup *engine.ExpertGroup
+	if effectiveExpertID != "" {
+		resolver, ok := o.engine.(interface {
+			ResolveExpert(context.Context, string, string) (engine.Expert, error)
+			ResolveExpertVersion(context.Context, string, string, string) (engine.Expert, error)
+		})
+		if !ok {
+			o.fail(session.ID, "expert_resolution", errors.New("expert resolver is unavailable"))
+			return
+		}
+		profile, resolveErr := resolver.ResolveExpert(ctx, session.ScopeID, effectiveExpertID)
+		if effectiveExpertVersionID != "" {
+			profile, resolveErr = resolver.ResolveExpertVersion(ctx, session.ScopeID, effectiveExpertID, effectiveExpertVersionID)
+		}
+		if resolveErr != nil {
+			o.fail(session.ID, "expert_resolution", resolveErr)
+			return
+		}
+		resolvedExpert = &profile
+		effectiveExpertVersionID = profile.ExpertVersionID
 	}
-	investigationTools, investigationInstruction, investigationErr := o.investigationTools(ctx, session, run, effectiveExpertID, effectiveExpertGroupID)
+	if effectiveExpertGroupID != "" {
+		resolver, ok := o.engine.(interface {
+			ResolveExpertGroup(context.Context, string, string) (engine.ExpertGroup, error)
+			ResolveExpertGroupVersion(context.Context, string, string, string) (engine.ExpertGroup, error)
+		})
+		if !ok {
+			o.fail(session.ID, "expert_group_resolution", errors.New("expert group resolver is unavailable"))
+			return
+		}
+		group, resolveErr := resolver.ResolveExpertGroup(ctx, session.ScopeID, effectiveExpertGroupID)
+		if effectiveExpertGroupVersionID != "" {
+			group, resolveErr = resolver.ResolveExpertGroupVersion(ctx, session.ScopeID, effectiveExpertGroupID, effectiveExpertGroupVersionID)
+		}
+		if resolveErr != nil {
+			o.fail(session.ID, "expert_group_resolution", resolveErr)
+			return
+		}
+		resolvedExpertGroup = &group
+		effectiveExpertGroupVersionID = group.ExpertGroupVersionID
+	}
+	if effectiveExpertID != "" || effectiveExpertGroupID != "" {
+		pinned, pinErr := o.store.PinMessageExecutionVersions(context.WithoutCancel(ctx), session.ID, latestMessage.ID, AppendMessageInput{SkillID: latestMessage.SkillID, SkillVersionID: latestMessage.SkillVersionID, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID})
+		if pinErr != nil {
+			o.fail(session.ID, "execution_snapshot", pinErr)
+			return
+		}
+		latestMessage = pinned
+	}
+	investigationTools, investigationInstruction, investigationErr := o.investigationTools(ctx, session, run, resolvedExpert, resolvedExpertGroup)
 	if investigationErr != nil {
 		o.fail(session.ID, "investigation_context", investigationErr)
 		return
@@ -422,7 +515,36 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 			}
 		}
 	}
-	result, err := o.engine.Execute(ctx, engine.Request{ExecutionID: diagnosisExecutionID(session.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext)}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: latestMessage.SkillID, ExpertID: effectiveExpertID, ExpertGroupID: effectiveExpertGroupID, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error {
+	automaticSkills := automaticDiagnosisSkills(hasApplicationContext, hasRepositoryTarget, automaticResourceSkills...)
+	for index := range automaticSkills {
+		automaticSkills[index].VersionID = automaticSkillSnapshot(session.SkillSnapshot)[automaticSkills[index].Identifier]
+	}
+	result, err := o.engine.Execute(ctx, engine.Request{ExecutionID: diagnosisExecutionID(session.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext)}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, AutomaticSkills: automaticSkills, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error {
+		if event.Type == "execution.skill.activated" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(event.Payload["source"])), "user") {
+			skillID, _ := event.Payload["skill_id"].(string)
+			skillVersionID, _ := event.Payload["skill_version_id"].(string)
+			if skillID == "" || skillVersionID == "" {
+				return errors.New("resolved user skill is missing its identifier or version")
+			}
+			pinned, pinErr := o.store.PinMessageSkillVersion(context.WithoutCancel(ctx), session.ID, latestMessage.ID, skillID, skillVersionID)
+			if pinErr != nil {
+				return pinErr
+			}
+			latestMessage = pinned
+		}
+		if event.Type == "execution.skill.activated" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(event.Payload["source"])), "context") {
+			identifier, _ := event.Payload["identifier"].(string)
+			versionID, _ := event.Payload["skill_version_id"].(string)
+			if identifier != "" && versionID != "" {
+				versions := automaticSkillSnapshot(session.SkillSnapshot)
+				versions[identifier] = versionID
+				updated, snapshotErr := o.store.PinSessionSkillSnapshot(context.WithoutCancel(ctx), session.ID, versions)
+				if snapshotErr != nil {
+					return snapshotErr
+				}
+				session = updated
+			}
+		}
 		if event.Type == "assistant.delta" {
 			if text, ok := event.Payload["text"].(string); ok && text != "" {
 				assistantMu.Lock()
@@ -716,6 +838,57 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 			_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "causal_chain.ready", Payload: map[string]any{"run_id": run.ID, "version": saved.Version, "status": saved.Status}})
 		}
 	}
+}
+
+func automaticDiagnosisSkills(hasApplicationContext, hasRepositoryTarget bool, resourceSkills ...string) []engine.AutomaticSkill {
+	items := make([]engine.AutomaticSkill, 0, 2+len(resourceSkills))
+	if hasApplicationContext {
+		items = append(items, engine.AutomaticSkill{Identifier: "application-diagnosis", Reason: "当前诊断包含应用上下文"})
+	}
+	if hasRepositoryTarget {
+		items = append(items, engine.AutomaticSkill{Identifier: "repository-diagnosis", Reason: "当前诊断包含代码仓库目标"})
+	}
+	for _, identifier := range resourceSkills {
+		identifier = strings.TrimSpace(identifier)
+		if identifier != "" {
+			items = append(items, engine.AutomaticSkill{Identifier: identifier, Reason: "当前诊断包含对应资源目标"})
+		}
+	}
+	return items
+}
+
+func (o *Orchestrator) automaticResourceSkills(ctx context.Context, targets []Target) []string {
+	if o.resources == nil {
+		return nil
+	}
+	byKind := map[string]string{
+		"host": "host-diagnosis", "docker": "docker-diagnosis", "kubernetes": "kubernetes-diagnosis",
+		"postgresql": "postgresql-diagnosis", "mysql": "mysql-diagnosis", "oracle": "oracle-diagnosis",
+		"oceanbase": "oceanbase-diagnosis", "mongodb": "mongodb-diagnosis", "redis": "redis-diagnosis",
+		"tongrds": "tongrds-diagnosis", "elasticsearch": "elasticsearch-diagnosis", "minio": "minio-diagnosis",
+		"nacos": "nacos-diagnosis", "nginx": "nginx-diagnosis", "tonghttpserver": "tong-http-server-diagnosis",
+		"kafka": "kafka-diagnosis", "rabbitmq": "rabbitmq-diagnosis", "prometheus": "prometheus-diagnosis",
+		"loki": "loki-diagnosis", "tempo": "tempo-diagnosis", "jaeger": "jaeger-diagnosis",
+		"skywalking": "skywalking-diagnosis", "alertmanager": "alertmanager-diagnosis", "mcpserver": "mcpserver-diagnosis",
+		"artifact": "artifact-diagnosis", "knowledgebase": "knowledgebase-diagnosis",
+	}
+	items := make([]string, 0, len(targets))
+	seen := map[string]struct{}{}
+	for _, target := range targets {
+		item, err := o.resources.Get(ctx, target.ResourceID)
+		if err != nil {
+			continue
+		}
+		identifier := byKind[strings.ToLower(strings.TrimSpace(item.Kind))]
+		if identifier == "" || identifier == "repository-diagnosis" {
+			continue
+		}
+		if _, exists := seen[identifier]; !exists {
+			seen[identifier] = struct{}{}
+			items = append(items, identifier)
+		}
+	}
+	return items
 }
 
 func diagnosisMessageContent(message Message) string {

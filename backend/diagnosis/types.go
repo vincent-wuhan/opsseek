@@ -36,6 +36,7 @@ type Session struct {
 	CreatedAt          time.Time       `json:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at"`
 	ApplicationContext json.RawMessage `json:"-"`
+	SkillSnapshot      json.RawMessage `json:"-"`
 }
 
 type Target struct {
@@ -45,16 +46,19 @@ type Target struct {
 }
 
 type Message struct {
-	ID            string       `json:"id"`
-	SessionID     string       `json:"session_id"`
-	Role          string       `json:"role"`
-	Content       string       `json:"content"`
-	SkillID       string       `json:"skill_id,omitempty"`
-	ExpertID      string       `json:"expert_id,omitempty"`
-	ExpertGroupID string       `json:"expert_group_id,omitempty"`
-	Links         []string     `json:"links,omitempty"`
-	Attachments   []Attachment `json:"attachments,omitempty"`
-	CreatedAt     time.Time    `json:"created_at"`
+	ID                   string       `json:"id"`
+	SessionID            string       `json:"session_id"`
+	Role                 string       `json:"role"`
+	Content              string       `json:"content"`
+	SkillID              string       `json:"skill_id,omitempty"`
+	SkillVersionID       string       `json:"skill_version_id,omitempty"`
+	ExpertID             string       `json:"expert_id,omitempty"`
+	ExpertVersionID      string       `json:"expert_version_id,omitempty"`
+	ExpertGroupID        string       `json:"expert_group_id,omitempty"`
+	ExpertGroupVersionID string       `json:"expert_group_version_id,omitempty"`
+	Links                []string     `json:"links,omitempty"`
+	Attachments          []Attachment `json:"attachments,omitempty"`
+	CreatedAt            time.Time    `json:"created_at"`
 }
 
 type Attachment struct {
@@ -203,24 +207,24 @@ type Snapshot struct {
 }
 
 type StartInput struct {
-	Collaboration                         int
-	ScopeID, ActorUserID, Title, Question string
-	ApplicationID                         string
-	ApplicationIDs                        []string
-	ProviderID, ModelName                 string
-	TargetResourceIDs                     []string
-	SkillID, ExpertID, ExpertGroupID      string
-	Links                                 []string
-	Attachments                           []Attachment
-	ApplicationContext                    json.RawMessage
-	ScopeShared                           bool
+	Collaboration                                                                           int
+	ScopeID, ActorUserID, Title, Question                                                   string
+	ApplicationID                                                                           string
+	ApplicationIDs                                                                          []string
+	ProviderID, ModelName                                                                   string
+	TargetResourceIDs                                                                       []string
+	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
+	Links                                                                                   []string
+	Attachments                                                                             []Attachment
+	ApplicationContext                                                                      json.RawMessage
+	ScopeShared                                                                             bool
 }
 
 type AppendMessageInput struct {
-	Role, Content                    string
-	SkillID, ExpertID, ExpertGroupID string
-	Links                            []string
-	Attachments                      []Attachment
+	Role, Content                                                                           string
+	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
+	Links                                                                                   []string
+	Attachments                                                                             []Attachment
 }
 
 type CreateEventInput struct {

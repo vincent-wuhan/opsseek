@@ -1,6 +1,6 @@
 ---
 name: tongrds-diagnosis
-description: Diagnose TongRDS only through explicitly available adapters or discovered MCP tools; do not treat its key-value classification as Redis compatibility.
+description: 仅在当前存在已授权 TongRDS 适配器或动态工具时进行直接调查，不因键值库分类而假定 Redis 兼容。
 metadata:
   platform: opsseek
   resource-kind: TongRDS
@@ -8,6 +8,30 @@ metadata:
 
 # TongRDS 诊断
 
-TongRDS 的资源标签为键值库，但当前没有原生 Direct 工具，也没有固定 Agent 工具映射。不得因为分类相近而调用 Redis 工具。
+TongRDS 的资源标签为键值库，但当前没有原生 Direct 诊断工具，也没有固定 Agent 工具映射。该技能的首要职责是避免把分类相近误写成产品能力相同。
 
-先检查本轮是否确实发现并授权了 TongRDS 相关 MCP 工具；若没有，只能利用关联运行时、日志或监控进行间接取证，并说明无法直接读取连接、内存、复制或键空间状态。任何产品特有的参数和结果都应以发现 Schema 为准。
+## 适用范围
+
+适用于已发现并授权 TongRDS 专用 MCP 工具时的只读调查，或通过已关联运行时、日志和监控取得的间接证据。不能直接承诺连接数、内存、复制、键空间、慢操作或数据内容查询能力。
+
+## 调查路径
+
+先检查本轮工具目录是否确实提供 TongRDS 相关工具，并阅读其描述、只读属性和输入 Schema。工具存在时，先用资源绑定与返回对象定位目标，再按返回结果缩小范围；工具不存在时，可调查承载运行时、关联应用日志或指标，以确认间接症状和影响范围。
+
+不要因为资源名称、标签或端口相似而调用 `redis_health`、`redis_memory`、`redis_clients`、`redis_replication`、`redis_slowlog` 或 `redis_database_info`。这些工具并不属于 TongRDS 的当前能力。
+
+## 工具协同
+
+动态工具只能在远端发现、资源类型允许列表和本次授权同时成立时使用。应将其输入对象、查询窗口和返回范围同应用或运行时证据对照；若无法确认只读属性，不把它作为诊断工具调用。
+
+## 证据边界
+
+关联关系只提供调查入口，不能证明产品内部状态。没有专用工具、权限被拒绝、目录为空与查询无结果是不同情况，报告时应分别表达。运行时错误或网络指标可以提示关联风险，但不能替代 TongRDS 内部事实。
+
+## 巡检要点
+
+巡检可检查关联应用的可达性症状、运行时错误和已明确可用的产品健康信号。缺少 TongRDS 专用工具时，应明确未验证连接、容量、复制和数据一致性，而不是输出“正常”。
+
+## 报告口径
+
+报告注明直接或间接证据的来源、对象范围、采集时间和能力缺口。将动态工具的实际名称和查询范围写清，避免把类 Redis 的术语扩展到未经验证的 TongRDS 行为。

@@ -22,6 +22,15 @@ type Skill struct {
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
+// SkillPatch changes management metadata only. Portable skill content remains
+// inside the versioned SKILL.md package.
+type SkillPatch struct {
+	Identifier *string
+	Category   *string
+	Tags       *[]string
+	Status     *string
+}
+
 const (
 	CategoryDiagnosis    = "diagnosis"
 	CategoryMonitoring   = "monitoring"
@@ -48,24 +57,29 @@ type ParsedDocument struct {
 }
 
 type Version struct {
-	ID            string         `json:"id"`
-	SkillID       string         `json:"skill_id"`
-	Version       int            `json:"version"`
-	Document      ParsedDocument `json:"document"`
-	ContentSHA256 string         `json:"content_sha256"`
-	Origin        string         `json:"origin"`
-	Issues        []PackageIssue `json:"issues"`
-	Files         []PackageFile  `json:"files"`
-	Status        string         `json:"status"`
-	CreatedBy     *string        `json:"created_by,omitempty"`
-	CreatedAt     time.Time      `json:"created_at"`
-	PublishedAt   *time.Time     `json:"published_at,omitempty"`
+	ID              string         `json:"id"`
+	SkillID         string         `json:"skill_id"`
+	SourceVersionID string         `json:"source_version_id,omitempty"`
+	Version         int            `json:"version"`
+	Document        ParsedDocument `json:"document"`
+	ContentSHA256   string         `json:"content_sha256"`
+	Origin          string         `json:"origin"`
+	ReleaseNote     string         `json:"release_note,omitempty"`
+	Issues          []PackageIssue `json:"issues"`
+	Files           []PackageFile  `json:"files"`
+	Status          string         `json:"status"`
+	CreatedBy       *string        `json:"created_by,omitempty"`
+	CreatedAt       time.Time      `json:"created_at"`
+	PublishedAt     *time.Time     `json:"published_at,omitempty"`
 }
 
 type CreateVersionInput struct {
-	SkillID   string
-	Files     []FileInput
-	CreatedBy string
+	SkillID         string
+	VersionID       string
+	SourceVersionID string
+	ReleaseNote     string
+	Files           []FileInput
+	CreatedBy       string
 }
 
 type FileInput struct {
@@ -87,10 +101,12 @@ type ImportInput struct {
 }
 
 type packageImport struct {
-	Package    Package
-	SkillID    string
-	Identifier string
-	Source     string
+	Package         Package
+	SkillID         string
+	Identifier      string
+	Source          string
+	SourceVersionID string
+	ReleaseNote     string
 }
 
 type Default struct {

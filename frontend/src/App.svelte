@@ -429,12 +429,13 @@
 
   async function loadDomainCatalogs(scopeID: string) {
     try {
-      const [providerResult, skillResult, expertResult, expertGroupResult] = await Promise.all([
-        api.providers(scopeID),
-        api.skills(scopeID),
-        api.experts(scopeID),
-        api.expertGroups(scopeID).catch(() => ({ items: [] }))
-      ]);
+      const [providerResult, skillResult, expertResult, expertGroupResult] =
+        await Promise.all([
+          api.providers(scopeID),
+          api.skills(scopeID),
+          api.experts(scopeID),
+          api.expertGroups(scopeID).catch(() => ({ items: [] }))
+        ]);
       if (selectedScopeId !== scopeID) return;
       providers = providerResult.items;
       skills = skillResult.items;
@@ -841,6 +842,30 @@
       bindings,
       scopeChoices
     ).includes('skill:manage')
+  );
+  $: expertManageScopes = scopeChoices.filter((scope) =>
+    getActorPermissionsAtScope(
+      scope.id,
+      currentUser?.id,
+      isPlatformAdmin,
+      roles,
+      groups,
+      groupMembers,
+      bindings,
+      scopeChoices
+    ).includes('expert:manage')
+  );
+  $: expertGroupManageScopes = scopeChoices.filter((scope) =>
+    getActorPermissionsAtScope(
+      scope.id,
+      currentUser?.id,
+      isPlatformAdmin,
+      roles,
+      groups,
+      groupMembers,
+      bindings,
+      scopeChoices
+    ).includes('expert_group:manage')
   );
 
   function providerPermissionLabel(provider: Provider) {
@@ -1334,6 +1359,7 @@
           {executableTargets}
           {experts}
           {expertGroups}
+          {skills}
           {scopeName}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
@@ -1385,6 +1411,8 @@
           {skills}
           scopeId={selectedScopeId}
           {scopeName}
+          {expertManageScopes}
+          {expertGroupManageScopes}
           onReload={() => loadDomainCatalogs(selectedScopeId)}
           onNotice={(message: string) => (notice = message)}
           onError={(message: string) => (errorMessage = message)}

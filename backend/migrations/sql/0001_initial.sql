@@ -634,12 +634,33 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM skills WHERE id=NEW.skill_id AND deleted_at IS NULL) THEN
         RAISE EXCEPTION 'skill version must belong to an active Skill' USING ERRCODE='23514';
     END IF;
-    IF TG_OP='UPDATE' AND (
-        NEW.skill_id IS DISTINCT FROM OLD.skill_id OR NEW.version IS DISTINCT FROM OLD.version OR
-        NEW.document IS DISTINCT FROM OLD.document OR NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR
-        NEW.origin IS DISTINCT FROM OLD.origin OR NEW.issues IS DISTINCT FROM OLD.issues
+    IF TG_OP='UPDATE' AND OLD.status <> 'draft' AND (
+        NEW.skill_id IS DISTINCT FROM OLD.skill_id OR NEW.source_version_id IS DISTINCT FROM OLD.source_version_id OR
+        NEW.version IS DISTINCT FROM OLD.version OR NEW.document IS DISTINCT FROM OLD.document OR
+        NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR NEW.origin IS DISTINCT FROM OLD.origin OR
+        NEW.issues IS DISTINCT FROM OLD.issues OR NEW.release_note IS DISTINCT FROM OLD.release_note
     ) THEN
         RAISE EXCEPTION 'skill version content is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION validate_skill_builtin_default() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+DECLARE
+    version_skill uuid;
+    version_status text;
+BEGIN
+    IF NEW.builtin_default_version_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    SELECT skill_id, status INTO version_skill, version_status
+      FROM skill_versions WHERE id=NEW.builtin_default_version_id;
+    IF NEW.source <> 'built-in'
+       OR version_skill IS DISTINCT FROM NEW.id
+       OR version_status IS DISTINCT FROM 'published' THEN
+        RAISE EXCEPTION 'built-in default version must be a published version of the same built-in skill' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
 END;
@@ -648,8 +669,13 @@ $$;
 CREATE FUNCTION validate_skill_file() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
-    IF TG_OP <> 'INSERT' OR NOT EXISTS (
+    IF TG_OP = 'INSERT' AND NOT EXISTS (
         SELECT 1 FROM skill_versions WHERE id=NEW.version_id AND status='draft'
+    ) THEN
+        RAISE EXCEPTION 'skill package files are immutable' USING ERRCODE='23514';
+    END IF;
+    IF TG_OP IN ('UPDATE','DELETE') AND NOT EXISTS (
+        SELECT 1 FROM skill_versions WHERE id=OLD.version_id AND status='draft'
     ) THEN
         RAISE EXCEPTION 'skill package files are immutable' USING ERRCODE='23514';
     END IF;
@@ -953,10 +979,12 @@ CREATE TABLE diagnosis_sessions (
     lease_owner text DEFAULT ''::text NOT NULL,
     lease_expires_at timestamp with time zone,
     collaboration smallint DEFAULT 2 NOT NULL,
+    skill_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT diagnosis_sessions_application_context_object_check CHECK ((jsonb_typeof(application_context) = 'object'::text)),
     CONSTRAINT diagnosis_sessions_collaboration_check CHECK (((collaboration >= 1) AND (collaboration <= 5))),
     CONSTRAINT diagnosis_sessions_error_code_check CHECK ((length(error_code) <= 120)),
     CONSTRAINT diagnosis_sessions_error_message_check CHECK ((length(error_message) <= 1000)),
+    CONSTRAINT diagnosis_sessions_skill_snapshot_object_check CHECK ((jsonb_typeof(skill_snapshot) = 'object'::text)),
     CONSTRAINT diagnosis_sessions_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'planning'::text, 'collecting'::text, 'analyzing'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT diagnosis_sessions_title_check CHECK ((length(title) <= 200))
 );
@@ -1137,6 +1165,10 @@ CREATE TABLE inspection_policies (
     deleted_at timestamp with time zone,
     expert_id uuid,
     expert_group_id uuid,
+    expert_version_id uuid,
+    expert_group_version_id uuid,
+    skill_id uuid,
+    skill_version_id uuid,
     CONSTRAINT inspection_policies_cron_check CHECK (((length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
     CONSTRAINT inspection_policies_maintenance_windows_check CHECK ((jsonb_typeof(maintenance_windows) = 'array'::text)),
     CONSTRAINT inspection_policies_max_concurrent_check CHECK (((max_concurrent >= 1) AND (max_concurrent <= 64))),
@@ -1148,7 +1180,9 @@ CREATE TABLE inspection_policies (
     CONSTRAINT inspection_policies_target_labels_check CHECK ((jsonb_typeof(target_labels) = 'object'::text)),
     CONSTRAINT inspection_policies_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 3600))),
     CONSTRAINT inspection_policies_timezone_check CHECK (((length(btrim(timezone)) >= 1) AND (length(btrim(timezone)) <= 100))),
-    CONSTRAINT inspection_policies_expert_choice_check CHECK (NOT (expert_id IS NOT NULL AND expert_group_id IS NOT NULL))
+    CONSTRAINT inspection_policies_expert_choice_check CHECK (NOT (expert_id IS NOT NULL AND expert_group_id IS NOT NULL)),
+    CONSTRAINT inspection_policies_expert_version_check CHECK ((expert_version_id IS NULL OR expert_id IS NOT NULL) AND (expert_group_version_id IS NULL OR expert_group_id IS NOT NULL)),
+    CONSTRAINT inspection_policies_skill_version_check CHECK (skill_version_id IS NULL OR skill_id IS NOT NULL)
 );
 
 CREATE TABLE inspection_policy_notification_rules (
@@ -1820,10 +1854,12 @@ CREATE TABLE skill_scope_defaults (
 CREATE TABLE skill_versions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     skill_id uuid NOT NULL,
+    source_version_id uuid,
     version integer NOT NULL CHECK (version > 0),
     document jsonb NOT NULL CHECK (jsonb_typeof(document)='object'),
     content_sha256 text NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
     origin text NOT NULL DEFAULT '',
+    release_note text NOT NULL DEFAULT '' CHECK (length(release_note) <= 2000),
     issues jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(issues)='array'),
     status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','disabled')),
     created_by uuid,
@@ -1846,6 +1882,7 @@ CREATE TABLE skill_files (
 CREATE TABLE skills (
     description text NOT NULL DEFAULT '',
     source text NOT NULL DEFAULT 'user' CHECK (source IN ('user','imported','built-in')),
+    builtin_default_version_id uuid,
     id uuid NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_id uuid NOT NULL,
@@ -2910,6 +2947,8 @@ CREATE TRIGGER skill_files_validate BEFORE INSERT OR UPDATE OR DELETE ON skill_f
 
 CREATE TRIGGER skill_versions_validate BEFORE INSERT OR UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION validate_skill_version();
 
+CREATE TRIGGER skills_builtin_default_validate BEFORE INSERT OR UPDATE OF source,builtin_default_version_id ON skills FOR EACH ROW EXECUTE FUNCTION validate_skill_builtin_default();
+
 CREATE TRIGGER skills_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON skills FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 
 CREATE TRIGGER teams_validate_scope BEFORE INSERT OR UPDATE OF scope_id, platform_id ON teams FOR EACH ROW EXECUTE FUNCTION validate_organization_scope();
@@ -3074,6 +3113,18 @@ ALTER TABLE ONLY inspection_policies
 
 ALTER TABLE ONLY inspection_policies
     ADD CONSTRAINT inspection_policies_expert_group_id_fkey FOREIGN KEY (expert_group_id) REFERENCES expert_groups(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY inspection_policies
+    ADD CONSTRAINT inspection_policies_expert_version_id_fkey FOREIGN KEY (expert_version_id) REFERENCES expert_versions(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY inspection_policies
+    ADD CONSTRAINT inspection_policies_expert_group_version_id_fkey FOREIGN KEY (expert_group_version_id) REFERENCES expert_group_versions(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY inspection_policies
+    ADD CONSTRAINT inspection_policies_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY inspection_policies
+    ADD CONSTRAINT inspection_policies_skill_version_id_fkey FOREIGN KEY (skill_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY inspection_policies
     ADD CONSTRAINT inspection_policies_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
@@ -3365,6 +3416,12 @@ ALTER TABLE ONLY skill_versions
 
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY skill_versions
+    ADD CONSTRAINT skill_versions_source_version_id_fkey FOREIGN KEY (source_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY skills
+    ADD CONSTRAINT skills_builtin_default_version_id_fkey FOREIGN KEY (builtin_default_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY skills
     ADD CONSTRAINT skills_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);

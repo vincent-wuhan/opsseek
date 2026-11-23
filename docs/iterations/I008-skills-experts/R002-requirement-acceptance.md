@@ -17,7 +17,7 @@ R002 的代码范围已完成自动化验收：资源工具清单、内置标准
 | 任务 | 名称 | 结果 | 证据 |
 |---|---|---|---|
 | T01 | 资源工具与提示词清单 | 通过 | `docs/design/builtin-skill-capabilities.md`；工具目录漂移测试；Host/Docker Agent 监听工具 allowlist 回归测试。 |
-| T02 | 标准内置包与模板 | 通过 | 27 个资源包加 application-diagnosis；嵌入包完整性及每个原生资源参考文件验证。 |
+| T02 | 标准内置包与模板 | 通过 | 27 个资源包加 application-diagnosis；嵌入包完整性、中文单文件结构及原生工具名称验证。 |
 | T03 | 单一来源安装与只读呈现 | 通过 | API 启动安装路径；隔离 PostgreSQL 的幂等、变更版本、冲突、只读与复制测试；既有页面以 source= built-in 控制只读动作。 |
 
 ## 4. T01 任务验收
@@ -27,12 +27,10 @@ R002 的代码范围已完成自动化验收：资源工具清单、内置标准
 **验证步骤与结果：**
 
 - 核对 27 个规范资源类型、Direct 注册器、Agent allowlist、MCP 动态能力和无专用工具类型，形成 `docs/design/builtin-skill-capabilities.md`。
-- `go test ./connector -run TestBuiltinSkillToolReferences -count=1` 从真实 Direct 注册路径生成并比对原生技能的 `references/tools.md`。该检查不调用资源工具、不读取现场资源或凭据。
+- 历史 `references/tools.md` 中可稳定表达的工具用途、对象定位、参数来源和结果范围已提炼回相应中文 `SKILL.md`；完整 Schema 仍由运行时 Tool Catalog 提供，不在技能中复制易过期的 JSON。
 - `go test ./mcp -run TestAgentToolNamesMatchSupportedResourceToolkits -count=1` 覆盖 Host/Docker 监听工具的 Agent allowlist。
 
 **遗留事项：** 无代码遗留；R004 负责把这批技能按需激活到诊断运行时。
-
-**遗留事项：** 本任务尚未交付。
 
 ## 5. T02 任务验收
 
@@ -40,13 +38,11 @@ R002 的代码范围已完成自动化验收：资源工具清单、内置标准
 
 **验证步骤与结果：**
 
-- `go test ./skill/builtin -run TestPackagesCoverApplicationAndEveryResourceKind -count=1` 验证 28 个嵌入包均由标准解析器解析、名称完整且原生工具资源带有生成的参数参考。
-- 包正文分别说明调查路径、对象范围、分页/截断、只读边界和 Direct/Agent 差异；无原生工具类型明确记录能力缺口，不虚构工具。
+- `go test ./skill/builtin -run TestPackagesCoverApplicationAndEveryResourceKind -count=1` 验证 28 个嵌入包均由标准解析器解析、名称完整、只有 `SKILL.md`，且每份正文包含统一的六个质量章节。
+- 包正文分别说明调查路径、对象范围、工具协同、分页/截断、只读边界和 Direct/Agent 差异；无原生工具类型明确记录能力缺口，不虚构工具。
 - `go test ./...` 与 `go vet ./...` 通过；`git diff --check` 无空白错误。
 
 **遗留事项：** 不执行包内脚本，也不将所有技能正文预先注入模型；该激活链路属于 R004。
-
-**遗留事项：** 本任务尚未交付。
 
 ## 6. T03 任务验收
 
@@ -59,8 +55,6 @@ R002 的代码范围已完成自动化验收：资源工具清单、内置标准
 - 页面既有 `source !== 'built-in'` 的编辑动作保护与“内置 · 只读”标识未改动；`npm run check`（0 errors / 0 warnings）、`npm run test`（23 文件、116 测试）及 `npm run build` 均在本次不修改前端情况下通过。
 
 **遗留事项：** API 实例必须先完成数据库迁移；worker 不独立执行安装，避免在无表数据库启动时产生隐式迁移职责。
-
-**遗留事项：** 本任务尚未交付。
 
 ## 需求级遗留事项与用户确认
 

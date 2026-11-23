@@ -145,7 +145,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				if options.Authorization != nil {
 					requirePermission = (authorizationHandler{service: options.Authorization}).requirePermission
 				}
-				registerDiagnosisRoutes(diagnosisRouter, options.Diagnosis, options.Auditor, requirePermission)
+				registerDiagnosisRoutes(diagnosisRouter, options.Diagnosis, options.Auditor, requirePermission, options.Authorization)
 			}
 			if options.Identity != nil && options.Inspection != nil {
 				inspectionRouter := router.With(authHandler{service: options.Identity}.requireAuth).With(requireAuthorizationConfigured(options.Authorization))
@@ -153,7 +153,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				if options.Authorization != nil {
 					requirePermission = (authorizationHandler{service: options.Authorization}).requirePermission
 				}
-				registerInspectionRoutes(inspectionRouter, options.Inspection, options.Auditor, requirePermission)
+				registerInspectionRoutes(inspectionRouter, options.Inspection, options.Auditor, requirePermission, options.Authorization)
 			}
 			if options.Identity != nil && options.MCP != nil {
 				operationRouter := router.With(authHandler{service: options.Identity}.requireAuth).With(requireAuthorizationConfigured(options.Authorization))

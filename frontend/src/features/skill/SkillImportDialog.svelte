@@ -29,7 +29,7 @@
     : (scopes[0]?.id ?? '');
   let file: File | null = null;
   let source =
-    '---\nname: my-skill\ndescription: 描述此技能的用途，以及适合在什么任务中使用。\n---\n\n# 操作方法\n\n说明完成任务的方法、所需上下文和能力边界。较长的工具说明可放入 references/，并在相关步骤链接引用。\n';
+    '---\nname: my-skill\ndescription: 描述此技能的用途，以及适合在什么任务中使用。\n---\n\n# 适用范围\n\n说明适合处理的对象和问题。\n\n# 对象关系\n\n说明调查时需要区分的对象与关系。\n\n# 工具指引\n\n说明可用工具的用途、参数来源和结果边界；具体 Schema 以运行时工具目录为准。\n\n# 诊断策略\n\n说明调查思路、诊断项与结论规范。\n\n# 巡检要则\n\n说明适合巡检的项目和报告要求。\n\n# 边界说明\n\n说明不可推断、不可执行或需要明确披露的限制。\n';
   let candidates: SkillPackage[] = [];
   let selected: string[] = [];
   let targets: Record<string, string> = {};

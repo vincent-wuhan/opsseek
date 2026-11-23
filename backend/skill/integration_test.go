@@ -113,7 +113,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if _, err = service.Import(ctx, "", invalidPackage); err == nil {
 		t.Fatal("import trusted an earlier preview instead of reparsing uploaded bytes")
 	}
-	if _, err = service.Publish(ctx, v.SkillID, v.ID); err != nil {
+	if _, err = service.Publish(ctx, v.SkillID, v.ID, "首次发布"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
@@ -146,6 +146,30 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if err != nil || resolved.ID != v.ID {
 		t.Fatalf("draft replaced published default: %+v %v", resolved, err)
 	}
+	editedDocument := []byte(strings.Replace(testSkillDocument, "Inspect evidence.", "Inspect updated evidence.", 1))
+	edited, err := service.UpdateDraftVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: "补充调查边界", Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
+	if err != nil || edited.ID != updated[0].ID || edited.ReleaseNote != "补充调查边界" {
+		t.Fatalf("edit draft: %+v %v", edited, err)
+	}
+	editedFile, err := service.ReadFile(ctx, edited.ID, "SKILL.md")
+	if err != nil || !bytes.Equal(editedFile.Content, editedDocument) {
+		t.Fatalf("edited file: %+v %v", editedFile, err)
+	}
+	if _, err = service.Publish(ctx, edited.SkillID, edited.ID, "发布修改后的调查边界"); err != nil {
+		t.Fatalf("publish edited draft: %v", err)
+	}
+	derived, err := service.CreateVersion(ctx, "", CreateVersionInput{
+		SkillID:         v.SkillID,
+		SourceVersionID: v.ID,
+		ReleaseNote:     "补充调查边界",
+		Files:           []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}},
+	})
+	if err != nil || derived.SourceVersionID != v.ID || derived.ReleaseNote != "补充调查边界" {
+		t.Fatalf("derived version: %+v %v", derived, err)
+	}
+	if _, err = service.CreateVersion(ctx, "", CreateVersionInput{SkillID: copy.SkillID, SourceVersionID: v.ID, Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}}); err == nil {
+		t.Fatal("accepted a source version from another skill")
+	}
 
 	// The first candidate must roll back when a later identifier conflicts.
 	multi := ImportInput{ScopeID: scope, Filename: "multi.zip", Content: zipSkills(t,
@@ -176,7 +200,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	for name, change := range map[string]func() error{
 		"import":  func() error { _, e := service.Import(ctx, "", input); return e },
 		"edit":    func() error { _, e := service.CreateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID}); return e },
-		"publish": func() error { _, e := service.Publish(ctx, v.SkillID, v.ID); return e },
+		"publish": func() error { _, e := service.Publish(ctx, v.SkillID, v.ID, ""); return e },
 		"disable": func() error { _, e := service.Disable(ctx, v.SkillID, v.ID); return e },
 		"delete":  func() error { return service.Delete(ctx, v.SkillID) },
 	} {
@@ -234,13 +258,16 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if installed, err := store.InstallBuiltins(ctx, []Package{updated}); err != nil || installed != 1 {
 		t.Fatalf("changed install: %d %v", installed, err)
 	}
-	var source string
+	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 0 {
+		t.Fatalf("existing built-in source should reuse its version: %d %v", installed, err)
+	}
+	var source, currentHash string
 	var versions, published int
-	if err = pool.QueryRow(ctx, `SELECT source,(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE identifier='builtin-example'`).Scan(&source, &versions, &published); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.id=s.builtin_default_version_id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE identifier='builtin-example'`).Scan(&source, &currentHash, &versions, &published); err != nil {
 		t.Fatal(err)
 	}
-	if source != "built-in" || versions != 2 || published != 2 {
-		t.Fatalf("unexpected built-in persistence: %q versions=%d published=%d", source, versions, published)
+	if source != "built-in" || currentHash != pkg.SHA256 || versions != 2 || published != 2 {
+		t.Fatalf("unexpected built-in persistence: source=%q hash=%q versions=%d published=%d", source, currentHash, versions, published)
 	}
 	var scopeID string
 	if err = pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform'`).Scan(&scopeID); err != nil {

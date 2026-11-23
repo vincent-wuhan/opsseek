@@ -103,6 +103,11 @@ func (f *fakePlanResolver) ResolvePlan(_ context.Context, _ string, skillID, ski
 	return ExecutionPlan{SourceSkillID: "skill-1", SourceVersionID: "version-1", Instruction: "plan instruction"}, nil
 }
 
+func (f *fakePlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, identifier string) (ExecutionPlan, error) {
+	f.calls++
+	return ExecutionPlan{SourceSkillID: "builtin-" + identifier, SourceVersionID: "builtin-version-" + identifier, Name: identifier, Instruction: "builtin " + identifier + " instruction"}, nil
+}
+
 func TestRuntimeResolvesPlanBeforeAgentRunner(t *testing.T) {
 	plan := &fakePlanResolver{}
 	var received Request
@@ -178,6 +183,166 @@ func TestRuntimeActivatesPinnedExpertSkills(t *testing.T) {
 	}
 	if plan.lastSkillID != "skill-1" || plan.lastSkillVersionID != "skill-version-2" {
 		t.Fatalf("expert skill binding drifted: %q/%q", plan.lastSkillID, plan.lastSkillVersionID)
+	}
+}
+
+func TestRuntimeActivatesPreResolvedExpertSkillsForInspection(t *testing.T) {
+	plans := routingPlanResolver{plans: map[string]ExecutionPlan{
+		"base:base-v1":   {SourceSkillID: "base", SourceVersionID: "base-v1", Instruction: "inspection baseline"},
+		"skill:skill-v2": {SourceSkillID: "skill", SourceVersionID: "skill-v2", Name: "expert skill", Instruction: "expert workflow"},
+	}}
+	profile := Expert{
+		ExpertID: "expert-1", ExpertVersionID: "expert-v3", ScopeID: "scope-1", Name: "inspector", Version: 3,
+		Instruction: "expert instruction", Enabled: true,
+		SkillBindings: []SkillBinding{{SkillID: "skill", SkillVersionID: "skill-v2"}},
+	}
+	var received Request
+	var events []Event
+	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
+		received = request
+		return Result{Output: "ok"}, nil
+	}}).WithPlanResolver(plans)
+	if _, err := runtime.Execute(context.Background(), Request{
+		ScopeID: "scope-1", Purpose: PurposeInspection, Task: "inspect", SkillID: "base", SkillVersionID: "base-v1", ResolvedExpert: &profile,
+		EventSink: func(event Event) error { events = append(events, event); return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, term := range []string{"inspection baseline", "expert instruction", "expert workflow"} {
+		if !strings.Contains(received.Instruction, term) {
+			t.Fatalf("inspection instruction missing %q: %q", term, received.Instruction)
+		}
+	}
+	if !hasRuntimeEvent(events, "expert.resolved", "expert_version_id", "expert-v3") || !hasRuntimeEvent(events, "execution.skill.activated", "skill_version_id", "skill-v2") {
+		t.Fatalf("resolved expert events are incomplete: %+v", events)
+	}
+}
+
+func TestRuntimeActivatesPreResolvedExpertGroupSkillsForInspection(t *testing.T) {
+	plans := routingPlanResolver{plans: map[string]ExecutionPlan{
+		"base:base-v1":   {SourceSkillID: "base", SourceVersionID: "base-v1", Instruction: "inspection baseline"},
+		"skill:skill-v2": {SourceSkillID: "skill", SourceVersionID: "skill-v2", Name: "group skill", Instruction: "group workflow"},
+	}}
+	group := ExpertGroup{
+		GroupID: "group-1", ExpertGroupVersionID: "group-v4", ScopeID: "scope-1", Name: "group", Version: 4,
+		Instruction: "group instruction",
+		Members:     []ExpertGroupMember{{Expert: Expert{ExpertID: "expert-1", SkillBindings: []SkillBinding{{SkillID: "skill", SkillVersionID: "skill-v2"}}}}},
+	}
+	var received Request
+	var events []Event
+	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
+		received = request
+		return Result{Output: "ok"}, nil
+	}}).WithPlanResolver(plans)
+	if _, err := runtime.Execute(context.Background(), Request{
+		ScopeID: "scope-1", Purpose: PurposeInspection, Task: "inspect", SkillID: "base", SkillVersionID: "base-v1", ResolvedExpertGroup: &group,
+		EventSink: func(event Event) error { events = append(events, event); return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, term := range []string{"inspection baseline", "group instruction", "group workflow"} {
+		if !strings.Contains(received.Instruction, term) {
+			t.Fatalf("inspection instruction missing %q: %q", term, received.Instruction)
+		}
+	}
+	if !hasRuntimeEvent(events, "expert_group.resolved", "expert_group_version_id", "group-v4") || !hasRuntimeEvent(events, "execution.skill.activated", "skill_version_id", "skill-v2") {
+		t.Fatalf("resolved expert group events are incomplete: %+v", events)
+	}
+}
+
+func hasRuntimeEvent(events []Event, eventType, field, value string) bool {
+	for _, event := range events {
+		if event.Type == eventType && event.Payload[field] == value {
+			return true
+		}
+	}
+	return false
+}
+
+type routingPlanResolver struct {
+	plans        map[string]ExecutionPlan
+	builtinPlans map[string]ExecutionPlan
+}
+
+func (r routingPlanResolver) ResolvePlan(_ context.Context, _ string, skillID, skillVersionID string) (ExecutionPlan, error) {
+	plan, ok := r.plans[skillID+":"+skillVersionID]
+	if !ok {
+		return ExecutionPlan{}, errors.New("skill plan not found")
+	}
+	return plan, nil
+}
+
+func (r routingPlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, identifier string) (ExecutionPlan, error) {
+	plan, ok := r.builtinPlans[identifier]
+	if !ok {
+		return ExecutionPlan{}, errors.New("built-in plan not found")
+	}
+	return plan, nil
+}
+
+func TestRuntimeRoutesDiagnosisSkillsWithoutLettingExpertReplaceContextSkills(t *testing.T) {
+	plans := routingPlanResolver{
+		builtinPlans: map[string]ExecutionPlan{
+			"application-diagnosis": {SourceSkillID: "application", SourceVersionID: "application-v1", Name: "application-diagnosis", Instruction: "application workflow"},
+			"repository-diagnosis":  {SourceSkillID: "repository", SourceVersionID: "repository-v1", Name: "repository-diagnosis", Instruction: "repository workflow"},
+		},
+		plans: map[string]ExecutionPlan{
+			"user:v1":       {SourceSkillID: "shared", SourceVersionID: "user-v1", Name: "user-skill", Instruction: "user workflow"},
+			"shared:v1":     {SourceSkillID: "shared", SourceVersionID: "shared-v1", Name: "shared-skill", Instruction: "duplicate workflow"},
+			"specialist:v1": {SourceSkillID: "specialist", SourceVersionID: "specialist-v1", Name: "specialist-skill", Instruction: "specialist workflow"},
+		},
+	}
+	expertProfile := Expert{ExpertID: "expert-1", ScopeID: "scope-1", Name: "custom", Enabled: true, Instruction: "expert strategy", SkillBindings: []SkillBinding{{SkillID: "shared", SkillVersionID: "v1"}, {SkillID: "specialist", SkillVersionID: "v1"}}}
+	var received Request
+	var events []Event
+	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
+		received = request
+		return Result{Output: "ok"}, nil
+	}}).WithPlanResolver(plans).WithExpertResolver(fakeExpertResolver{profile: expertProfile})
+	_, err := runtime.Execute(context.Background(), Request{
+		ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", Instruction: "platform contract",
+		SkillID: "user", SkillVersionID: "v1", ExpertID: "expert-1",
+		AutomaticSkills: []AutomaticSkill{{Identifier: "application-diagnosis", Reason: "application context"}, {Identifier: "repository-diagnosis", Reason: "repository target"}},
+		EventSink:       func(event Event) error { events = append(events, event); return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, term := range []string{"platform contract", "application workflow", "repository workflow", "user workflow", "expert strategy", "specialist workflow"} {
+		if !strings.Contains(received.Instruction, term) {
+			t.Fatalf("diagnosis instruction missing %q: %q", term, received.Instruction)
+		}
+	}
+	for _, ordered := range [][2]string{{"platform contract", "application workflow"}, {"application workflow", "repository workflow"}, {"repository workflow", "user workflow"}, {"user workflow", "expert strategy"}, {"expert strategy", "specialist workflow"}} {
+		if strings.Index(received.Instruction, ordered[0]) >= strings.Index(received.Instruction, ordered[1]) {
+			t.Fatalf("instruction order %q before %q: %q", ordered[0], ordered[1], received.Instruction)
+		}
+	}
+	if strings.Count(received.Instruction, "user workflow") != 1 || strings.Contains(received.Instruction, "duplicate workflow") {
+		t.Fatalf("duplicate skill was activated: %q", received.Instruction)
+	}
+	activated, skipped := 0, 0
+	for _, event := range events {
+		if event.Type == "execution.skill.activated" {
+			activated++
+		}
+		if event.Type == "execution.skill.skipped" {
+			skipped++
+		}
+	}
+	if activated != 4 || skipped != 1 {
+		t.Fatalf("skill routing events=%+v, want four activations and one de-duplication", events)
+	}
+}
+
+func TestRuntimeRejectsAutomaticDiagnosisSkillWithoutBuiltinResolver(t *testing.T) {
+	runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
+		t.Fatal("runner must not execute when an automatic skill cannot resolve")
+		return Result{}, nil
+	}}).WithPlanResolver(struct{ PlanResolver }{})
+	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", AutomaticSkills: []AutomaticSkill{{Identifier: "application-diagnosis"}}})
+	if err == nil || result.ErrorCode != "skill_activation" {
+		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
 
