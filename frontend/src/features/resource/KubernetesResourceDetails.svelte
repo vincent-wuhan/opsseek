@@ -31,7 +31,7 @@
       : `${accessMode === 'agent' ? 'Agent' : 'Direct'}·${connectionMode}`;
   $: transportCredential =
     accessMode === 'agent' && !resource.credential_configured
-      ? '由 MCPServer 管理'
+      ? '由 MCP 管理'
       : resource.credential_configured
         ? connectionModeKey === 'kubeconfig'
           ? '包含在 kubeconfig 中'
@@ -39,7 +39,7 @@
         : '未配置凭据';
   $: connectionCredential =
     accessMode === 'agent' && !resource.credential_configured
-      ? '由 MCPServer 管理'
+      ? '由 MCP 管理'
       : resource.credential_configured
         ? connectionModeKey === 'kubeconfig'
           ? 'Kubeconfig 已配置'
@@ -47,7 +47,7 @@
         : '未配置凭据';
   $: endpoint =
     accessMode === 'agent'
-      ? mcpServerEndpoint || '关联 MCPServer'
+      ? mcpServerEndpoint || '关联 MCP'
       : connectionModeKey === 'kubeconfig'
         ? String(resourceCheck?.endpoint ?? '').trim() ||
           '未获取 Kubernetes API Server'

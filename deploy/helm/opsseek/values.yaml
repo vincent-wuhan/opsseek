@@ -13,21 +13,37 @@ otelExporterEndpoint: ""
 cacheBackend: postgres
 storageBackend: postgres
 storageS3Provider: minio
+messageQueue:
+  backend: postgres
+nats:
+  enabled: false
+  image: nats:2.11-alpine
+  url: ""
+  # Leave empty to derive a release-unique prefix from the Helm fullname.
+  prefix: ""
 
 operation:
   enabled: false
 
-api:
-  replicas: 2
+# Default: one embedded app Deployment with all three roles. To split roles,
+# set server.roles=server and enable worker/scheduler below.
+server:
+  roles: "server,scheduler,worker"
+  enabled: true
+  replicas: 1
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 512Mi}
 worker:
+  enabled: false
+  roles: "worker"
   replicas: 2
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 512Mi}
 scheduler:
+  enabled: false
+  roles: "scheduler"
   replicas: 1
   resources:
     requests: {cpu: 50m, memory: 64Mi}

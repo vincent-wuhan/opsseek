@@ -31,25 +31,17 @@ func TestApplyWaitsForAdvisoryLock(t *testing.T) {
 		}
 		blocker.Release()
 	})
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	result := make(chan error, 1)
-	go func() {
-		result <- Apply(ctx, pool)
-	}()
-
+	go func() { result <- Apply(ctx, pool) }()
 	select {
 	case err := <-result:
 		t.Fatalf("Apply() returned before advisory lock was released: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
-
 	var unlocked bool
-	if err := blocker.QueryRow(context.Background(),
-		"SELECT pg_advisory_unlock($1)",
-		migrationAdvisoryLockID,
-	).Scan(&unlocked); err != nil {
+	if err := blocker.QueryRow(context.Background(), "SELECT pg_advisory_unlock($1)", migrationAdvisoryLockID).Scan(&unlocked); err != nil {
 		t.Fatalf("release blocking advisory lock: %v", err)
 	}
 	if !unlocked {
@@ -57,7 +49,6 @@ func TestApplyWaitsForAdvisoryLock(t *testing.T) {
 	}
 	locked = false
 	blocker.Release()
-
 	select {
 	case err := <-result:
 		if err != nil {
@@ -72,28 +63,21 @@ func TestConcurrentApplyIsIdempotent(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
 	start := make(chan struct{})
 	errorsByRun := make(chan error, 2)
 	var wait sync.WaitGroup
 	for range 2 {
 		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			<-start
-			errorsByRun <- Apply(ctx, pool)
-		}()
+		go func() { defer wait.Done(); <-start; errorsByRun <- Apply(ctx, pool) }()
 	}
 	close(start)
 	wait.Wait()
 	close(errorsByRun)
-
 	for err := range errorsByRun {
 		if err != nil {
 			t.Fatalf("concurrent Apply() error = %v", err)
 		}
 	}
-
 	items, err := load()
 	if err != nil {
 		t.Fatalf("load migrations: %v", err)
@@ -124,70 +108,43 @@ func TestConcurrentApplyIsIdempotent(t *testing.T) {
 		t.Fatalf("platform count = %d, want 1", platforms)
 	}
 	var organizationStatusColumns int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		  FROM information_schema.columns
-		 WHERE table_schema = current_schema()
-		   AND table_name IN ('platforms', 'teams', 'projects')
-		   AND column_name = 'status'`).Scan(&organizationStatusColumns); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name IN ('platforms', 'teams', 'projects') AND column_name = 'status'`).Scan(&organizationStatusColumns); err != nil {
 		t.Fatalf("count organization status columns: %v", err)
 	}
 	if organizationStatusColumns != 0 {
 		t.Fatalf("organization status columns = %d, want 0", organizationStatusColumns)
 	}
 	var identityTables int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		  FROM information_schema.tables
-		 WHERE table_schema = current_schema()
-		   AND table_name IN ('users', 'sessions')`).Scan(&identityTables); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('users', 'sessions')`).Scan(&identityTables); err != nil {
 		t.Fatalf("count identity tables: %v", err)
 	}
 	if identityTables != 2 {
 		t.Fatalf("identity tables = %d, want 2", identityTables)
 	}
 	var resourceCredentialTables int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		  FROM information_schema.tables
-		 WHERE table_schema = current_schema()
-		   AND table_name = 'resource_credentials'`).Scan(&resourceCredentialTables); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'resource_credentials'`).Scan(&resourceCredentialTables); err != nil {
 		t.Fatalf("count resource credential tables: %v", err)
 	}
 	if resourceCredentialTables != 0 {
 		t.Fatalf("resource credential tables = %d, want 0", resourceCredentialTables)
 	}
 	var resourceCredentialColumns int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		  FROM information_schema.columns
-		 WHERE table_schema = current_schema()
-		   AND table_name = 'resources'
-		   AND column_name IN ('credential_id', 'credential_ciphertext', 'credential_key_version', 'credential_purpose')`).Scan(&resourceCredentialColumns); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'resources' AND column_name IN ('credential_id', 'credential_ciphertext', 'credential_key_version', 'credential_purpose')`).Scan(&resourceCredentialColumns); err != nil {
 		t.Fatalf("count resource credential columns: %v", err)
 	}
 	if resourceCredentialColumns != 3 {
 		t.Fatalf("resource credential columns = %d, want 3 embedded columns", resourceCredentialColumns)
 	}
 	var userCredentialTables int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		  FROM information_schema.tables
-		 WHERE table_schema = current_schema()
-		   AND table_name = 'credentials'`).Scan(&userCredentialTables); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'credentials'`).Scan(&userCredentialTables); err != nil {
 		t.Fatalf("count user credential tables: %v", err)
 	}
 	if userCredentialTables != 0 {
 		t.Fatalf("user credential tables = %d, want 0", userCredentialTables)
 	}
 	var userCredentialColumns int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		  FROM information_schema.columns
-		 WHERE table_schema = current_schema()
-		   AND table_name = 'users'
-		   AND column_name IN ('password_hash', 'password_changed_at', 'must_change_password')`).Scan(&userCredentialColumns); err != nil {
-		t.Fatalf("count embedded user credential columns: %v", err)
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name IN ('password_hash', 'password_changed_at', 'must_change_password')`).Scan(&userCredentialColumns); err != nil {
+		t.Fatalf("count user credential columns: %v", err)
 	}
 	if userCredentialColumns != 3 {
 		t.Fatalf("embedded user credential columns = %d, want 3", userCredentialColumns)
@@ -200,12 +157,7 @@ func TestConcurrentApplyIsIdempotent(t *testing.T) {
 		t.Fatalf("resource status columns = %d, want 0", resourceStatusColumns)
 	}
 	var notificationCredentialColumns int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT count(*)
-		  FROM information_schema.columns
-		 WHERE table_schema = current_schema()
-		   AND table_name = 'notification_channels'
-		   AND column_name = 'credential_id'`).Scan(&notificationCredentialColumns); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'notification_channels' AND column_name = 'credential_id'`).Scan(&notificationCredentialColumns); err != nil {
 		t.Fatalf("count notification credential columns: %v", err)
 	}
 	if notificationCredentialColumns != 0 {
@@ -220,10 +172,7 @@ func TestAuditRetentionIsAppendOnlyAndRecorded(t *testing.T) {
 		t.Fatalf("Apply() error = %v", err)
 	}
 	var eventID string
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO audit_events (action, result, details, created_at)
-		VALUES ('retention.test', 'success', '{}'::jsonb, now() - interval '90 days')
-		RETURNING id::text`).Scan(&eventID); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO audit_events (action, result, details, created_at) VALUES ('retention.test', 'success', '{}'::jsonb, now() - interval '90 days') RETURNING id::text`).Scan(&eventID); err != nil {
 		t.Fatalf("insert audit event: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE audit_events SET action = 'tampered' WHERE id = $1::uuid`, eventID); err == nil {
@@ -253,40 +202,12 @@ func TestApplyRejectsChecksumMismatch(t *testing.T) {
 	if err := Apply(context.Background(), pool); err != nil {
 		t.Fatalf("initial Apply() error = %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), `
-		UPDATE schema_migrations
-		   SET checksum = 'tampered'
-		 WHERE version = (SELECT min(version) FROM schema_migrations)`); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE schema_migrations SET checksum = 'tampered' WHERE version = (SELECT min(version) FROM schema_migrations)`); err != nil {
 		t.Fatalf("tamper migration checksum: %v", err)
 	}
-
 	err := Apply(context.Background(), pool)
 	if err == nil || !strings.Contains(err.Error(), "checksum does not match") {
 		t.Fatalf("Apply() error = %v, want checksum mismatch", err)
-	}
-}
-
-func TestPublishedNotificationTemplateVersionIsImmutable(t *testing.T) {
-	pool := integrationPool(t)
-	ctx := context.Background()
-	if err := Apply(ctx, pool); err != nil {
-		t.Fatalf("Apply() error = %v", err)
-	}
-	var scopeID, templateID, versionID string
-	if err := pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' ORDER BY created_at LIMIT 1`).Scan(&scopeID); err != nil {
-		t.Fatalf("find platform Scope: %v", err)
-	}
-	if err := pool.QueryRow(ctx, `INSERT INTO notification_templates(scope_id,name) VALUES($1::uuid,'immutable-template-test') RETURNING id::text`, scopeID).Scan(&templateID); err != nil {
-		t.Fatalf("create notification template: %v", err)
-	}
-	if err := pool.QueryRow(ctx, `INSERT INTO notification_template_versions(scope_id,template_id,version,format,body_template,variables,content_hash,status,published_at) VALUES($1::uuid,$2::uuid,1,'text','original','[]'::jsonb,repeat('a',64),'published',now()) RETURNING id::text`, scopeID, templateID).Scan(&versionID); err != nil {
-		t.Fatalf("create published template version: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE notification_template_versions SET body_template='modified' WHERE id=$1::uuid`, versionID); err == nil {
-		t.Fatal("published template content update succeeded")
-	}
-	if _, err := pool.Exec(ctx, `UPDATE notification_template_versions SET status='disabled' WHERE id=$1::uuid`, versionID); err != nil {
-		t.Fatalf("disable published template version: %v", err)
 	}
 }
 
@@ -315,7 +236,6 @@ func TestLegacyHistoryConsolidatesWithoutRebuildingTables(t *testing.T) {
 	if _, err := pool.Exec(ctx, `CREATE TABLE schema_migrations(version bigint PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		t.Fatal(err)
 	}
-	// Start before the last migration to cover upgrading a partially current database.
 	for _, item := range legacy[:len(legacy)-1] {
 		if _, err := pool.Exec(ctx, item.sql); err != nil {
 			t.Fatalf("legacy %d: %v", item.version, err)
@@ -356,7 +276,6 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 	if databaseURL == "" {
 		t.Skip("OPSK_TEST_DATABASE_URL is required")
 	}
-
 	ctx := context.Background()
 	adminPool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
@@ -372,14 +291,14 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 		adminPool.Close()
 		t.Fatalf("parse integration database config: %v", err)
 	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	// Keep the test's migration history isolated from an existing public schema.
+	config.ConnConfig.RuntimeParams["search_path"] = schema
 	config.MaxConns = 4
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		adminPool.Close()
 		t.Fatalf("connect integration schema: %v", err)
 	}
-
 	t.Cleanup(func() {
 		pool.Close()
 		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")

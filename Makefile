@@ -54,19 +54,19 @@ endef
 	db-up db-down db-clean db-logs \
 	obs-up obs-down obs-clean obs-logs \
 	infra-up infra-down infra-clean infra-logs \
-	build api-build worker-build scheduler-build frontend-build webui-assets app-build backend-build \
-	api-run worker-run scheduler-run frontend-run app-run \
-	image api-image worker-image scheduler-image frontend-image app-image \
-	api-up api-down api-clean api-logs \
+	build server-build worker-build scheduler-build frontend-build webui-assets app-build backend-build \
+	server-run worker-run scheduler-run frontend-run app-run \
+	image server-image worker-image scheduler-image frontend-image app-image \
+	server-up server-down server-clean server-logs \
 	worker-up worker-down worker-clean worker-logs \
 	scheduler-up scheduler-down scheduler-clean scheduler-logs \
 	frontend-up frontend-down frontend-clean frontend-logs \
 	app-up app-down app-clean app-logs \
 	test backend-test frontend-test backend-embedded-test backend-integration-test \
-	mcp-build docker-mcp-build host-mcp-build kubernetes-mcp-build \
-	mcp-run docker-mcp-run host-mcp-run kubernetes-mcp-run \
-	mcp-image docker-mcp-image host-mcp-image kubernetes-mcp-image \
-	mcp-test docker-mcp-test host-mcp-test kubernetes-mcp-test \
+	mcp-build docker-mcp-build host-mcp-build kubernetes-mcp-build nats-mcp-build \
+	mcp-run docker-mcp-run host-mcp-run kubernetes-mcp-run nats-mcp-run \
+	mcp-image docker-mcp-image host-mcp-image kubernetes-mcp-image nats-mcp-image \
+	mcp-test docker-mcp-test host-mcp-test kubernetes-mcp-test nats-mcp-test \
 	backend-lint frontend-lint deploy-lint helm-lint lint \
 	quality format format-check llm-provider-test
 
@@ -75,7 +75,7 @@ help: ## Show available commands.
 
 deps: ## Download backend and frontend dependencies.
 	cd backend && go mod download
-	cd frontend && npm install --registry="$(NPM_REGISTRY)"
+	cd frontend && npm_config_registry="$(NPM_REGISTRY)" npm install
 
 env: ## Create and synchronize the local environment files.
 	@mkdir -p deploy/compose
@@ -134,19 +134,15 @@ infra-logs: env ## Follow database and observability logs.
 	$(call compose,--profile obs logs -f postgres jaeger otel-collector prometheus loki grafana)
 
 # Service artifacts
-build: api-build worker-build scheduler-build frontend-build app-build ## Build API, Worker, Scheduler, Frontend, and App artifacts.
+build: server-build worker-build scheduler-build frontend-build app-build ## Build Server, Worker, Scheduler, Frontend, and App artifacts.
 
-api-build: ## Build the API binary.
+server-build: ## Build the Server binary.
 	mkdir -p backend/bin
-	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -o bin/opsseek-api ./cmd/api
+	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -o bin/opsseek-server ./cmd/server
 
-worker-build: ## Build the Worker binary.
-	mkdir -p backend/bin
-	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -o bin/opsseek-worker ./cmd/worker
+worker-build: server-build ## Build the shared binary used by the Worker role.
 
-scheduler-build: ## Build the Scheduler binary.
-	mkdir -p backend/bin
-	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -o bin/opsseek-scheduler ./cmd/scheduler
+scheduler-build: server-build ## Build the shared binary used by the Scheduler role.
 
 frontend-build: ## Build the frontend static assets.
 	cd frontend && npm run build
@@ -158,32 +154,32 @@ webui-assets: frontend-build ## Copy frontend assets for the embedded App.
 
 app-build: webui-assets ## Build the embedded App binary.
 	mkdir -p backend/bin
-	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -tags=embed_webui -o bin/opsseek-app ./cmd/api
+	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -tags=embed_webui -o bin/opsseek-app ./cmd/server
 
-backend-build: api-build worker-build scheduler-build app-build ## Build all backend service binaries.
+backend-build: server-build worker-build scheduler-build app-build ## Build all backend service binaries.
 
 # Service processes
-api-run: env ## Run the API server directly in the development environment.
-	set -a; source .env; set +a; cd backend && go run ./cmd/api
+server-run: env ## Run the Server role directly in the development environment.
+	set -a; source .env; set +a; cd backend && OPSK_SERVICE_ROLES=server go run ./cmd/server
 
 worker-run: env ## Run the Worker directly in the development environment.
-	set -a; source .env; set +a; cd backend && go run ./cmd/worker
+	set -a; source .env; set +a; cd backend && OPSK_SERVICE_ROLES=worker OPSK_LISTEN_PORT=8081 go run ./cmd/server
 
 scheduler-run: env ## Run the Scheduler directly in the development environment.
-	set -a; source .env; set +a; cd backend && go run ./cmd/scheduler
+	set -a; source .env; set +a; cd backend && OPSK_SERVICE_ROLES=scheduler OPSK_LISTEN_PORT=8082 go run ./cmd/server
 
 frontend-run: env ## Run the frontend development server directly.
 	set -a; source .env; set +a; cd frontend && npm run dev
 
 app-run: env webui-assets ## Build and embed the frontend, then run the app directly.
-	set -a; source .env; set +a; cd backend && go run -tags=embed_webui ./cmd/api
+	set -a; source .env; set +a; cd backend && go run -tags=embed_webui ./cmd/server
 
 # Service images and containers
 # Host-built image artifacts must be static Linux binaries; leave normal builds native.
 ifeq ($(DOCKERFILE),deploy/Dockerfile)
-api-image worker-image scheduler-image app-image docker-mcp-image host-mcp-image kubernetes-mcp-image: export GOOS := linux
-api-image worker-image scheduler-image app-image docker-mcp-image host-mcp-image kubernetes-mcp-image: CGO_ENABLED := 0
-api-image: api-build
+server-image worker-image scheduler-image app-image docker-mcp-image host-mcp-image kubernetes-mcp-image nats-mcp-image: export GOOS := linux
+server-image worker-image scheduler-image app-image docker-mcp-image host-mcp-image kubernetes-mcp-image nats-mcp-image: CGO_ENABLED := 0
+server-image: server-build
 worker-image: worker-build
 scheduler-image: scheduler-build
 frontend-image: frontend-build
@@ -191,12 +187,13 @@ app-image: app-build
 docker-mcp-image: docker-mcp-build
 host-mcp-image: host-mcp-build
 kubernetes-mcp-image: kubernetes-mcp-build
+nats-mcp-image: nats-mcp-build
 endif
 
-image: api-image worker-image scheduler-image frontend-image app-image ## Build all service images.
+image: server-image worker-image scheduler-image frontend-image app-image ## Build all service images.
 
-api-image: ## Build the API image.
-	$(call docker-image,api)
+server-image: ## Build the Server image.
+	$(call docker-image,server)
 
 worker-image: ## Build the Worker image.
 	$(call docker-image,worker)
@@ -210,17 +207,17 @@ frontend-image: ## Build the standalone frontend image.
 app-image: ## Build the embedded app image.
 	$(call docker-image,app)
 
-api-up: env api-image ## Start the API container.
-	$(call compose,--profile svc up -d --wait --wait-timeout 180 api)
+server-up: env server-image ## Start the Server container.
+	$(call compose,--profile svc up -d --wait --wait-timeout 180 server)
 
-api-down: env ## Stop the API container.
-	$(call compose,--profile svc stop api)
+server-down: env ## Stop the Server container.
+	$(call compose,--profile svc stop server)
 
-api-clean: env ## Remove the API container without removing shared data or images.
-	$(call compose,--profile svc rm -s -f api)
+server-clean: env ## Remove the Server container without removing shared data or images.
+	$(call compose,--profile svc rm -s -f server)
 
-api-logs: env ## Follow API logs.
-	$(call compose,--profile svc logs -f api)
+server-logs: env ## Follow Server logs.
+	$(call compose,--profile svc logs -f server)
 
 worker-up: env worker-image ## Start the Worker container.
 	$(call compose,--profile svc up -d --wait --wait-timeout 180 worker)
@@ -283,10 +280,10 @@ backend-embedded-test: webui-assets ## Test embedded Web UI and HTTP API.
 	cd backend && go test -tags=embed_webui ./webui ./httpapi
 
 backend-integration-test: ## Run PostgreSQL-backed integration tests.
-	set -a; source .env; set +a; cd backend && go test -tags=integration ./migrations ./organization ./identity ./authorization ./resource ./discovery ./connector ./diagnosis ./inspection ./operation ./e2e
+	set -a; source .env; set +a; cd backend && go test -tags=integration ./migrations ./organization ./identity ./authorization ./resource ./connector ./diagnosis ./inspection ./process
 
 # MCP artifacts
-mcp-build: docker-mcp-build host-mcp-build kubernetes-mcp-build ## Build all MCP binaries.
+mcp-build: docker-mcp-build host-mcp-build kubernetes-mcp-build nats-mcp-build ## Build all MCP binaries.
 
 docker-mcp-build: ## Build the standalone Docker MCP server binary.
 	mkdir -p backend/bin
@@ -300,8 +297,12 @@ kubernetes-mcp-build: ## Build the standalone Kubernetes MCP server binary.
 	mkdir -p backend/bin
 	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -o bin/opsseek-kubernetes-mcp ./cmd/kubernetes-mcp
 
+nats-mcp-build: ## Build the standalone NATS MCP server binary.
+	mkdir -p backend/bin
+	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -ldflags "$(GO_LDFLAGS)" -o bin/opsseek-nats-mcp ./cmd/nats-mcp
+
 # MCP processes
-mcp-run: docker-mcp-run host-mcp-run kubernetes-mcp-run ## Run the MCP services.
+mcp-run: docker-mcp-run host-mcp-run kubernetes-mcp-run nats-mcp-run ## Run the MCP services.
 
 docker-mcp-run: ## Run the standalone Docker MCP server.
 	set -a; source .env; set +a; cd backend && go run ./cmd/docker-mcp
@@ -312,8 +313,11 @@ host-mcp-run: ## Run the standalone Host MCP agent.
 kubernetes-mcp-run: ## Run the standalone Kubernetes MCP server.
 	set -a; source .env; set +a; cd backend && go run ./cmd/kubernetes-mcp
 
+nats-mcp-run: ## Run the standalone NATS MCP server.
+	set -a; source .env; set +a; cd backend && go run ./cmd/nats-mcp
+
 # MCP images
-mcp-image: docker-mcp-image host-mcp-image kubernetes-mcp-image ## Build all MCP images.
+mcp-image: docker-mcp-image host-mcp-image kubernetes-mcp-image nats-mcp-image ## Build all MCP images.
 
 docker-mcp-image: ## Build the Docker MCP image.
 	$(call docker-image,docker-mcp)
@@ -324,8 +328,11 @@ host-mcp-image: ## Build the Host MCP image.
 kubernetes-mcp-image: ## Build the Kubernetes MCP image.
 	$(call docker-image,kubernetes-mcp)
 
+nats-mcp-image: ## Build the NATS MCP image.
+	$(call docker-image,nats-mcp)
+
 # MCP tests
-mcp-test: docker-mcp-test host-mcp-test kubernetes-mcp-test ## Run all MCP tests.
+mcp-test: docker-mcp-test host-mcp-test kubernetes-mcp-test nats-mcp-test ## Run all MCP tests.
 
 docker-mcp-test: ## Run docker-mcp unit and Docker Engine simulator tests.
 	cd backend && go test ./mcpserver/docker/... ./cmd/docker-mcp
@@ -335,6 +342,9 @@ host-mcp-test: ## Run Host MCP unit tests.
 
 kubernetes-mcp-test: ## Run Kubernetes MCP unit tests.
 	cd backend && go test ./mcpserver/kubernetes/... ./cmd/kubernetes-mcp
+
+nats-mcp-test: ## Run NATS MCP unit tests.
+	cd backend && go test ./tool/nats ./mcpserver/nats/... ./cmd/nats-mcp
 
 # Lint
 backend-lint: ## Run backend static checks.

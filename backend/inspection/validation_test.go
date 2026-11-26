@@ -2,47 +2,62 @@ package inspection
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 )
 
-func TestNormalizePolicyRequiresBoundedAuthorizedIntent(t *testing.T) {
-	base := Policy{ScopeID: "scope-1", Name: "API health", Cron: "0 * * * *", Timezone: "Asia/Shanghai", TargetResourceIDs: []string{"target-1", "target-1"}, Timeout: time.Minute, MaxConcurrent: 1, MaxToolCalls: 12, MaxTokens: 20000}
-	policy, err := normalizePolicy(base)
+func validTask() Task {
+	return Task{
+		ScopeID:           "scope-1",
+		Name:              "数据库状态",
+		Description:       "汇总连接数与慢查询。",
+		Cron:              "0 * * * *",
+		Timezone:          "Asia/Shanghai",
+		TargetResourceIDs: []string{"resource-1", "resource-1"},
+		Timeout:           time.Minute,
+		MaxToolCalls:      12,
+		MaxTokens:         20000,
+	}
+}
+
+func TestNormalizeTaskRequiresTargetAndBusinessInstruction(t *testing.T) {
+	task, err := normalizeTask(validTask())
 	if err != nil {
-		t.Fatalf("normalizePolicy() error = %v", err)
+		t.Fatalf("normalizeTask() error = %v", err)
 	}
-	if policy.Status != PolicyActive || len(policy.TargetResourceIDs) != 1 {
-		t.Fatalf("normalized policy = %#v", policy)
+	if task.Status != TaskActive || len(task.TargetResourceIDs) != 1 {
+		t.Fatalf("normalized task = %#v", task)
 	}
-	base.TargetResourceIDs, base.TargetLabels = nil, nil
-	if _, err := normalizePolicy(base); !errors.As(err, new(*ValidationError)) {
+
+	withoutTarget := validTask()
+	withoutTarget.TargetResourceIDs = nil
+	if _, err := normalizeTask(withoutTarget); !errors.As(err, new(*ValidationError)) {
 		t.Fatalf("missing target error = %v", err)
 	}
+
+	withoutInstruction := validTask()
+	withoutInstruction.Description = ""
+	if _, err := normalizeTask(withoutInstruction); !errors.As(err, new(*ValidationError)) {
+		t.Fatalf("missing instruction error = %v", err)
+	}
 }
 
-func TestNormalizePolicyAllowsApplicationTargets(t *testing.T) {
-	policy, err := normalizePolicy(Policy{
-		ScopeID: "scope-1", Name: "application health", Cron: "0 * * * *", Timezone: "UTC",
-		TargetApplicationIDs: []string{"app-1", "app-1"}, Timeout: time.Minute,
-		MaxConcurrent: 1, MaxToolCalls: 12, MaxTokens: 20000,
-	})
+func TestNormalizeTaskAllowsSkillWithoutDescriptionAndValidatesNotification(t *testing.T) {
+	task := validTask()
+	task.Description = ""
+	task.SkillID = "skill-1"
+	task.NotificationMode = NotifyByInstruction
+	task.NotificationChannelIDs = []string{"channel-1", "channel-1"}
+	normalized, err := normalizeTask(task)
 	if err != nil {
-		t.Fatalf("normalizePolicy() error = %v", err)
+		t.Fatalf("normalizeTask() error = %v", err)
 	}
-	if len(policy.TargetApplicationIDs) != 1 || policy.TargetApplicationIDs[0] != "app-1" {
-		t.Fatalf("application targets = %v, want one distinct app", policy.TargetApplicationIDs)
+	if len(normalized.NotificationChannelIDs) != 1 {
+		t.Fatalf("notification channels = %v, want one distinct channel", normalized.NotificationChannelIDs)
 	}
-}
 
-func TestNormalizePolicyRejectsExpertAndExpertGroupTogether(t *testing.T) {
-	_, err := normalizePolicy(Policy{
-		ScopeID: "scope-1", Name: "expert choice", Cron: "0 * * * *", Timezone: "UTC",
-		TargetLabels: map[string]string{"service": "api"}, ExpertID: "expert-1", ExpertGroupID: "group-1",
-		Timeout: time.Minute, MaxConcurrent: 1, MaxToolCalls: 12, MaxTokens: 20000,
-	})
-	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
-		t.Fatalf("expected mutually exclusive expert selection error, got %v", err)
+	task.NotificationChannelIDs = nil
+	if _, err := normalizeTask(task); !errors.As(err, new(*ValidationError)) {
+		t.Fatalf("notifying task without channel error = %v", err)
 	}
 }

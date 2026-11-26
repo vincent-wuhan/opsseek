@@ -151,14 +151,35 @@
 
   function handleCustomInput(event: Event) {
     customValue = (event.currentTarget as HTMLInputElement).value;
-    emit(customValue);
+    if (!multiple) emit(customValue);
   }
 
   function clearCustom() {
+    if (multiple) {
+      customValue = '';
+      return;
+    }
     value = '';
     customValue = '';
     dispatch('value', value);
     dispatch('change', value);
+  }
+
+  function commitCustom() {
+    const next = customValue.trim();
+    if (!multiple || !next) return;
+    if (!selectedValues.includes(next)) {
+      value = [...selectedValues.filter((item) => item !== allValue), next];
+      dispatch('value', value);
+      dispatch('change', value);
+    }
+    customValue = '';
+  }
+
+  function handleCustomKeydown(event: KeyboardEvent) {
+    if (!multiple || (event.key !== 'Enter' && event.key !== ',')) return;
+    event.preventDefault();
+    commitCustom();
   }
 
   function removeSelected(selectedValue: string) {
@@ -231,23 +252,7 @@
   bind:this={root}
 >
   <div class="dropdown-select-trigger" class:editable={allowCustom}>
-    {#if allowCustom}
-      <input
-        class="dropdown-select-input"
-        value={customValue || displayValue}
-        {placeholder}
-        {disabled}
-        aria-label={ariaLabel}
-        on:input={handleCustomInput}
-      />
-      {#if customValue}<button
-          class="dropdown-select-clear"
-          type="button"
-          aria-label="清空"
-          on:click|preventDefault|stopPropagation={clearCustom}
-          ><X size={13} /></button
-        >{/if}
-    {:else if multiple && taggedSelection}
+    {#if multiple && taggedSelection}
       <div
         class="dropdown-select-tags"
         role="button"
@@ -286,10 +291,35 @@
                 removeSelected(option.value)}><X size={12} /></button
             >
           </span>
-        {:else}
-          <span class="dropdown-select-value placeholder">{placeholder}</span>
         {/each}
+        {#if allowCustom}<input
+            class="dropdown-select-tag-input"
+            bind:value={customValue}
+            {placeholder}
+            {disabled}
+            aria-label={`${ariaLabel}（输入后按回车添加）`}
+            on:input={handleCustomInput}
+            on:keydown|stopPropagation={handleCustomKeydown}
+          />{:else if !selectedOptions.length}<span class="dropdown-select-value placeholder"
+            >{placeholder}</span
+          >{/if}
       </div>
+    {:else if allowCustom}
+      <input
+        class="dropdown-select-input"
+        value={customValue || displayValue}
+        {placeholder}
+        {disabled}
+        aria-label={ariaLabel}
+        on:input={handleCustomInput}
+      />
+      {#if customValue}<button
+          class="dropdown-select-clear"
+          type="button"
+          aria-label="清空"
+          on:click|preventDefault|stopPropagation={clearCustom}
+          ><X size={13} /></button
+        >{/if}
     {:else}
       <button
         class="dropdown-select-button"
@@ -491,6 +521,17 @@
   }
   .dropdown-select-tag.dragging {
     opacity: 0.45;
+  }
+  .dropdown-select-tag-input {
+    min-width: 120px;
+    flex: 1 1 140px;
+    height: 22px;
+    padding: 0 2px;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    font-size: 12px;
   }
   .dropdown-select-tag-remove {
     position: absolute;

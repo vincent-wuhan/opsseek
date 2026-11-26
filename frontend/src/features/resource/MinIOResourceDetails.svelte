@@ -9,7 +9,7 @@
 
   $: agent = String(resource.subtype ?? '').toLowerCase() === 'agent';
   $: endpoint = agent
-    ? mcpServerEndpoint || '关联 MCPServer'
+    ? mcpServerEndpoint || '关联 MCP'
     : resourceEndpointFor(resource);
   $: status = resourceCheck
     ? resourceCheck.status === 'succeeded'
@@ -32,7 +32,7 @@
     <div>
       <span>连接凭据</span><strong
         >{agent
-          ? '由 MCPServer 管理'
+          ? '由 MCP 管理'
           : resource.credential_configured
             ? '已配置'
             : '未配置'}</strong

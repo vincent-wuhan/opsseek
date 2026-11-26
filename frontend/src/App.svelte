@@ -60,18 +60,18 @@
   import MessageBanner from './components/MessageBanner.svelte';
   import OpsSeekLogo from './components/OpsSeekLogo.svelte';
   import TooltipPortal from './components/TooltipPortal.svelte';
-  import DiagnosisPage from './features/diagnosis/DiagnosisPage.svelte';
-  import LLMPage from './features/llm/LLMPage.svelte';
-  import ExpertsPage from './features/expert/ExpertsPage.svelte';
-  import SkillRegistryPage from './features/skill/SkillRegistryPage.svelte';
   import ProfilePage from './features/profile/ProfilePage.svelte';
   import AuthGate from './features/auth/AuthGate.svelte';
-  import InspectionPage from './features/inspection/InspectionPage.svelte';
-  import NotificationPage from './features/notification/NotificationPage.svelte';
-  import OverviewPage from './features/overview/OverviewPage.svelte';
-  import ProjectPage from './features/project/ProjectPage.svelte';
-  import ResourcePage from './features/resource/ResourcePage.svelte';
-  import AccessPage from './features/access/AccessPage.svelte';
+  import type OverviewPageComponent from './features/overview/OverviewPage.svelte';
+  import type ProjectPageComponent from './features/project/ProjectPage.svelte';
+  import type ResourcePageComponent from './features/resource/ResourcePage.svelte';
+  import type LLMPageComponent from './features/llm/LLMPage.svelte';
+  import type SkillRegistryPageComponent from './features/skill/SkillRegistryPage.svelte';
+  import type ExpertsPageComponent from './features/expert/ExpertsPage.svelte';
+  import type DiagnosisPageComponent from './features/diagnosis/DiagnosisPage.svelte';
+  import type InspectionPageComponent from './features/inspection/InspectionPage.svelte';
+  import type NotificationPageComponent from './features/notification/NotificationPage.svelte';
+  import type AccessPageComponent from './features/access/AccessPage.svelte';
   import Topbar from './layouts/Topbar.svelte';
   import AppShell from './layouts/AppShell.svelte';
   import {
@@ -118,6 +118,30 @@
   type Theme = UserPreferences['theme'];
   type SidebarMode = UserPreferences['sidebar_mode'];
   type AccessTab = 'teams' | 'users' | 'roles';
+  type FeaturePage = any;
+  let OverviewPage: typeof OverviewPageComponent | null = null;
+  let ProjectPage: typeof ProjectPageComponent | null = null;
+  let ResourcePage: typeof ResourcePageComponent | null = null;
+  let LLMPage: typeof LLMPageComponent | null = null;
+  let SkillRegistryPage: typeof SkillRegistryPageComponent | null = null;
+  let ExpertsPage: typeof ExpertsPageComponent | null = null;
+  let DiagnosisPage: typeof DiagnosisPageComponent | null = null;
+  let InspectionPage: typeof InspectionPageComponent | null = null;
+  let NotificationPage: typeof NotificationPageComponent | null = null;
+  let AccessPage: typeof AccessPageComponent | null = null;
+  const pageLoading: Partial<Record<View, Promise<void>>> = {};
+  const pageLoaders: Record<View, () => Promise<{ default: FeaturePage }>> = {
+    overview: () => import('./features/overview/OverviewPage.svelte'),
+    project: () => import('./features/project/ProjectPage.svelte'),
+    resource: () => import('./features/resource/ResourcePage.svelte'),
+    llm: () => import('./features/llm/LLMPage.svelte'),
+    skill: () => import('./features/skill/SkillRegistryPage.svelte'),
+    expert: () => import('./features/expert/ExpertsPage.svelte'),
+    diagnosis: () => import('./features/diagnosis/DiagnosisPage.svelte'),
+    inspection: () => import('./features/inspection/InspectionPage.svelte'),
+    notification: () => import('./features/notification/NotificationPage.svelte'),
+    access: () => import('./features/access/AccessPage.svelte')
+  };
   let authState: 'loading' | 'login' | 'ready' = 'loading';
   let currentUser: User | null = null;
   let workspaceUsers: User[] | null = null;
@@ -314,6 +338,47 @@
     previousView = view;
     if (view === 'diagnosis') void refreshDiagnosisContextResources();
   }
+  $: if (authState === 'ready' && currentUser && !currentUser.must_change_password) {
+    void loadPage(view);
+  }
+
+  function loadedPage(nextView: View) {
+    return {
+      overview: OverviewPage,
+      project: ProjectPage,
+      resource: ResourcePage,
+      llm: LLMPage,
+      skill: SkillRegistryPage,
+      expert: ExpertsPage,
+      diagnosis: DiagnosisPage,
+      inspection: InspectionPage,
+      notification: NotificationPage,
+      access: AccessPage
+    }[nextView];
+  }
+
+  function assignPage(nextView: View, component: FeaturePage) {
+    if (nextView === 'overview') OverviewPage = component;
+    else if (nextView === 'project') ProjectPage = component;
+    else if (nextView === 'resource') ResourcePage = component;
+    else if (nextView === 'llm') LLMPage = component;
+    else if (nextView === 'skill') SkillRegistryPage = component;
+    else if (nextView === 'expert') ExpertsPage = component;
+    else if (nextView === 'diagnosis') DiagnosisPage = component;
+    else if (nextView === 'inspection') InspectionPage = component;
+    else if (nextView === 'notification') NotificationPage = component;
+    else AccessPage = component;
+  }
+
+  function loadPage(nextView: View) {
+    if (loadedPage(nextView)) return Promise.resolve();
+    if (!pageLoading[nextView]) {
+      pageLoading[nextView] = pageLoaders[nextView]().then(({ default: component }) => {
+        assignPage(nextView, component);
+      });
+    }
+    return pageLoading[nextView]!;
+  }
 
   async function completeAuthenticatedSession(user: User, sessionNotice = '') {
     currentUser = user;
@@ -478,6 +543,7 @@
 
   function chooseView(nextView: View) {
     view = nextView;
+    void loadPage(nextView);
     if (nextView !== 'diagnosis') selectedApplicationId = '';
     notice = '';
     errorMessage = '';
@@ -1120,7 +1186,7 @@
       />
 
       {#if view === 'overview'}
-        <OverviewPage
+        {#if OverviewPage}<OverviewPage
           {teams}
           projects={visibleProjects}
           {visibleResources}
@@ -1148,9 +1214,9 @@
             selectedResourceId = resource.id;
             chooseView('resource');
           }}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'project'}
-        <ProjectPage
+        {#if ProjectPage}<ProjectPage
           {teams}
           allProjects={projects}
           {visibleProjects}
@@ -1195,6 +1261,7 @@
             applicationResourceResult = null;
             applicationResourceCancelledId = '';
             applicationResourceRequest = request;
+            void loadPage('resource');
           }}
           resourceCreationResult={applicationResourceResult}
           resourceCreationCancelledId={applicationResourceCancelledId}
@@ -1254,9 +1321,9 @@
             }
             chooseView('project');
           }}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
         {#if applicationResourceRequest}
-          <ResourcePage
+          {#if ResourcePage}<ResourcePage
             {visibleResources}
             bind:selectedResourceId
             bind:childSurfaceActive={resourceChildSurfaceActive}
@@ -1299,10 +1366,10 @@
               applicationResourceCancelledId = resource ? '' : requestId;
               applicationResourceRequest = null;
             }}
-          />
+          />{:else}<div class="page-loading" aria-busy="true">正在加载资源配置…</div>{/if}
         {/if}
       {:else if view === 'resource'}
-        <ResourcePage
+        {#if ResourcePage}<ResourcePage
           {visibleResources}
           bind:selectedResourceId
           {resourceNavigationTarget}
@@ -1337,9 +1404,9 @@
           {schemas}
           {activeMessage}
           {activeMessageTone}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'llm'}
-        <LLMPage
+        {#if LLMPage}<LLMPage
           {providers}
           scopeId={selectedScopeId}
           {scopeName}
@@ -1352,9 +1419,9 @@
           onProvidersChanged={(items) => (providers = items)}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'inspection'}
-        <InspectionPage
+        {#if InspectionPage}<InspectionPage
           scopeId={selectedScopeId}
           {executableTargets}
           {experts}
@@ -1363,15 +1430,15 @@
           {scopeName}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'notification'}
-        <NotificationPage
+        {#if NotificationPage}<NotificationPage
           scopeId={selectedScopeId}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'diagnosis'}
-        <DiagnosisPage
+        {#if DiagnosisPage}<DiagnosisPage
           scopeId={selectedScopeId}
           projectId={selectedProjectId}
           applicationProjects={activeScope?.type === 'platform'
@@ -1402,9 +1469,9 @@
           {experts}
           {expertGroups}
           currentUserId={currentUser?.id ?? ''}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'expert'}
-        <ExpertsPage
+        {#if ExpertsPage}<ExpertsPage
           profiles={experts}
           {projects}
           {resources}
@@ -1416,19 +1483,20 @@
           onReload={() => loadDomainCatalogs(selectedScopeId)}
           onNotice={(message: string) => (notice = message)}
           onError={(message: string) => (errorMessage = message)}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'skill'}
-        <SkillRegistryPage
+        {#if SkillRegistryPage}<SkillRegistryPage
           {skills}
+          {resources}
           manageScopes={skillManageScopes}
           scopeId={selectedScopeId}
           {scopeName}
           onReload={() => loadDomainCatalogs(selectedScopeId)}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {:else if view === 'access'}
-        <AccessPage
+        {#if AccessPage}<AccessPage
           bind:accessTab
           {openCreateTeamRequest}
           onCreateTeamRequestHandled={() => (openCreateTeamRequest = 0)}
@@ -1456,7 +1524,7 @@
           {isPlatformAdmin}
           onNotice={(message) => (notice = message)}
           onError={(message) => (errorMessage = message)}
-        />
+        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
       {/if}
     </main>
     {#if profileOpen}

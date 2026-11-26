@@ -19,7 +19,7 @@
         : 'Direct · 直接连接'}</strong
     ><small
       >{accessMode === 'agent'
-        ? mcpServerName || '未选择 MCPServer'
+        ? mcpServerName || '未选择 MCP'
         : url || '未设置 URL'}</small
     >
   </div>

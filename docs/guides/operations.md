@@ -2,7 +2,7 @@
 
 ## 1. 首次使用
 
-1. 启动 API/App，并确认 `/health/ready` 成功。
+1. 启动 Server/App，并确认 `/health/ready` 成功。
 2. 首次打开登录页，设置 `admin` 密码。
 3. 创建日常管理账号、团队、项目和最小权限用户组。
 4. 登记资源，先执行连接测试，再建立资源关系。
@@ -15,35 +15,35 @@
 2. 登记 Kubernetes、主机、Docker、数据库、消息队列和可观察性资源。
 3. 在资源详情中执行连接测试并确认能力状态。
 4. 在诊断中选择有权限的应用或资源，检查 Evidence 和未检查范围。
-5. 为确定性检查创建巡检策略，配置 Webhook 通知。
+5. 创建巡检任务，选择目标与可选的技能、专家或专家组；需要时为任务选择通知渠道。
 6. Medium/High 风险操作先看 dry-run，再由不同用户审批。
 
 没有 Evidence 的内容只能作为待验证推断；权限拒绝、超时和能力缺失都应保留在结果中。
 
 ## 3. 巡检和通知
 
-API 管理策略，Scheduler 创建任务，Worker 使用租约领取并执行。生产环境至少运行一个 Scheduler 和一个 Worker；Worker 可扩展，Scheduler 默认单副本。
+Server 管理巡检任务，Scheduler 按 Cron 和时区创建运行，Worker 使用租约领取并执行并独立投递通知。三者是同一程序的角色而非独立启动入口；默认 App 全部启用，不需再开两个进程。拆分部署需至少覆盖一个 Scheduler 和 Worker 角色，Worker 可扩展。角色由 `OPSK_SERVICE_ROLES` 选择；后台状态、最近调度时间和积压查询见[后台健康与退出](deployment.md#6-后台健康与退出)。
 
-- 同一“策略 + 调度窗口”只生成一条运行记录。
+- 同一“任务 + 调度窗口”只生成一条运行记录。
 - Worker 异常退出后，租约到期，其他 Worker 可重新领取。
 - 失败任务按退避策略重试，耗尽后标记失败。
-- 健康评分只使用确定性规则；LLM 只能解释 Finding，不能改变分数。
-- Webhook 使用 HMAC-SHA256 签名、10 秒超时和持久化投递记录。
+- Worker 基于任务描述、技能、专家/专家组与目标主动取证，输出自由 Markdown 报告；它可以是状态报告、查询结果或风险分析，不要求必须发现异常。
+- 通知由任务的 `none`、`always` 或 `by_instruction` 模式决定。报告先持久化，再异步投递；投递失败不会丢失报告或重复运行模型。
 
 本地运行：
 
 ```bash
-make api-run
+make server-run
 make scheduler-run
 make worker-run
 ```
 
 ## 4. 日常检查
 
-- API readiness、Worker/Scheduler 错误和任务租约。
+- Server readiness、Worker/Scheduler 错误和任务租约。
 - 数据库连接、锁等待、慢查询和迁移日志。
 - 资源权限、停用用户、过期会话和审计记录。
-- 巡检失败、Webhook 投递和 LLM 降级状态。
+- 巡检失败、报告中的未覆盖/执行失败说明，以及通知投递状态。
 - 高风险操作的审批人、参数摘要和执行结果。
 
 故障时保留 Request ID、执行 ID、镜像 digest 和时间窗口，不要反复提交或放宽权限来“试错”。

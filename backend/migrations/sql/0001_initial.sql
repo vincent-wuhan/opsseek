@@ -24,37 +24,16 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION prevent_published_notification_template_changes() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF OLD.status <> 'draft' AND (
-        NEW.template_id IS DISTINCT FROM OLD.template_id OR
-        NEW.scope_id IS DISTINCT FROM OLD.scope_id OR
-        NEW.version IS DISTINCT FROM OLD.version OR
-        NEW.format IS DISTINCT FROM OLD.format OR
-        NEW.title_template IS DISTINCT FROM OLD.title_template OR
-        NEW.body_template IS DISTINCT FROM OLD.body_template OR
-        NEW.payload_template IS DISTINCT FROM OLD.payload_template OR
-        NEW.variables IS DISTINCT FROM OLD.variables OR
-        NEW.content_hash IS DISTINCT FROM OLD.content_hash OR
-        NEW.created_by IS DISTINCT FROM OLD.created_by OR
-        NEW.created_at IS DISTINCT FROM OLD.created_at OR
-        NEW.published_at IS DISTINCT FROM OLD.published_at OR
-        NOT (NEW.status = OLD.status OR (OLD.status = 'published' AND NEW.status = 'disabled'))
-    ) THEN
-        RAISE EXCEPTION 'published notification template versions are immutable';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
 CREATE FUNCTION prevent_expert_version_changes() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF ROW(NEW.expert_id, NEW.version, NEW.config, NEW.created_by, NEW.created_at)
-       IS DISTINCT FROM ROW(OLD.expert_id, OLD.version, OLD.config, OLD.created_by, OLD.created_at)
+    IF NEW.config IS DISTINCT FROM OLD.config THEN
+        PERFORM assert_capability_mutable('expert', OLD.expert_id, OLD.id);
+        NEW.revision := OLD.revision + 1;
+    END IF;
+    IF ROW(NEW.expert_id, NEW.version, NEW.created_by, NEW.created_at)
+       IS DISTINCT FROM ROW(OLD.expert_id, OLD.version, OLD.created_by, OLD.created_at)
        OR NOT (NEW.status = OLD.status OR (OLD.status = 'draft' AND NEW.status IN ('published', 'disabled')) OR (OLD.status = 'published' AND NEW.status = 'disabled'))
        OR (OLD.status <> 'draft' AND NEW.published_at IS DISTINCT FROM OLD.published_at)
     THEN
@@ -68,8 +47,12 @@ CREATE FUNCTION prevent_expert_group_version_changes() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF ROW(NEW.group_id, NEW.version, NEW.config, NEW.created_by, NEW.created_at)
-       IS DISTINCT FROM ROW(OLD.group_id, OLD.version, OLD.config, OLD.created_by, OLD.created_at)
+    IF NEW.config IS DISTINCT FROM OLD.config THEN
+        PERFORM assert_capability_mutable('expert_group', OLD.group_id, OLD.id);
+        NEW.revision := OLD.revision + 1;
+    END IF;
+    IF ROW(NEW.group_id, NEW.version, NEW.created_by, NEW.created_at)
+       IS DISTINCT FROM ROW(OLD.group_id, OLD.version, OLD.created_by, OLD.created_at)
        OR NOT (NEW.status = OLD.status OR (OLD.status = 'draft' AND NEW.status IN ('published', 'disabled')) OR (OLD.status = 'published' AND NEW.status = 'disabled'))
        OR (OLD.status <> 'draft' AND NEW.published_at IS DISTINCT FROM OLD.published_at)
     THEN
@@ -82,13 +65,15 @@ $$;
 CREATE FUNCTION validate_expert_group_member() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    version_id uuid;
+    owner_id uuid;
 BEGIN
-    IF TG_OP <> 'INSERT' THEN
-        RAISE EXCEPTION 'expert group members are immutable after the draft is created';
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM expert_group_versions WHERE id = NEW.group_version_id AND status = 'draft') THEN
-        RAISE EXCEPTION 'expert group members are immutable after the draft is created';
-    END IF;
+    version_id := CASE WHEN TG_OP='DELETE' THEN OLD.group_version_id ELSE NEW.group_version_id END;
+    SELECT group_id INTO owner_id FROM expert_group_versions WHERE id=version_id;
+    PERFORM assert_capability_mutable('expert_group', owner_id, version_id);
+    UPDATE expert_group_versions SET revision=revision+1 WHERE id=version_id;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
 $$;
@@ -131,82 +116,6 @@ END;
 $$;
 
 COMMENT ON FUNCTION prune_audit_events(p_cutoff timestamp with time zone, p_export_reference text, p_requested_by text) IS 'Delete exported audit events older than the retention cutoff and append an immutable retention record.';
-
-CREATE FUNCTION reject_notification_attempt_mutation() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    RAISE EXCEPTION 'notification delivery attempts are append-only';
-END;
-$$;
-
-CREATE FUNCTION reject_notification_event_mutation() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    RAISE EXCEPTION 'notification events are immutable';
-END;
-$$;
-
-CREATE FUNCTION reject_notification_route_snapshot_mutation() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF ROW(NEW.scope_id, NEW.event_id, NEW.rule_id, NEW.channel_id, NEW.channel_version_id, NEW.template_version_id, NEW.idempotency_key, NEW.route_snapshot, NEW.snapshot_hash)
-       IS DISTINCT FROM ROW(OLD.scope_id, OLD.event_id, OLD.rule_id, OLD.channel_id, OLD.channel_version_id, OLD.template_version_id, OLD.idempotency_key, OLD.route_snapshot, OLD.snapshot_hash) THEN
-        RAISE EXCEPTION 'notification delivery route snapshot is immutable';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION reject_notification_share_revocation() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE
-    in_use boolean;
-BEGIN
-    IF OLD.share_with_children AND NOT NEW.share_with_children THEN
-        IF TG_TABLE_NAME = 'notification_rules' THEN
-            SELECT EXISTS (
-                SELECT 1 FROM inspection_policy_notification_rules binding
-                 WHERE binding.rule_id = OLD.id
-                   AND binding.rule_scope_id = OLD.scope_id
-                   AND binding.scope_id <> binding.rule_scope_id
-            ) INTO in_use;
-        ELSIF TG_TABLE_NAME = 'notification_channels' THEN
-            SELECT EXISTS (
-                SELECT 1
-                  FROM notification_rule_routes route
-                  JOIN inspection_policy_notification_rules binding
-                    ON binding.rule_id = route.rule_id AND binding.rule_scope_id = route.scope_id
-                 WHERE route.channel_id = OLD.id
-                   AND route.scope_id = OLD.scope_id
-                   AND route.retired_at IS NULL
-                   AND binding.scope_id <> binding.rule_scope_id
-            ) INTO in_use;
-        ELSE
-            SELECT EXISTS (
-                SELECT 1
-                  FROM notification_rule_routes route
-                  JOIN notification_template_versions version
-                    ON version.id = route.template_version_id AND version.scope_id = route.scope_id
-                  JOIN inspection_policy_notification_rules binding
-                    ON binding.rule_id = route.rule_id AND binding.rule_scope_id = route.scope_id
-                 WHERE version.template_id = OLD.id
-                   AND version.scope_id = OLD.scope_id
-                   AND route.retired_at IS NULL
-                   AND binding.scope_id <> binding.rule_scope_id
-            ) INTO in_use;
-        END IF;
-
-        IF in_use THEN
-            RAISE EXCEPTION 'notification sharing cannot be revoked while child policies use the object' USING ERRCODE = '23514';
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$;
 
 CREATE FUNCTION resource_scope_contains(ancestor_id uuid, descendant_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
@@ -291,50 +200,6 @@ BEGIN
   RETURN NEW;
 END; $$;
 
-CREATE FUNCTION validate_notification_route_child_sharing() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE
-    has_child_bindings boolean;
-    channel_shared boolean;
-    template_shared boolean;
-BEGIN
-    PERFORM 1
-      FROM notification_rules rule
-     WHERE rule.id = NEW.rule_id
-       AND rule.scope_id = NEW.scope_id
-     FOR UPDATE;
-
-    SELECT EXISTS (
-        SELECT 1 FROM inspection_policy_notification_rules binding
-         WHERE binding.rule_id = NEW.rule_id
-           AND binding.rule_scope_id = NEW.scope_id
-           AND binding.scope_id <> binding.rule_scope_id
-    ) INTO has_child_bindings;
-
-    IF NOT has_child_bindings THEN
-        RETURN NEW;
-    END IF;
-
-    SELECT channel.share_with_children, template_record.share_with_children
-      INTO channel_shared, template_shared
-      FROM notification_channels channel
-      JOIN notification_template_versions version
-        ON version.id = NEW.template_version_id AND version.scope_id = NEW.scope_id
-      JOIN notification_templates template_record
-        ON template_record.id = version.template_id AND template_record.scope_id = version.scope_id
-     WHERE channel.id = NEW.channel_id
-       AND channel.scope_id = NEW.scope_id
-     FOR SHARE OF channel, template_record;
-
-    IF NOT COALESCE(channel_shared, false) OR NOT COALESCE(template_shared, false) THEN
-        RAISE EXCEPTION 'notification routes used by child policies must share their channels and templates' USING ERRCODE = '23514';
-    END IF;
-
-    RETURN NEW;
-END;
-$$;
-
 CREATE FUNCTION validate_organization_scope() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -363,64 +228,6 @@ BEGIN
         IF actual_scope_type <> 'project' OR actual_parent IS DISTINCT FROM expected_parent THEN
             RAISE EXCEPTION 'project scope does not match team and platform' USING ERRCODE = '23514';
         END IF;
-    END IF;
-
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION validate_policy_notification_rule_scope() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE
-    can_share boolean;
-    route_count integer;
-    all_routes_shared boolean;
-BEGIN
-    IF NEW.scope_id = NEW.rule_scope_id THEN
-        RETURN NEW;
-    END IF;
-
-    IF NOT resource_scope_contains(NEW.rule_scope_id, NEW.scope_id) THEN
-        RAISE EXCEPTION 'notification rule is outside the policy Scope chain' USING ERRCODE = '23514';
-    END IF;
-
-    SELECT rule.share_with_children
-      INTO can_share
-      FROM notification_rules rule
-     WHERE rule.id = NEW.rule_id
-       AND rule.scope_id = NEW.rule_scope_id
-       AND rule.status = 'active'
-       AND rule.deleted_at IS NULL
-     FOR UPDATE;
-
-    IF NOT COALESCE(can_share, false) THEN
-        RAISE EXCEPTION 'notification rule is not shared with child Scopes' USING ERRCODE = '23514';
-    END IF;
-
-    PERFORM 1
-      FROM notification_rule_routes route
-      JOIN notification_channels channel ON channel.id = route.channel_id AND channel.scope_id = route.scope_id
-      JOIN notification_template_versions template ON template.id = route.template_version_id AND template.scope_id = route.scope_id
-      JOIN notification_templates template_record ON template_record.id = template.template_id AND template_record.scope_id = template.scope_id
-     WHERE route.rule_id = NEW.rule_id
-       AND route.scope_id = NEW.rule_scope_id
-       AND route.retired_at IS NULL
-     ORDER BY channel.id, template_record.id
-     FOR SHARE OF channel, template_record;
-
-    SELECT count(*), COALESCE(bool_and(channel.share_with_children AND template_record.share_with_children), false)
-      INTO route_count, all_routes_shared
-      FROM notification_rule_routes route
-      JOIN notification_channels channel ON channel.id = route.channel_id AND channel.scope_id = route.scope_id
-      JOIN notification_template_versions template ON template.id = route.template_version_id AND template.scope_id = route.scope_id
-      JOIN notification_templates template_record ON template_record.id = template.template_id AND template_record.scope_id = template.scope_id
-     WHERE route.rule_id = NEW.rule_id
-       AND route.scope_id = NEW.rule_scope_id
-       AND route.retired_at IS NULL;
-
-    IF route_count = 0 OR NOT all_routes_shared THEN
-        RAISE EXCEPTION 'notification rule routes must share their channels and templates with child Scopes' USING ERRCODE = '23514';
     END IF;
 
     RETURN NEW;
@@ -634,13 +441,13 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM skills WHERE id=NEW.skill_id AND deleted_at IS NULL) THEN
         RAISE EXCEPTION 'skill version must belong to an active Skill' USING ERRCODE='23514';
     END IF;
-    IF TG_OP='UPDATE' AND OLD.status <> 'draft' AND (
+    IF TG_OP='UPDATE' AND (
         NEW.skill_id IS DISTINCT FROM OLD.skill_id OR NEW.source_version_id IS DISTINCT FROM OLD.source_version_id OR
         NEW.version IS DISTINCT FROM OLD.version OR NEW.document IS DISTINCT FROM OLD.document OR
         NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR NEW.origin IS DISTINCT FROM OLD.origin OR
         NEW.issues IS DISTINCT FROM OLD.issues OR NEW.release_note IS DISTINCT FROM OLD.release_note
     ) THEN
-        RAISE EXCEPTION 'skill version content is immutable' USING ERRCODE='23514';
+        PERFORM assert_capability_mutable('skill', OLD.skill_id, OLD.id);
     END IF;
     RETURN NEW;
 END;
@@ -668,17 +475,16 @@ $$;
 
 CREATE FUNCTION validate_skill_file() RETURNS trigger
     LANGUAGE plpgsql AS $$
+DECLARE
+    version_id uuid;
+    owner_id uuid;
 BEGIN
-    IF TG_OP = 'INSERT' AND NOT EXISTS (
-        SELECT 1 FROM skill_versions WHERE id=NEW.version_id AND status='draft'
-    ) THEN
-        RAISE EXCEPTION 'skill package files are immutable' USING ERRCODE='23514';
+    version_id := CASE WHEN TG_OP='DELETE' THEN OLD.version_id ELSE NEW.version_id END;
+    SELECT skill_id INTO owner_id FROM skill_versions WHERE id=version_id;
+    IF NOT EXISTS (SELECT 1 FROM skill_versions WHERE id=version_id AND status='draft') THEN
+        PERFORM assert_capability_mutable('skill', owner_id, version_id);
     END IF;
-    IF TG_OP IN ('UPDATE','DELETE') AND NOT EXISTS (
-        SELECT 1 FROM skill_versions WHERE id=OLD.version_id AND status='draft'
-    ) THEN
-        RAISE EXCEPTION 'skill package files are immutable' USING ERRCODE='23514';
-    END IF;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1012,6 +818,16 @@ CREATE TABLE engine_execution_events (
     CONSTRAINT engine_execution_events_sequence_check CHECK ((sequence > 0))
 );
 
+-- Execution use survives event retention and conversation deletion. Candidates
+-- never enter this ledger; only successful instruction activation does.
+CREATE TABLE capability_uses (
+    kind text NOT NULL CHECK (kind IN ('skill','expert','expert_group')),
+    object_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    execution_id text NOT NULL,
+    PRIMARY KEY(kind,version_id,execution_id)
+);
+
 CREATE TABLE engine_execution_tool_calls (
     execution_id text NOT NULL,
     sequence integer NOT NULL,
@@ -1080,49 +896,6 @@ CREATE TABLE groups (
     CONSTRAINT groups_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text])))
 );
 
-CREATE TABLE inspection_findings (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    policy_id uuid NOT NULL,
-    target_resource_id uuid NOT NULL,
-    rule text NOT NULL,
-    identity_key text NOT NULL,
-    fingerprint text NOT NULL,
-    severity text NOT NULL,
-    message text DEFAULT ''::text NOT NULL,
-    status text DEFAULT 'open'::text NOT NULL,
-    first_observed_at timestamp with time zone NOT NULL,
-    last_observed_at timestamp with time zone NOT NULL,
-    resolved_at timestamp with time zone,
-    last_run_id uuid,
-    scope_id uuid NOT NULL,
-    CONSTRAINT inspection_findings_fingerprint_check CHECK ((length(fingerprint) = 64)),
-    CONSTRAINT inspection_findings_identity_key_check CHECK ((length(identity_key) = 64)),
-    CONSTRAINT inspection_findings_rule_check CHECK (((length(btrim(rule)) >= 1) AND (length(btrim(rule)) <= 200))),
-    CONSTRAINT inspection_findings_severity_check CHECK ((severity = ANY (ARRAY['info'::text, 'warning'::text, 'critical'::text]))),
-    CONSTRAINT inspection_findings_status_check CHECK ((status = ANY (ARRAY['open'::text, 'resolved'::text])))
-);
-
-CREATE TABLE inspection_health_snapshots (
-    id bigint NOT NULL,
-    run_id uuid NOT NULL,
-    policy_id uuid NOT NULL,
-    target_resource_id uuid NOT NULL,
-    score integer NOT NULL,
-    reasons jsonb DEFAULT '[]'::jsonb NOT NULL,
-    collected_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT inspection_health_snapshots_reasons_check CHECK ((jsonb_typeof(reasons) = 'array'::text)),
-    CONSTRAINT inspection_health_snapshots_score_check CHECK (((score >= 0) AND (score <= 100)))
-);
-
-CREATE SEQUENCE inspection_health_snapshots_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-ALTER SEQUENCE inspection_health_snapshots_id_seq OWNED BY inspection_health_snapshots.id;
-
 CREATE TABLE inspection_jobs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     run_id uuid NOT NULL,
@@ -1145,20 +918,20 @@ CREATE TABLE inspection_jobs (
     CONSTRAINT inspection_jobs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'leased'::text, 'succeeded'::text, 'failed'::text])))
 );
 
-CREATE TABLE inspection_policies (
+CREATE TABLE inspection_tasks (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     scope_id uuid NOT NULL,
     name text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
     cron text NOT NULL,
     timezone text DEFAULT 'UTC'::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     target_labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     timeout_seconds integer DEFAULT 120 NOT NULL,
     retries integer DEFAULT 1 NOT NULL,
-    max_concurrent integer DEFAULT 1 NOT NULL,
     max_tool_calls integer DEFAULT 12 NOT NULL,
     max_tokens bigint DEFAULT 20000 NOT NULL,
-    maintenance_windows jsonb DEFAULT '[]'::jsonb NOT NULL,
+    notification_mode text DEFAULT 'none'::text NOT NULL,
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1169,85 +942,60 @@ CREATE TABLE inspection_policies (
     expert_group_version_id uuid,
     skill_id uuid,
     skill_version_id uuid,
-    CONSTRAINT inspection_policies_cron_check CHECK (((length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
-    CONSTRAINT inspection_policies_maintenance_windows_check CHECK ((jsonb_typeof(maintenance_windows) = 'array'::text)),
-    CONSTRAINT inspection_policies_max_concurrent_check CHECK (((max_concurrent >= 1) AND (max_concurrent <= 64))),
-    CONSTRAINT inspection_policies_max_tokens_check CHECK (((max_tokens >= 1) AND (max_tokens <= 200000))),
-    CONSTRAINT inspection_policies_max_tool_calls_check CHECK (((max_tool_calls >= 1) AND (max_tool_calls <= 100))),
-    CONSTRAINT inspection_policies_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
-    CONSTRAINT inspection_policies_retries_check CHECK (((retries >= 0) AND (retries <= 10))),
-    CONSTRAINT inspection_policies_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
-    CONSTRAINT inspection_policies_target_labels_check CHECK ((jsonb_typeof(target_labels) = 'object'::text)),
-    CONSTRAINT inspection_policies_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 3600))),
-    CONSTRAINT inspection_policies_timezone_check CHECK (((length(btrim(timezone)) >= 1) AND (length(btrim(timezone)) <= 100))),
-    CONSTRAINT inspection_policies_expert_choice_check CHECK (NOT (expert_id IS NOT NULL AND expert_group_id IS NOT NULL)),
-    CONSTRAINT inspection_policies_expert_version_check CHECK ((expert_version_id IS NULL OR expert_id IS NOT NULL) AND (expert_group_version_id IS NULL OR expert_group_id IS NOT NULL)),
-    CONSTRAINT inspection_policies_skill_version_check CHECK (skill_version_id IS NULL OR skill_id IS NOT NULL)
+    CONSTRAINT inspection_tasks_cron_check CHECK (((status = 'draft' OR length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
+    CONSTRAINT inspection_tasks_max_tokens_check CHECK (((max_tokens >= 1) AND (max_tokens <= 200000))),
+    CONSTRAINT inspection_tasks_max_tool_calls_check CHECK (((max_tool_calls >= 1) AND (max_tool_calls <= 100))),
+    CONSTRAINT inspection_tasks_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
+    CONSTRAINT inspection_tasks_retries_check CHECK (((retries >= 0) AND (retries <= 10))),
+    CONSTRAINT inspection_tasks_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'active'::text, 'disabled'::text]))),
+    CONSTRAINT inspection_tasks_notification_mode_check CHECK ((notification_mode = ANY (ARRAY['none'::text, 'always'::text, 'by_instruction'::text]))),
+    CONSTRAINT inspection_tasks_target_labels_check CHECK ((jsonb_typeof(target_labels) = 'object'::text)),
+    CONSTRAINT inspection_tasks_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 3600))),
+    CONSTRAINT inspection_tasks_timezone_check CHECK (((length(btrim(timezone)) >= 1) AND (length(btrim(timezone)) <= 100))),
+    CONSTRAINT inspection_tasks_expert_choice_check CHECK (NOT (expert_id IS NOT NULL AND expert_group_id IS NOT NULL)),
+    CONSTRAINT inspection_tasks_expert_version_check CHECK ((expert_version_id IS NULL OR expert_id IS NOT NULL) AND (expert_group_version_id IS NULL OR expert_group_id IS NOT NULL)),
+    CONSTRAINT inspection_tasks_skill_version_check CHECK (skill_version_id IS NULL OR skill_id IS NOT NULL)
 );
 
-CREATE TABLE inspection_policy_notification_rules (
-    scope_id uuid NOT NULL,
-    policy_id uuid NOT NULL,
-    rule_id uuid NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    rule_scope_id uuid NOT NULL
+CREATE TABLE inspection_task_notification_channels (
+    task_id uuid NOT NULL,
+    channel_id uuid NOT NULL
 );
 
-CREATE TABLE inspection_policy_targets (
-    policy_id uuid NOT NULL,
+CREATE TABLE inspection_task_targets (
+    task_id uuid NOT NULL,
     resource_id uuid,
     application_id uuid,
-    CONSTRAINT inspection_policy_targets_exactly_one_target CHECK (((resource_id IS NOT NULL) <> (application_id IS NOT NULL)))
+    CONSTRAINT inspection_task_targets_exactly_one_target CHECK (((resource_id IS NOT NULL) <> (application_id IS NOT NULL)))
 );
-
-CREATE TABLE inspection_run_steps (
-    id bigint NOT NULL,
-    run_id uuid NOT NULL,
-    sequence integer NOT NULL,
-    kind text NOT NULL,
-    status text DEFAULT 'pending'::text NOT NULL,
-    detail text DEFAULT ''::text NOT NULL,
-    started_at timestamp with time zone,
-    completed_at timestamp with time zone,
-    CONSTRAINT inspection_run_steps_kind_check CHECK (((length(btrim(kind)) >= 1) AND (length(btrim(kind)) <= 120))),
-    CONSTRAINT inspection_run_steps_sequence_check CHECK ((sequence > 0)),
-    CONSTRAINT inspection_run_steps_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'skipped'::text])))
-);
-
-CREATE SEQUENCE inspection_run_steps_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-ALTER SEQUENCE inspection_run_steps_id_seq OWNED BY inspection_run_steps.id;
 
 CREATE TABLE inspection_runs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    policy_id uuid NOT NULL,
+    task_id uuid,
     scope_id uuid NOT NULL,
     window_start timestamp with time zone NOT NULL,
     window_end timestamp with time zone NOT NULL,
     trigger text NOT NULL,
     status text DEFAULT 'queued'::text NOT NULL,
-    policy_snapshot jsonb NOT NULL,
+    task_snapshot jsonb NOT NULL,
     target_snapshot jsonb DEFAULT '[]'::jsonb NOT NULL,
-    score integer,
-    deterministic_completed boolean DEFAULT false NOT NULL,
-    llm_status text DEFAULT 'not_requested'::text NOT NULL,
+    report_markdown text DEFAULT ''::text NOT NULL,
+    notification_decision text DEFAULT ''::text NOT NULL,
+    notification_reason text DEFAULT ''::text NOT NULL,
+    tool_call_count integer DEFAULT 0 NOT NULL,
+    total_tokens bigint DEFAULT 0 NOT NULL,
+    partial boolean DEFAULT false NOT NULL,
     error_code text DEFAULT ''::text NOT NULL,
     error_message text DEFAULT ''::text NOT NULL,
     started_at timestamp with time zone,
     completed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT inspection_runs_llm_status_check CHECK ((llm_status = ANY (ARRAY['not_requested'::text, 'succeeded'::text, 'degraded'::text, 'failed'::text]))),
-    CONSTRAINT inspection_runs_policy_snapshot_check CHECK ((jsonb_typeof(policy_snapshot) = 'object'::text)),
-    CONSTRAINT inspection_runs_score_check CHECK (((score >= 0) AND (score <= 100))),
-    CONSTRAINT inspection_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'skipped'::text]))),
+    CONSTRAINT inspection_runs_task_snapshot_check CHECK ((jsonb_typeof(task_snapshot) = 'object'::text)),
+    CONSTRAINT inspection_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT inspection_runs_notification_decision_check CHECK ((notification_decision = ANY (ARRAY[''::text, 'send'::text, 'skip'::text, 'indeterminate'::text]))),
     CONSTRAINT inspection_runs_target_snapshot_check CHECK ((jsonb_typeof(target_snapshot) = 'array'::text)),
-    CONSTRAINT inspection_runs_trigger_check CHECK ((trigger = ANY (ARRAY['schedule'::text, 'manual'::text, 'retry'::text])))
+    CONSTRAINT inspection_runs_trigger_check CHECK ((trigger = ANY (ARRAY['schedule'::text, 'manual'::text, 'debug'::text, 'retry'::text])))
 );
 
 CREATE TABLE mcp_server_snapshots (
@@ -1302,177 +1050,31 @@ CREATE TABLE notification_channels (
     config_version integer DEFAULT 1 NOT NULL,
     share_with_children boolean DEFAULT false NOT NULL,
     CONSTRAINT notification_channels_config_version_check CHECK ((config_version > 0)),
-    CONSTRAINT notification_channels_kind_check CHECK ((kind = 'webhook'::text)),
+    CONSTRAINT notification_channels_kind_check CHECK ((length(btrim(kind)) >= 1) AND (length(btrim(kind)) <= 80)),
     CONSTRAINT notification_channels_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT notification_channels_rate_limit_per_minute_check CHECK (((rate_limit_per_minute >= 1) AND (rate_limit_per_minute <= 600))),
     CONSTRAINT notification_channels_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
     CONSTRAINT notification_channels_webhook_url_check CHECK (((length(btrim(webhook_url)) >= 1) AND (length(btrim(webhook_url)) <= 2000)))
 );
 
-CREATE TABLE notification_deliveries (
+CREATE TABLE inspection_run_notifications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
+    run_id uuid NOT NULL,
+    scope_id uuid NOT NULL,
     channel_id uuid NOT NULL,
-    finding_id uuid,
-    run_id uuid,
-    idempotency_key text NOT NULL,
     status text DEFAULT 'queued'::text NOT NULL,
     attempt integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 3 NOT NULL,
+    lease_owner text DEFAULT ''::text NOT NULL,
+    lease_expires_at timestamp with time zone,
     available_at timestamp with time zone DEFAULT now() NOT NULL,
-    response_status integer,
-    response_body text DEFAULT ''::text NOT NULL,
     error_message text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
-    scope_id uuid NOT NULL,
-    event_id uuid,
-    policy_id uuid,
-    rule_id uuid,
-    route_id uuid,
-    channel_version_id uuid,
-    template_version_id uuid,
-    route_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
-    snapshot_hash text,
-    max_attempts integer DEFAULT 5 NOT NULL,
-    lease_owner text DEFAULT ''::text NOT NULL,
-    lease_expires_at timestamp with time zone,
-    rule_scope_id uuid NOT NULL,
-    CONSTRAINT notification_deliveries_attempt_check CHECK ((attempt >= 0)),
-    CONSTRAINT notification_deliveries_max_attempts_check CHECK (((max_attempts >= 1) AND (max_attempts <= 20))),
-    CONSTRAINT notification_deliveries_route_snapshot_check CHECK ((jsonb_typeof(route_snapshot) = 'object'::text)),
-    CONSTRAINT notification_deliveries_routed_event_check CHECK (((event_id IS NULL) OR ((policy_id IS NOT NULL) AND (rule_id IS NOT NULL) AND (route_id IS NOT NULL) AND (channel_version_id IS NOT NULL) AND (template_version_id IS NOT NULL)))),
-    CONSTRAINT notification_deliveries_snapshot_hash_check CHECK (((event_id IS NULL) OR (snapshot_hash ~ '^[0-9a-f]{64}$'::text))),
-    CONSTRAINT notification_deliveries_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'dead_letter'::text])))
-);
-
-CREATE TABLE notification_delivery_attempts (
-    id bigint NOT NULL,
-    scope_id uuid NOT NULL,
-    delivery_id uuid NOT NULL,
-    attempt integer NOT NULL,
-    status text NOT NULL,
-    response_status integer,
-    response_body text DEFAULT ''::text NOT NULL,
-    error_code text DEFAULT ''::text NOT NULL,
-    error_message text DEFAULT ''::text NOT NULL,
-    started_at timestamp with time zone NOT NULL,
-    completed_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT notification_delivery_attempts_attempt_check CHECK ((attempt > 0)),
-    CONSTRAINT notification_delivery_attempts_status_check CHECK ((status = ANY (ARRAY['succeeded'::text, 'retrying'::text, 'dead_letter'::text, 'failed'::text])))
-);
-
-CREATE SEQUENCE notification_delivery_attempts_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-ALTER SEQUENCE notification_delivery_attempts_id_seq OWNED BY notification_delivery_attempts.id;
-
-CREATE TABLE notification_events (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    event_type text NOT NULL,
-    event_key text NOT NULL,
-    policy_id uuid,
-    run_id uuid,
-    finding_id uuid,
-    finding_identity text DEFAULT ''::text NOT NULL,
-    target_resource_id uuid,
-    severity text,
-    payload jsonb NOT NULL,
-    content_hash text NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT notification_events_check CHECK ((((event_type = ANY (ARRAY['finding.opened'::text, 'finding.reopened'::text, 'finding.severity_changed'::text, 'finding.resolved'::text])) AND (finding_id IS NOT NULL) AND (run_id IS NOT NULL) AND (policy_id IS NOT NULL)) OR (event_type = ANY (ARRAY['inspection.failed'::text, 'inspection.degraded'::text, 'notification.test'::text])))),
-    CONSTRAINT notification_events_content_hash_check CHECK ((content_hash ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT notification_events_event_key_check CHECK (((length(btrim(event_key)) >= 1) AND (length(btrim(event_key)) <= 300))),
-    CONSTRAINT notification_events_event_type_check CHECK ((event_type = ANY (ARRAY['finding.opened'::text, 'finding.reopened'::text, 'finding.severity_changed'::text, 'finding.resolved'::text, 'inspection.failed'::text, 'inspection.degraded'::text, 'notification.test'::text]))),
-    CONSTRAINT notification_events_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text)),
-    CONSTRAINT notification_events_severity_check CHECK (((severity IS NULL) OR (severity = ANY (ARRAY['info'::text, 'warning'::text, 'critical'::text]))))
-);
-
-CREATE TABLE notification_rule_cooldowns (
-    scope_id uuid NOT NULL,
-    rule_id uuid NOT NULL,
-    cooldown_key text NOT NULL,
-    last_queued_at timestamp with time zone NOT NULL,
-    CONSTRAINT notification_rule_cooldowns_cooldown_key_check CHECK ((length(cooldown_key) = 64))
-);
-
-CREATE TABLE notification_rule_routes (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    rule_id uuid NOT NULL,
-    channel_id uuid NOT NULL,
-    channel_version_id uuid NOT NULL,
-    template_version_id uuid NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    retired_at timestamp with time zone
-);
-
-CREATE TABLE notification_rules (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    name text NOT NULL,
-    status text DEFAULT 'active'::text NOT NULL,
-    share_with_children boolean DEFAULT false NOT NULL,
-    event_types text[] NOT NULL,
-    minimum_severity text DEFAULT 'info'::text NOT NULL,
-    filters jsonb DEFAULT '{}'::jsonb NOT NULL,
-    cooldown_seconds integer DEFAULT 0 NOT NULL,
-    aggregation_seconds integer DEFAULT 0 NOT NULL,
-    max_batch_size integer DEFAULT 1 NOT NULL,
-    silence jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_by uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    deleted_at timestamp with time zone,
-    CONSTRAINT notification_rules_aggregation_seconds_check CHECK ((aggregation_seconds >= 0)),
-    CONSTRAINT notification_rules_cooldown_seconds_check CHECK ((cooldown_seconds >= 0)),
-    CONSTRAINT notification_rules_event_types_check CHECK (((cardinality(event_types) > 0) AND (event_types <@ ARRAY['finding.opened'::text, 'finding.reopened'::text, 'finding.severity_changed'::text, 'finding.resolved'::text, 'inspection.failed'::text, 'inspection.degraded'::text, 'notification.test'::text]))),
-    CONSTRAINT notification_rules_filters_check CHECK ((jsonb_typeof(filters) = 'object'::text)),
-    CONSTRAINT notification_rules_max_batch_size_check CHECK (((max_batch_size >= 1) AND (max_batch_size <= 1000))),
-    CONSTRAINT notification_rules_minimum_severity_check CHECK ((minimum_severity = ANY (ARRAY['info'::text, 'warning'::text, 'critical'::text]))),
-    CONSTRAINT notification_rules_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
-    CONSTRAINT notification_rules_silence_check CHECK ((jsonb_typeof(silence) = 'object'::text)),
-    CONSTRAINT notification_rules_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text])))
-);
-
-CREATE TABLE notification_template_versions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    template_id uuid NOT NULL,
-    version integer NOT NULL,
-    format text NOT NULL,
-    title_template text DEFAULT ''::text NOT NULL,
-    body_template text DEFAULT ''::text NOT NULL,
-    payload_template jsonb,
-    variables jsonb DEFAULT '[]'::jsonb NOT NULL,
-    content_hash text NOT NULL,
-    status text DEFAULT 'draft'::text NOT NULL,
-    created_by uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    published_at timestamp with time zone,
-    CONSTRAINT notification_template_versions_check CHECK ((((format = 'json'::text) AND (payload_template IS NOT NULL)) OR ((format <> 'json'::text) AND (payload_template IS NULL)))),
-    CONSTRAINT notification_template_versions_content_hash_check CHECK ((content_hash ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT notification_template_versions_format_check CHECK ((format = ANY (ARRAY['text'::text, 'markdown'::text, 'json'::text]))),
-    CONSTRAINT notification_template_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'disabled'::text]))),
-    CONSTRAINT notification_template_versions_variables_check CHECK ((jsonb_typeof(variables) = 'array'::text)),
-    CONSTRAINT notification_template_versions_version_check CHECK ((version > 0))
-);
-
-CREATE TABLE notification_templates (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    name text NOT NULL,
-    share_with_children boolean DEFAULT false NOT NULL,
-    created_by uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    deleted_at timestamp with time zone,
-    CONSTRAINT notification_templates_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120)))
+    CONSTRAINT inspection_run_notifications_attempt_check CHECK (attempt >= 0),
+    CONSTRAINT inspection_run_notifications_max_attempts_check CHECK (max_attempts >= 1 AND max_attempts <= 10),
+    CONSTRAINT inspection_run_notifications_status_check CHECK (status = ANY (ARRAY['queued'::text, 'leased'::text, 'succeeded'::text, 'failed'::text]))
 );
 
 CREATE TABLE expert_versions (
@@ -1484,6 +1086,8 @@ CREATE TABLE expert_versions (
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    revision bigint NOT NULL DEFAULT 1,
     CONSTRAINT expert_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'disabled'::text]))),
     CONSTRAINT expert_versions_version_check CHECK ((version > 0))
 );
@@ -1545,6 +1149,8 @@ CREATE TABLE expert_group_versions (
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    revision bigint NOT NULL DEFAULT 1,
     CONSTRAINT expert_group_versions_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
     CONSTRAINT expert_group_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'disabled'::text]))),
     CONSTRAINT expert_group_versions_version_check CHECK ((version > 0))
@@ -1865,6 +1471,7 @@ CREATE TABLE skill_versions (
     created_by uuid,
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     published_at timestamp with time zone,
+    deleted_at timestamp with time zone,
     CHECK (status <> 'published' OR published_at IS NOT NULL)
 );
 
@@ -1888,14 +1495,12 @@ CREATE TABLE skills (
     scope_id uuid NOT NULL,
     name text NOT NULL,
     identifier text NOT NULL,
-    category text DEFAULT 'diagnosis'::text NOT NULL,
     tags jsonb DEFAULT '[]'::jsonb NOT NULL,
     maintainer text DEFAULT ''::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    CONSTRAINT skills_category_check CHECK ((category = ANY (ARRAY['diagnosis'::text, 'monitoring'::text, 'optimization'::text, 'maintenance'::text]))),
     CONSTRAINT skills_identifier_check CHECK (((length(btrim(identifier)) >= 1) AND (length(btrim(identifier)) <= 200))),
     CONSTRAINT skills_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT skills_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
@@ -1951,12 +1556,6 @@ CREATE TABLE users (
     CONSTRAINT users_username_format CHECK ((username ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'::text))
 );
 
-ALTER TABLE ONLY inspection_health_snapshots ALTER COLUMN id SET DEFAULT nextval('inspection_health_snapshots_id_seq'::regclass);
-
-ALTER TABLE ONLY inspection_run_steps ALTER COLUMN id SET DEFAULT nextval('inspection_run_steps_id_seq'::regclass);
-
-ALTER TABLE ONLY notification_delivery_attempts ALTER COLUMN id SET DEFAULT nextval('notification_delivery_attempts_id_seq'::regclass);
-
 INSERT INTO authorization_revision VALUES (true, 234);
 
 INSERT INTO engine_capability_terms VALUES ('智能体循环', NULL, '2026-10-22 01:22:40.44285+00');
@@ -2005,8 +1604,8 @@ INSERT INTO resource_roles VALUES ('3b78297e-d41a-4911-84ef-e68a66f73440', 'Reso
 INSERT INTO resource_roles VALUES ('6007eec6-9c72-4670-9222-59093c573681', 'ResourceViewer', true, '2026-10-22 01:22:31.617466+00');
 
 INSERT INTO resource_schemas VALUES ('ad0acccf-1d89-46ba-9569-3ee348c67f65', 'GenericMiddleware', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '通用中间件', '无法归入具体类型的中间件或平台服务。', 'lucide:Workflow');
-INSERT INTO resource_schemas VALUES ('700df82f-4aca-4624-a6ea-138881c1863b', 'Tempo', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', 'Tempo', 'Tempo 链路追踪服务连接配置。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('21af89e3-2e89-4b18-9574-7df4d6c7c459', 'Jaeger', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', 'Jaeger', 'Jaeger 链路追踪服务连接配置。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('700df82f-4aca-4624-a6ea-138881c1863b', 'Tempo', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Tempo', 'Tempo 链路追踪服务连接配置。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('21af89e3-2e89-4b18-9574-7df4d6c7c459', 'Jaeger', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Jaeger', 'Jaeger 链路追踪服务连接配置。', 'lucide:Activity');
 INSERT INTO resource_schemas VALUES ('cbaac967-24cb-4a03-8f71-250e2c8365ba', 'Elastic', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', 'Elastic Observability', 'Elastic 可观测性服务连接配置。', 'iconify:simple-icons:elasticsearch');
 INSERT INTO resource_schemas VALUES ('70bfed51-bd3a-4bf2-8b43-30fb68054868', 'Pod', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
 INSERT INTO resource_schemas VALUES ('48c80d07-04e0-4ba8-8743-03986df4c4f4', 'Endpoint', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '服务端点', '业务应用对外提供的访问端点。', 'lucide:ArrowLeftRight');
@@ -2035,15 +1634,17 @@ INSERT INTO resource_schemas VALUES ('d4af3cce-4312-449d-9a63-45a2986e45a9', 'Po
 INSERT INTO resource_schemas VALUES ('faf6837b-bfbc-4236-b0ef-99952f68042c', 'MySQL', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 3306, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库", "minLength": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'MySQL', 'MySQL database resource with Direct/Agent access.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('455d7d3f-53a2-4dfc-8214-ec60815edaf0', 'Oracle', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"sid": {"type": "string", "title": "SID"}, "tls": {"type": "boolean", "title": "启用 TCPS", "default": false}, "host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 1521, "maximum": 65535, "minimum": 1}, "service_name": {"type": "string", "title": "Service Name"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'Oracle', 'Oracle database resource with unified Direct/Agent access.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('97df70dc-7873-43a8-a1b4-4bb71515c6b3', 'Elasticsearch', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '文档检索', 'Elasticsearch resource with unified Direct/Agent access.', 'iconify:simple-icons:elasticsearch');
-INSERT INTO resource_schemas VALUES ('15eeb9c9-9176-4cab-8efd-b7ad841ce10f', 'MCPServer', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '提供受控工具能力的 MCP 服务。', 'lucide:Waypoints');
-INSERT INTO resource_schemas VALUES ('840402b4-fd25-4e7a-8c1e-5e4b659d4ffb', 'MCPServer', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["transport"], "properties": {"url": {"type": "string", "title": "服务 URL"}, "command": {"type": "string", "title": "启动命令"}, "transport": {"enum": ["stdio", "streamable_http"], "type": "string", "title": "传输方式"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '提供受控工具能力的 MCP 服务；运行时接入在 T14 实施。', 'lucide:Waypoints');
+INSERT INTO resource_schemas VALUES ('15eeb9c9-9176-4cab-8efd-b7ad841ce10f', 'MCP', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '提供受控工具能力的 MCP 服务。', 'lucide:Waypoints');
+INSERT INTO resource_schemas VALUES ('840402b4-fd25-4e7a-8c1e-5e4b659d4ffb', 'MCP', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["transport"], "properties": {"url": {"type": "string", "title": "服务 URL"}, "command": {"type": "string", "title": "启动命令"}, "transport": {"enum": ["stdio", "streamable_http"], "type": "string", "title": "传输方式"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '提供受控工具能力的 MCP 服务；运行时接入在 T14 实施。', 'lucide:Waypoints');
 INSERT INTO resource_schemas VALUES ('7bcb5e90-0238-4554-b6ea-9b789c648291', 'Artifact', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "仓库 URL"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "provider": {"enum": ["oci", "harbor", "docker", "maven", "npm", "generic"], "type": "string", "title": "仓库类型"}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "namespace": {"type": "string", "title": "命名空间"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '制品仓库', 'Artifact repository resource.', 'lucide:Database');
-INSERT INTO resource_schemas VALUES ('6189420f-4b89-4541-a544-59cd10010fed', 'MCPServer', 3, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["transport", "url"], "properties": {"url": {"type": "string", "title": "Server 地址", "format": "uri"}, "transport": {"enum": ["streamable_http", "sse"], "type": "string", "title": "传输方式"}, "tool_allowlist": {"type": "array", "items": {"type": "string", "maxLength": 128}, "title": "工具白名单"}, "request_headers": {"type": "object", "title": "请求 Header", "additionalProperties": {"type": "string"}}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 120, "maximum": 600, "minimum": 1}, "max_response_bytes": {"type": "integer", "title": "响应体大小限制（字节）", "default": 4194304, "maximum": 16777216, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '通过 Streamable HTTP 或 SSE 接入 MCP 服务。Token 加密后保存在资源本身；工具白名单支持通配符，空白表示不限制。', 'lucide:Waypoints');
+INSERT INTO resource_schemas VALUES ('6189420f-4b89-4541-a544-59cd10010fed', 'MCP', 3, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["transport", "url"], "properties": {"url": {"type": "string", "title": "Server 地址", "format": "uri"}, "transport": {"enum": ["streamable_http", "sse"], "type": "string", "title": "传输方式"}, "tool_allowlist": {"type": "array", "items": {"type": "string", "maxLength": 128}, "title": "工具白名单"}, "request_headers": {"type": "object", "title": "请求 Header", "additionalProperties": {"type": "string"}}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 120, "maximum": 600, "minimum": 1}, "max_response_bytes": {"type": "integer", "title": "响应体大小限制（字节）", "default": 4194304, "maximum": 16777216, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '通过 Streamable HTTP 或 SSE 接入 MCP 服务。Token 加密后保存在资源本身；工具白名单支持通配符，空白表示不限制。', 'lucide:Waypoints');
 INSERT INTO resource_schemas VALUES ('ba44185e-363a-4ab7-b2c2-632b3dcb830b', 'Nacos', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 8848, "maximum": 65535, "minimum": 1}, "scheme": {"enum": ["http", "https"], "type": "string", "title": "协议", "default": "http"}, "context_path": {"type": "string", "title": "上下文路径", "default": "/nacos"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:37.318307+00', '注册中心和配置中心', 'Nacos service registry and configuration center resource.', 'lucide:Network');
 INSERT INTO resource_schemas VALUES ('b03332f0-36e8-4e1d-93b7-8ddac0ceb302', 'RabbitMQ', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "Management API URL", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', '消息队列', 'RabbitMQ Management API resource with unified Direct/Agent access.', 'iconify:simple-icons:rabbitmq');
+INSERT INTO resource_schemas VALUES ('0468a3c9-98ac-4450-9f7f-21b71f76a9ef', 'NATS', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "NATS 地址", "minLength": 1}, "monitoring_url": {"type": "string", "title": "监控地址"}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-26 03:30:00+00', '消息队列', 'NATS resource with Direct and Agent access.', 'iconify:simple-icons:natsdotio');
 INSERT INTO resource_schemas VALUES ('3d8ed7ab-62f3-4bc5-843e-e0907c6ae6c4', 'MinIO', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"region": {"type": "string"}, "secure": {"type": "boolean", "default": false}, "endpoint": {"type": "string", "minLength": 1}, "timeout_seconds": {"type": "integer", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:38.285744+00', '对象存储', 'MinIO object storage resource with unified Direct/Agent access.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('97eaf9fc-7736-45d8-94ff-2d6e5d1aa5a9', 'Repository', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "Git 仓库 URL"}, "path": {"type": "string", "title": "Bundle 工作副本路径", "readOnly": true}, "endpoint": {"type": "string", "title": "仓库端点（分支:commit ID）", "readOnly": true}, "provider": {"type": "string", "title": "代码托管平台"}, "s3_bucket": {"type": "string", "title": "S3 Bucket", "readOnly": true}, "s3_prefix": {"type": "string", "title": "S3 Prefix", "readOnly": true}, "s3_endpoint": {"type": "string", "title": "S3 Endpoint", "readOnly": true}, "storage_key": {"type": "string", "title": "Bundle 存储键", "readOnly": true}, "default_branch": {"type": "string", "title": "默认分支"}, "storage_backend": {"enum": ["local", "postgres", "s3"], "type": "string", "title": "Bundle 存储后端", "readOnly": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '代码仓库', '支持实时 Git 仓库和上传 Bundle 仓库的代码上下文资源。', 'lucide:FolderGit2');
-INSERT INTO resource_schemas VALUES ('85ec4ec7-01f5-4b66-b7f4-8f08697c7c3a', 'Skywalking', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-11-16 05:39:31.517241+00', 'Skywalking', 'Skywalking distributed tracing resource.', 'lucide:Route');
+INSERT INTO resource_schemas VALUES ('85ec4ec7-01f5-4b66-b7f4-8f08697c7c3a', 'Skywalking', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-11-16 05:39:31.517241+00', 'Skywalking', 'Skywalking distributed tracing resource.', 'lucide:Route');
+INSERT INTO resource_schemas VALUES ('a2b641d9-1e8b-4f21-965d-8b4c01ad7a7c', 'Alertmanager', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-11-26 00:00:00+00', 'Alertmanager', 'Alertmanager 告警服务连接配置。', 'lucide:Siren');
 
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'audit:read');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'inspection:execute');
@@ -2227,12 +1828,6 @@ INSERT INTO scopes VALUES ('2817fc61-c924-4760-84a7-06a0d3f8995f', 'default', 'p
 
 SELECT pg_catalog.setval('diagnosis_events_id_seq', 1, false);
 
-SELECT pg_catalog.setval('inspection_health_snapshots_id_seq', 1, false);
-
-SELECT pg_catalog.setval('inspection_run_steps_id_seq', 1, false);
-
-SELECT pg_catalog.setval('notification_delivery_attempts_id_seq', 1, false);
-
 ALTER TABLE ONLY ai_workflow_runs
     ADD CONSTRAINT ai_workflow_runs_execution_id_key UNIQUE (execution_id);
 
@@ -2347,18 +1942,6 @@ ALTER TABLE ONLY group_members
 ALTER TABLE ONLY groups
     ADD CONSTRAINT groups_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_id_scope_unique UNIQUE (id, scope_id);
-
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_policy_id_identity_key_key UNIQUE (policy_id, identity_key);
-
-ALTER TABLE ONLY inspection_health_snapshots
-    ADD CONSTRAINT inspection_health_snapshots_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY inspection_jobs
     ADD CONSTRAINT inspection_jobs_idempotency_key_key UNIQUE (idempotency_key);
 
@@ -2368,23 +1951,14 @@ ALTER TABLE ONLY inspection_jobs
 ALTER TABLE ONLY inspection_jobs
     ADD CONSTRAINT inspection_jobs_run_id_key UNIQUE (run_id);
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_id_scope_unique UNIQUE (id, scope_id);
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_id_scope_unique UNIQUE (id, scope_id);
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY inspection_policy_notification_rules
-    ADD CONSTRAINT inspection_policy_notification_r_policy_id_rule_id_scope_id_key UNIQUE (policy_id, rule_id, scope_id);
-
-ALTER TABLE ONLY inspection_policy_notification_rules
-    ADD CONSTRAINT inspection_policy_notification_rules_pkey PRIMARY KEY (policy_id, rule_id);
-
-ALTER TABLE ONLY inspection_run_steps
-    ADD CONSTRAINT inspection_run_steps_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY inspection_run_steps
-    ADD CONSTRAINT inspection_run_steps_run_id_sequence_key UNIQUE (run_id, sequence);
+ALTER TABLE ONLY inspection_task_notification_channels
+    ADD CONSTRAINT inspection_task_notification_channels_pkey PRIMARY KEY (task_id, channel_id);
 
 ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_id_scope_unique UNIQUE (id, scope_id);
@@ -2393,7 +1967,7 @@ ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY inspection_runs
-    ADD CONSTRAINT inspection_runs_policy_id_window_start_key UNIQUE (policy_id, window_start);
+    ADD CONSTRAINT inspection_runs_task_id_window_start_key UNIQUE (task_id, window_start);
 
 ALTER TABLE ONLY mcp_server_snapshots
     ADD CONSTRAINT mcp_server_snapshots_pkey PRIMARY KEY (id);
@@ -2419,65 +1993,11 @@ ALTER TABLE ONLY notification_channels
 ALTER TABLE ONLY notification_channels
     ADD CONSTRAINT notification_channels_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_id_scope_unique UNIQUE (id, scope_id);
+ALTER TABLE ONLY inspection_run_notifications
+    ADD CONSTRAINT inspection_run_notifications_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_idempotency_key_key UNIQUE (idempotency_key);
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY notification_delivery_attempts
-    ADD CONSTRAINT notification_delivery_attempts_delivery_id_attempt_key UNIQUE (delivery_id, attempt);
-
-ALTER TABLE ONLY notification_delivery_attempts
-    ADD CONSTRAINT notification_delivery_attempts_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_event_key_key UNIQUE (event_key);
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_id_scope_id_key UNIQUE (id, scope_id);
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_id_scope_id_policy_id_key UNIQUE (id, scope_id, policy_id);
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY notification_rule_cooldowns
-    ADD CONSTRAINT notification_rule_cooldowns_pkey PRIMARY KEY (rule_id, cooldown_key);
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_id_scope_id_key UNIQUE (id, scope_id);
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_id_scope_id_rule_id_channel_id_cha_key UNIQUE (id, scope_id, rule_id, channel_id, channel_version_id, template_version_id);
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY notification_rules
-    ADD CONSTRAINT notification_rules_id_scope_id_key UNIQUE (id, scope_id);
-
-ALTER TABLE ONLY notification_rules
-    ADD CONSTRAINT notification_rules_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY notification_template_versions
-    ADD CONSTRAINT notification_template_versions_id_scope_id_key UNIQUE (id, scope_id);
-
-ALTER TABLE ONLY notification_template_versions
-    ADD CONSTRAINT notification_template_versions_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY notification_template_versions
-    ADD CONSTRAINT notification_template_versions_template_id_version_key UNIQUE (template_id, version);
-
-ALTER TABLE ONLY notification_templates
-    ADD CONSTRAINT notification_templates_id_scope_id_key UNIQUE (id, scope_id);
-
-ALTER TABLE ONLY notification_templates
-    ADD CONSTRAINT notification_templates_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY inspection_run_notifications
+    ADD CONSTRAINT inspection_run_notifications_run_channel_unique UNIQUE (run_id, channel_id);
 
 ALTER TABLE ONLY expert_versions
     ADD CONSTRAINT expert_versions_expert_id_version_key UNIQUE (expert_id, version);
@@ -2706,27 +2226,25 @@ CREATE INDEX groups_scope_idx ON groups USING btree (scope_id) WHERE (deleted_at
 
 CREATE UNIQUE INDEX groups_scope_name_unique ON groups USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
-CREATE INDEX inspection_findings_scope_idx ON inspection_findings USING btree (policy_id, status, last_observed_at DESC);
-
-CREATE INDEX inspection_health_snapshots_target_idx ON inspection_health_snapshots USING btree (target_resource_id, collected_at DESC);
-
 CREATE INDEX inspection_jobs_claim_idx ON inspection_jobs USING btree (status, available_at) WHERE (status = ANY (ARRAY['queued'::text, 'leased'::text]));
 
-CREATE INDEX inspection_policies_expert_idx ON inspection_policies USING btree (expert_id) WHERE ((expert_id IS NOT NULL) AND (deleted_at IS NULL));
+CREATE INDEX inspection_tasks_expert_idx ON inspection_tasks USING btree (expert_id) WHERE ((expert_id IS NOT NULL) AND (deleted_at IS NULL));
 
-CREATE INDEX inspection_policies_expert_group_idx ON inspection_policies USING btree (expert_group_id) WHERE ((expert_group_id IS NOT NULL) AND (deleted_at IS NULL));
+CREATE INDEX inspection_tasks_expert_group_idx ON inspection_tasks USING btree (expert_group_id) WHERE ((expert_group_id IS NOT NULL) AND (deleted_at IS NULL));
 
-CREATE INDEX inspection_policies_scope_idx ON inspection_policies USING btree (scope_id) WHERE (deleted_at IS NULL);
+CREATE INDEX inspection_tasks_scope_idx ON inspection_tasks USING btree (scope_id) WHERE (deleted_at IS NULL);
 
-CREATE UNIQUE INDEX inspection_policies_scope_name_unique ON inspection_policies USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX inspection_tasks_scope_name_unique ON inspection_tasks USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
-CREATE INDEX inspection_policy_targets_application_idx ON inspection_policy_targets USING btree (application_id) WHERE (application_id IS NOT NULL);
+CREATE INDEX inspection_task_targets_application_idx ON inspection_task_targets USING btree (application_id) WHERE (application_id IS NOT NULL);
 
-CREATE UNIQUE INDEX inspection_policy_targets_application_unique ON inspection_policy_targets USING btree (policy_id, application_id) WHERE (application_id IS NOT NULL);
+CREATE UNIQUE INDEX inspection_task_targets_application_unique ON inspection_task_targets USING btree (task_id, application_id) WHERE (application_id IS NOT NULL);
 
-CREATE UNIQUE INDEX inspection_policy_targets_resource_unique ON inspection_policy_targets USING btree (policy_id, resource_id) WHERE (resource_id IS NOT NULL);
+CREATE UNIQUE INDEX inspection_task_targets_resource_unique ON inspection_task_targets USING btree (task_id, resource_id) WHERE (resource_id IS NOT NULL);
 
-CREATE INDEX inspection_runs_policy_window_idx ON inspection_runs USING btree (policy_id, window_start DESC);
+CREATE INDEX inspection_task_notification_channels_channel_idx ON inspection_task_notification_channels USING btree (channel_id);
+
+CREATE INDEX inspection_runs_task_window_idx ON inspection_runs USING btree (task_id, window_start DESC);
 
 CREATE INDEX inspection_runs_scope_created_idx ON inspection_runs USING btree (scope_id, created_at DESC);
 
@@ -2734,21 +2252,9 @@ CREATE INDEX mcp_server_snapshots_server_created_idx ON mcp_server_snapshots USI
 
 CREATE UNIQUE INDEX notification_channels_scope_name_unique ON notification_channels USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
-CREATE INDEX notification_deliveries_claim_idx ON notification_deliveries USING btree (status, available_at) WHERE (status = ANY (ARRAY['queued'::text, 'delivering'::text]));
+CREATE INDEX inspection_run_notifications_claim_idx ON inspection_run_notifications USING btree (status, available_at) WHERE (status = ANY (ARRAY['queued'::text, 'leased'::text]));
 
-CREATE INDEX notification_deliveries_event_idx ON notification_deliveries USING btree (event_id) WHERE (event_id IS NOT NULL);
-
-CREATE INDEX notification_events_run_idx ON notification_events USING btree (run_id) WHERE (run_id IS NOT NULL);
-
-CREATE INDEX notification_events_scope_occurred_idx ON notification_events USING btree (scope_id, occurred_at DESC);
-
-CREATE INDEX notification_rule_cooldowns_last_queued_idx ON notification_rule_cooldowns USING btree (last_queued_at);
-
-CREATE UNIQUE INDEX notification_rule_routes_active_unique ON notification_rule_routes USING btree (rule_id, channel_id, template_version_id) WHERE (retired_at IS NULL);
-
-CREATE UNIQUE INDEX notification_rules_scope_name_unique ON notification_rules USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
-
-CREATE UNIQUE INDEX notification_templates_scope_name_unique ON notification_templates USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
+CREATE INDEX inspection_run_notifications_scope_created_idx ON inspection_run_notifications USING btree (scope_id, created_at DESC);
 
 CREATE INDEX expert_versions_expert_idx ON expert_versions USING btree (expert_id, version DESC);
 
@@ -2864,26 +2370,6 @@ CREATE TRIGGER engines_authorization_revision AFTER INSERT OR DELETE OR UPDATE O
 CREATE TRIGGER group_members_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON group_members FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 
 CREATE TRIGGER groups_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON groups FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
-
-CREATE TRIGGER inspection_policy_notification_rules_validate_scope BEFORE INSERT OR UPDATE OF scope_id, rule_scope_id, rule_id ON inspection_policy_notification_rules FOR EACH ROW EXECUTE FUNCTION validate_policy_notification_rule_scope();
-
-CREATE TRIGGER notification_channels_prevent_share_revocation BEFORE UPDATE OF share_with_children ON notification_channels FOR EACH ROW EXECUTE FUNCTION reject_notification_share_revocation();
-
-CREATE TRIGGER notification_deliveries_route_immutable BEFORE UPDATE ON notification_deliveries FOR EACH ROW EXECUTE FUNCTION reject_notification_route_snapshot_mutation();
-
-CREATE TRIGGER notification_delivery_attempts_append_only BEFORE DELETE OR UPDATE ON notification_delivery_attempts FOR EACH ROW EXECUTE FUNCTION reject_notification_attempt_mutation();
-
-CREATE TRIGGER notification_events_immutable BEFORE DELETE OR UPDATE ON notification_events FOR EACH ROW EXECUTE FUNCTION reject_notification_event_mutation();
-
-CREATE TRIGGER notification_rule_routes_validate_child_sharing_insert BEFORE INSERT ON notification_rule_routes FOR EACH ROW EXECUTE FUNCTION validate_notification_route_child_sharing();
-
-CREATE TRIGGER notification_rule_routes_validate_child_sharing_update BEFORE UPDATE OF scope_id, rule_id, channel_id, template_version_id ON notification_rule_routes FOR EACH ROW EXECUTE FUNCTION validate_notification_route_child_sharing();
-
-CREATE TRIGGER notification_rules_prevent_share_revocation BEFORE UPDATE OF share_with_children ON notification_rules FOR EACH ROW EXECUTE FUNCTION reject_notification_share_revocation();
-
-CREATE TRIGGER notification_template_versions_immutable BEFORE UPDATE ON notification_template_versions FOR EACH ROW EXECUTE FUNCTION prevent_published_notification_template_changes();
-
-CREATE TRIGGER notification_templates_prevent_share_revocation BEFORE UPDATE OF share_with_children ON notification_templates FOR EACH ROW EXECUTE FUNCTION reject_notification_share_revocation();
 
 CREATE TRIGGER experts_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON experts FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 
@@ -3078,80 +2564,50 @@ ALTER TABLE ONLY group_members
 ALTER TABLE ONLY groups
     ADD CONSTRAINT groups_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_last_run_id_fkey FOREIGN KEY (last_run_id) REFERENCES inspection_runs(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES inspection_policies(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_scope_fk FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_target_resource_id_fkey FOREIGN KEY (target_resource_id) REFERENCES resources(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY inspection_findings
-    ADD CONSTRAINT inspection_findings_target_scope_fk FOREIGN KEY (target_resource_id, scope_id) REFERENCES resources(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY inspection_health_snapshots
-    ADD CONSTRAINT inspection_health_snapshots_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES inspection_policies(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY inspection_health_snapshots
-    ADD CONSTRAINT inspection_health_snapshots_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY inspection_health_snapshots
-    ADD CONSTRAINT inspection_health_snapshots_target_resource_id_fkey FOREIGN KEY (target_resource_id) REFERENCES resources(id) ON DELETE RESTRICT;
-
 ALTER TABLE ONLY inspection_jobs
     ADD CONSTRAINT inspection_jobs_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE SET NULL;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE SET NULL;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_expert_group_id_fkey FOREIGN KEY (expert_group_id) REFERENCES expert_groups(id) ON DELETE SET NULL;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_expert_group_id_fkey FOREIGN KEY (expert_group_id) REFERENCES expert_groups(id) ON DELETE SET NULL;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_expert_version_id_fkey FOREIGN KEY (expert_version_id) REFERENCES expert_versions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_expert_version_id_fkey FOREIGN KEY (expert_version_id) REFERENCES expert_versions(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_expert_group_version_id_fkey FOREIGN KEY (expert_group_version_id) REFERENCES expert_group_versions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_expert_group_version_id_fkey FOREIGN KEY (expert_group_version_id) REFERENCES expert_group_versions(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE SET NULL;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE SET NULL;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_skill_version_id_fkey FOREIGN KEY (skill_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_skill_version_id_fkey FOREIGN KEY (skill_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY inspection_policies
-    ADD CONSTRAINT inspection_policies_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
-ALTER TABLE ONLY inspection_policy_notification_rules
-    ADD CONSTRAINT inspection_policy_notification_rules_policy_id_scope_id_fkey FOREIGN KEY (policy_id, scope_id) REFERENCES inspection_policies(id, scope_id) ON DELETE CASCADE;
+ALTER TABLE ONLY inspection_task_notification_channels
+    ADD CONSTRAINT inspection_task_notification_channels_task_id_fkey FOREIGN KEY (task_id) REFERENCES inspection_tasks(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY inspection_policy_notification_rules
-    ADD CONSTRAINT inspection_policy_notification_rules_rule_owner_scope_fk FOREIGN KEY (rule_id, rule_scope_id) REFERENCES notification_rules(id, scope_id) ON DELETE CASCADE;
+ALTER TABLE ONLY inspection_task_notification_channels
+    ADD CONSTRAINT inspection_task_notification_channels_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY inspection_policy_notification_rules
-    ADD CONSTRAINT inspection_policy_notification_rules_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+ALTER TABLE ONLY inspection_task_targets
+    ADD CONSTRAINT inspection_task_targets_application_id_fkey FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY inspection_policy_targets
-    ADD CONSTRAINT inspection_policy_targets_application_id_fkey FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY inspection_task_targets
+    ADD CONSTRAINT inspection_task_targets_task_id_fkey FOREIGN KEY (task_id) REFERENCES inspection_tasks(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY inspection_policy_targets
-    ADD CONSTRAINT inspection_policy_targets_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES inspection_policies(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY inspection_policy_targets
-    ADD CONSTRAINT inspection_policy_targets_resource_id_fkey FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY inspection_run_steps
-    ADD CONSTRAINT inspection_run_steps_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE CASCADE;
+ALTER TABLE ONLY inspection_task_targets
+    ADD CONSTRAINT inspection_task_targets_resource_id_fkey FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY inspection_runs
-    ADD CONSTRAINT inspection_runs_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES inspection_policies(id) ON DELETE RESTRICT;
+    ADD CONSTRAINT inspection_runs_task_id_fkey FOREIGN KEY (task_id) REFERENCES inspection_tasks(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
@@ -3177,104 +2633,14 @@ ALTER TABLE ONLY notification_channel_versions
 ALTER TABLE ONLY notification_channels
     ADD CONSTRAINT notification_channels_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY inspection_run_notifications
+    ADD CONSTRAINT inspection_run_notifications_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_channel_scope_fk FOREIGN KEY (channel_id, rule_scope_id) REFERENCES notification_channels(id, scope_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY inspection_run_notifications
+    ADD CONSTRAINT inspection_run_notifications_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_channel_version_scope_fk FOREIGN KEY (channel_version_id, rule_scope_id) REFERENCES notification_channel_versions(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_event_policy_scope_fk FOREIGN KEY (event_id, scope_id, policy_id) REFERENCES notification_events(id, scope_id, policy_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_event_scope_fk FOREIGN KEY (event_id, scope_id) REFERENCES notification_events(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_finding_id_fkey FOREIGN KEY (finding_id) REFERENCES inspection_findings(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_policy_rule_scope_fk FOREIGN KEY (policy_id, rule_id, scope_id) REFERENCES inspection_policy_notification_rules(policy_id, rule_id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_route_scope_fk FOREIGN KEY (route_id, rule_scope_id, rule_id, channel_id, channel_version_id, template_version_id) REFERENCES notification_rule_routes(id, scope_id, rule_id, channel_id, channel_version_id, template_version_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_rule_scope_fk FOREIGN KEY (rule_id, rule_scope_id) REFERENCES notification_rules(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_scope_fk FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY notification_deliveries
-    ADD CONSTRAINT notification_deliveries_template_version_scope_fk FOREIGN KEY (template_version_id, rule_scope_id) REFERENCES notification_template_versions(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_delivery_attempts
-    ADD CONSTRAINT notification_delivery_attempts_delivery_id_scope_id_fkey FOREIGN KEY (delivery_id, scope_id) REFERENCES notification_deliveries(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_delivery_attempts
-    ADD CONSTRAINT notification_delivery_attempts_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_finding_id_scope_id_fkey FOREIGN KEY (finding_id, scope_id) REFERENCES inspection_findings(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_policy_id_scope_id_fkey FOREIGN KEY (policy_id, scope_id) REFERENCES inspection_policies(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_run_id_scope_id_fkey FOREIGN KEY (run_id, scope_id) REFERENCES inspection_runs(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY notification_events
-    ADD CONSTRAINT notification_events_target_resource_id_scope_id_fkey FOREIGN KEY (target_resource_id, scope_id) REFERENCES resources(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_rule_cooldowns
-    ADD CONSTRAINT notification_rule_cooldowns_rule_id_scope_id_fkey FOREIGN KEY (rule_id, scope_id) REFERENCES notification_rules(id, scope_id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY notification_rule_cooldowns
-    ADD CONSTRAINT notification_rule_cooldowns_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_channel_id_scope_id_fkey FOREIGN KEY (channel_id, scope_id) REFERENCES notification_channels(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_channel_version_id_scope_id_chann_fkey FOREIGN KEY (channel_version_id, scope_id, channel_id) REFERENCES notification_channel_versions(id, scope_id, channel_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_rule_id_scope_id_fkey FOREIGN KEY (rule_id, scope_id) REFERENCES notification_rules(id, scope_id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY notification_rule_routes
-    ADD CONSTRAINT notification_rule_routes_template_version_id_scope_id_fkey FOREIGN KEY (template_version_id, scope_id) REFERENCES notification_template_versions(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_rules
-    ADD CONSTRAINT notification_rules_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY notification_rules
-    ADD CONSTRAINT notification_rules_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY notification_template_versions
-    ADD CONSTRAINT notification_template_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY notification_template_versions
-    ADD CONSTRAINT notification_template_versions_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
-
-ALTER TABLE ONLY notification_template_versions
-    ADD CONSTRAINT notification_template_versions_template_id_scope_id_fkey FOREIGN KEY (template_id, scope_id) REFERENCES notification_templates(id, scope_id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY notification_templates
-    ADD CONSTRAINT notification_templates_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY notification_templates
-    ADD CONSTRAINT notification_templates_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+ALTER TABLE ONLY inspection_run_notifications
+    ADD CONSTRAINT inspection_run_notifications_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
 ALTER TABLE ONLY expert_versions
     ADD CONSTRAINT expert_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
@@ -3431,3 +2797,201 @@ ALTER TABLE ONLY teams
 
 ALTER TABLE ONLY teams
     ADD CONSTRAINT teams_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+
+-- A single short transaction lock serializes capability edits with reference
+-- writes across server/worker processes; no external calls run under this lock.
+CREATE FUNCTION lock_capability_catalog() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(5715157343627166540);
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION capability_bindings(data jsonb)
+RETURNS TABLE(kind text, object_id text, version_id text) LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    RETURN QUERY SELECT 'skill', data->>'skill_id', NULLIF(data->>'skill_version_id','') WHERE NULLIF(data->>'skill_id','') IS NOT NULL
+    UNION ALL SELECT 'expert', data->>'expert_id', NULLIF(data->>'expert_version_id','') WHERE NULLIF(data->>'expert_id','') IS NOT NULL
+    UNION ALL SELECT 'expert_group', data->>'expert_group_id', NULLIF(data->>'expert_group_version_id','') WHERE NULLIF(data->>'expert_group_id','') IS NOT NULL
+    UNION ALL SELECT 'skill', b->>'skill_id', NULLIF(b->>'skill_version_id','') FROM jsonb_array_elements(COALESCE(data->'skill_bindings','[]')) b
+    UNION ALL SELECT binding.* FROM jsonb_array_elements(COALESCE(data->'nodes','[]')) n CROSS JOIN LATERAL capability_bindings(n->'config') binding;
+END;
+$$;
+
+CREATE VIEW capability_reference_sources AS
+    SELECT b.kind AS target_kind,b.object_id,b.version_id,'expert'::text AS kind,v.id::text AS id,e.name||' v'||v.version AS name,e.scope_id::text AS source_scope,NULL::text AS private_owner
+      FROM expert_versions v JOIN experts e ON e.id=v.expert_id CROSS JOIN LATERAL capability_bindings(v.config) b
+      WHERE e.deleted_at IS NULL AND v.deleted_at IS NULL
+    UNION ALL SELECT 'expert',m.expert_id::text,m.expert_version_id::text,'expert_group',v.id::text,g.name||' v'||v.version,g.scope_id::text,NULL::text
+      FROM expert_group_members m JOIN expert_group_versions v ON v.id=m.group_version_id JOIN expert_groups g ON g.id=v.group_id
+      WHERE g.deleted_at IS NULL AND v.deleted_at IS NULL
+    UNION ALL SELECT b.kind,b.object_id,b.version_id,'inspection_task',t.id::text,t.name,t.scope_id::text,NULL::text FROM inspection_tasks t
+      CROSS JOIN LATERAL capability_bindings(to_jsonb(t)) b WHERE t.deleted_at IS NULL
+    UNION ALL SELECT b.kind,b.object_id,b.version_id,'inspection_run',r.id::text,COALESCE(r.task_snapshot->>'name','巡检执行'),r.scope_id::text,NULL::text
+      FROM inspection_runs r CROSS JOIN LATERAL capability_bindings(r.task_snapshot) b
+    UNION ALL SELECT b.kind,b.object_id,b.version_id,'diagnosis_session',s.id::text,s.title,s.scope_id::text,CASE WHEN s.scope_shared THEN NULL::text ELSE COALESCE(s.actor_user_id::text,'') END FROM diagnosis_messages m
+      JOIN diagnosis_sessions s ON s.id=m.session_id CROSS JOIN LATERAL capability_bindings(m.metadata) b
+    UNION ALL SELECT 'skill',d.skill_id::text,d.skill_version_id::text,'scope_default',d.scope_id::text,'范围默认技能',d.scope_id::text,NULL::text
+      FROM skill_scope_defaults d
+    UNION ALL SELECT b.kind,b.object_id,b.version_id,'workflow',r.id::text,r.name,r.scope_id::text,NULL::text FROM resources r
+      CROSS JOIN LATERAL capability_bindings(r.config) b WHERE r.kind='Workflow' AND r.deleted_at IS NULL
+    UNION ALL SELECT u.kind,u.object_id::text,u.version_id::text,'execution',u.execution_id,'历史执行',NULL::text,NULL::text FROM capability_uses u;
+
+CREATE FUNCTION capability_references(p_kind text,p_id uuid,p_version uuid DEFAULT NULL)
+RETURNS TABLE(kind text,id text,name text) LANGUAGE sql STABLE AS $$
+    SELECT DISTINCT r.kind,r.id,r.name FROM capability_reference_sources r
+     WHERE r.target_kind=p_kind AND r.object_id=p_id::text
+       AND (p_version IS NULL OR r.version_id IS NULL OR r.version_id=p_version::text);
+$$;
+
+CREATE FUNCTION assert_capability_mutable(p_kind text,p_id uuid,p_version uuid DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    builtin boolean;
+BEGIN
+    PERFORM pg_advisory_xact_lock(5715157343627166540);
+    IF p_kind='skill' THEN SELECT source='built-in' INTO builtin FROM skills WHERE id=p_id;
+    ELSIF p_kind='expert' THEN SELECT source='built-in' INTO builtin FROM experts WHERE id=p_id;
+    ELSE SELECT source='built-in' INTO builtin FROM expert_groups WHERE id=p_id; END IF;
+    IF builtin THEN RAISE EXCEPTION 'built-in capabilities are read-only' USING ERRCODE='23514'; END IF;
+    IF EXISTS(SELECT 1 FROM capability_references(p_kind,p_id,p_version)) THEN RAISE EXCEPTION 'capability is referenced'; END IF;
+END;
+$$;
+
+CREATE FUNCTION guard_capability_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    kind text := TG_ARGV[0];
+    owner_id uuid;
+    version_id uuid;
+BEGIN
+    IF OLD.deleted_at IS NOT NULL THEN RAISE EXCEPTION 'deleted capability cannot be changed' USING ERRCODE='23514'; END IF;
+    IF NEW.deleted_at IS DISTINCT FROM OLD.deleted_at THEN
+        IF TG_NARGS=2 THEN
+            owner_id := (to_jsonb(OLD)->>TG_ARGV[1])::uuid;
+            version_id := OLD.id;
+        ELSE owner_id:=OLD.id; END IF;
+        PERFORM assert_capability_mutable(kind,owner_id,version_id);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+-- Resolves unversioned configuration references to an exact published version.
+CREATE FUNCTION resolve_capability_version(p_kind text,p_id text,p_version text)
+RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE
+    chosen uuid;
+BEGIN
+    IF p_kind='skill' THEN
+        SELECT v.id INTO chosen FROM skills s JOIN skill_versions v ON v.skill_id=s.id
+        WHERE s.id=p_id::uuid AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
+          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::uuid)
+        ORDER BY (v.id=s.builtin_default_version_id) DESC NULLS LAST,v.version DESC LIMIT 1;
+    ELSIF p_kind='expert' THEN
+        SELECT v.id INTO chosen FROM experts s JOIN expert_versions v ON v.expert_id=s.id
+        WHERE s.id=p_id::uuid AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
+          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::uuid) ORDER BY v.version DESC LIMIT 1;
+    ELSE
+        SELECT v.id INTO chosen FROM expert_groups s JOIN expert_group_versions v ON v.group_id=s.id
+        WHERE s.id=p_id::uuid AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
+          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::uuid) ORDER BY v.version DESC LIMIT 1;
+    END IF;
+    IF chosen IS NULL THEN RAISE EXCEPTION 'capability version is unavailable' USING ERRCODE='23514'; END IF;
+    RETURN chosen;
+END;
+$$;
+
+CREATE FUNCTION pin_capability_bindings(data jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    kind text;
+    b record;
+BEGIN
+    FOREACH kind IN ARRAY ARRAY['skill','expert','expert_group'] LOOP
+        IF NULLIF(data->>(kind||'_id'),'') IS NOT NULL THEN
+            data:=jsonb_set(data,ARRAY[kind||'_version_id'],to_jsonb(resolve_capability_version(kind,data->>(kind||'_id'),data->>(kind||'_version_id'))));
+        END IF;
+    END LOOP;
+    FOR b IN SELECT * FROM capability_bindings(data) LOOP
+        PERFORM resolve_capability_version(b.kind,b.object_id,b.version_id);
+    END LOOP;
+    RETURN data;
+END;
+$$;
+
+CREATE FUNCTION validate_capability_references() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    b record;
+    data jsonb;
+    capability_kind text;
+    inherited_default boolean;
+BEGIN
+    IF TG_TABLE_NAME='diagnosis_messages' THEN
+        IF TG_OP='INSERT' THEN
+            NEW.metadata:=NEW.metadata||jsonb_build_object(
+                'skill_version_default',NULLIF(NEW.metadata->>'skill_id','') IS NOT NULL AND NULLIF(NEW.metadata->>'skill_version_id','') IS NULL,
+                'expert_version_default',NULLIF(NEW.metadata->>'expert_id','') IS NOT NULL AND NULLIF(NEW.metadata->>'expert_version_id','') IS NULL,
+                'expert_group_version_default',NULLIF(NEW.metadata->>'expert_group_id','') IS NOT NULL AND NULLIF(NEW.metadata->>'expert_group_version_id','') IS NULL);
+            NEW.metadata:=pin_capability_bindings(NEW.metadata);
+        ELSIF NEW.metadata IS DISTINCT FROM OLD.metadata THEN
+            FOREACH capability_kind IN ARRAY ARRAY['skill','expert','expert_group'] LOOP
+                IF NULLIF(OLD.metadata->>(capability_kind||'_id'),'') IS NULL AND NULLIF(NEW.metadata->>(capability_kind||'_id'),'') IS NOT NULL THEN
+                    SELECT COALESCE((m.metadata->>(capability_kind||'_version_default'))::boolean,false) INTO inherited_default
+                    FROM diagnosis_messages m WHERE m.session_id=NEW.session_id AND m.role='user'
+                      AND m.id<>NEW.id AND m.created_at<=NEW.created_at AND NULLIF(m.metadata->>(capability_kind||'_id'),'') IS NOT NULL
+                    ORDER BY m.created_at DESC,m.id DESC LIMIT 1;
+                    NEW.metadata:=jsonb_set(NEW.metadata,ARRAY[capability_kind||'_version_default'],to_jsonb(COALESCE(inherited_default,false)));
+                END IF;
+            END LOOP;
+            NEW.metadata:=pin_capability_bindings(NEW.metadata);
+        END IF;
+    ELSIF TG_TABLE_NAME='inspection_tasks' THEN
+        IF NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
+        data:=pin_capability_bindings(to_jsonb(NEW));
+        NEW.skill_version_id:=(data->>'skill_version_id')::uuid;
+        NEW.expert_version_id:=(data->>'expert_version_id')::uuid;
+        NEW.expert_group_version_id:=(data->>'expert_group_version_id')::uuid;
+    ELSIF TG_TABLE_NAME='inspection_runs' THEN
+        NEW.task_snapshot:=pin_capability_bindings(NEW.task_snapshot);
+    ELSIF TG_TABLE_NAME='skill_scope_defaults' THEN
+        PERFORM resolve_capability_version('skill',NEW.skill_id::text,NEW.skill_version_id::text);
+    ELSIF TG_TABLE_NAME='expert_group_members' THEN
+        PERFORM resolve_capability_version('expert',NEW.expert_id::text,NEW.expert_version_id::text);
+    ELSE
+        IF TG_TABLE_NAME='resources' THEN
+            IF NEW.kind<>'Workflow' THEN RETURN NEW; END IF;
+        ELSIF TG_TABLE_NAME='expert_group_versions' THEN
+            IF NOT EXISTS(SELECT 1 FROM expert_groups WHERE id=NEW.group_id AND deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'capability is unavailable' USING ERRCODE='23514';
+            END IF;
+        ELSE
+            IF NOT EXISTS(SELECT 1 FROM experts WHERE id=NEW.expert_id AND deleted_at IS NULL) THEN
+                RAISE EXCEPTION 'capability is unavailable' USING ERRCODE='23514';
+            END IF;
+        END IF;
+        FOR b IN SELECT * FROM capability_bindings(NEW.config) LOOP
+            PERFORM resolve_capability_version(b.kind,b.object_id,b.version_id);
+        END LOOP;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER skills_delete_guard BEFORE UPDATE ON skills FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('skill');
+CREATE TRIGGER skill_versions_delete_guard BEFORE UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('skill','skill_id');
+CREATE TRIGGER experts_delete_guard BEFORE UPDATE ON experts FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert');
+CREATE TRIGGER expert_versions_delete_guard BEFORE UPDATE ON expert_versions FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert','expert_id');
+CREATE TRIGGER expert_groups_delete_guard BEFORE UPDATE ON expert_groups FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert_group');
+CREATE TRIGGER expert_group_versions_delete_guard BEFORE UPDATE ON expert_group_versions FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert_group','group_id');
+
+DO $$
+DECLARE t text;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['skills','skill_versions','skill_files','experts','expert_versions','expert_groups','expert_group_versions','expert_group_members','skill_scope_defaults','inspection_tasks','inspection_runs','diagnosis_messages','capability_uses','resources'] LOOP
+        EXECUTE format('CREATE TRIGGER capability_lock BEFORE INSERT OR UPDATE OR DELETE ON %I FOR EACH STATEMENT EXECUTE FUNCTION lock_capability_catalog()',t);
+    END LOOP;
+    FOREACH t IN ARRAY ARRAY['expert_versions','expert_group_versions','expert_group_members','skill_scope_defaults','inspection_tasks','diagnosis_messages','resources'] LOOP
+        EXECUTE format('CREATE TRIGGER capability_bindings_validate BEFORE INSERT OR UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION validate_capability_references()',t);
+    END LOOP;
+END;
+$$;
+CREATE TRIGGER inspection_run_bindings_validate BEFORE INSERT ON inspection_runs FOR EACH ROW EXECUTE FUNCTION validate_capability_references();

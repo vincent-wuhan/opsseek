@@ -84,16 +84,16 @@ flowchart LR
 | 实时交互 | SSE | 已实现，T11 | 推送诊断过程和工具调用事件 |
 | 日志 | `slog` + 项目日志 Handler（`json`/`text`/`raw`） | 规范已确定，待统一接入 | 全部 Go 进程遵循[后端日志规范](../standards/backend-logging.md) |
 | 指标和链路 | OpenTelemetry OTLP/HTTP | 已实现，T15，待环境验收 | HTTP 链路以及任务、Connector、LLM Token 和错误等低基数指标；未配置端点时本地无外部依赖 |
-| 本地部署 | Docker Compose | 已实现，T01 | 默认仅启动 PostgreSQL，数据库、缓存和 Bundle 存储共用该实例 |
-| 生产部署 | API/App、Worker、Scheduler 镜像，Kubernetes、Helm、Ingress | Chart 已实现，T15，待干净集群验收 | API/App、Worker 可独立扩容；Scheduler 单副本；迁移由 API/App 启动阶段执行 |
+| 本地部署 | Docker Compose | 已实现 | `make up` 默认启动全角色 App 与 PostgreSQL；数据库、缓存和 Bundle 存储共用该实例 |
+| 生产部署 | Server/App、Worker、Scheduler 镜像，Kubernetes、Helm、Ingress | Chart 已实现，T15，待干净集群验收 | 同一程序多角色；默认全角色单体，可拆分扩容；所有角色迁移 |
 
-目标任务模型使用 PostgreSQL Job 表和 `FOR UPDATE SKIP LOCKED`，确保缓存后端故障不会造成任务丢失，在 T10-T13 实施。规模确实超过数据库任务队列边界后，再评估 Temporal，不将其作为当前预设依赖。
+任务模型以 PostgreSQL Job 表和 `FOR UPDATE SKIP LOCKED` 为权威，确保缓存或消息传输故障不会造成任务丢失。`OPSK_MQ_BACKEND=nats` 可选用 NATS JetStream 传递 Worker 唤醒消息；它不承载作业状态，重复或遗漏消息由 PostgreSQL 领取与定时唤醒补偿。`OPSK_NATS_PREFIX` 隔离不同部署的 Stream、Subject 和 durable consumer，避免共享 NATS 时相互争用唤醒消息。规模确实超过该边界后，再评估 Temporal，不将其作为当前预设依赖。
 
-平台自身的缓存、任务、检索、文档、时序、向量和二进制存储均遵循 [PostgreSQL First 规约](../standards/postgresql-first.md)。默认 Compose 只启动 PostgreSQL；Jaeger、OpenTelemetry Collector、Prometheus、Loki 和 Grafana 位于独立 `obs` profile，通过 `make obs-up` 启动。
+平台自身的缓存、任务、检索、文档、时序、向量和二进制存储均遵循 [PostgreSQL First 规约](../standards/postgresql-first.md)。默认业务部署使用 App 与 PostgreSQL；仅运行基础依赖时使用 `make db-up`。Jaeger、OpenTelemetry Collector、Prometheus、Loki 和 Grafana 位于独立 `obs` profile，通过 `make obs-up` 启动。
 
 ## 5. 后端模块
 
-首版采用模块化单体和独立 Worker，不提前拆分微服务：
+代码采用模块化单体，部署采用一个入口的可组合角色，不提前拆分微服务：`backend/cmd/server` 通过 `OPSK_SERVICE_ROLES` 启用 Server、Scheduler、Worker，空值默认全开。调度、巡检适配、通知循环与生命周期装配集中在 `backend/process`；单体与分离部署共享同一业务实现。上图表示逻辑职责，不要求每个框都独立部署。
 
 | 模块 | 核心职责 | 状态 |
 |---|---|---|
@@ -104,11 +104,11 @@ flowchart LR
 | Provider Catalog | Provider、Model、连接凭据、场景默认绑定和连接测试 | 已实现，I003/I005 独立领域拆分 |
 | Expert Registry | Expert、版本和 Scope 可见性 | 已实现，I005 独立领域拆分 |
 | Connector | Kubernetes、Prometheus、Loki 能力适配和连接检查 | 已实现并验收，T09；中间件 Connector 保持资源边界 |
-| Skill Registry | Skill 定义、Scope、不可变版本、Schema、工具白名单和风险级别 | 基础对象和管理页已实现；标准正文、依赖执行和智能巡检暂缓，见 I005 |
+| Skill Registry | Skill 定义、Scope、不可变版本、正文与工具使用约定 | 已实现，I008；可作为诊断与巡检的能力增强 |
 | Engine Runtime | Scope 默认解析、唯一 Agent Loop、受控 Tool Calling、预算、执行事件和高风险审批 | 已实现，T10-T14 |
 | Diagnosis | 对话会话、消息、工具调用、证据和诊断报告 | 已实现，T11-T12 |
-| Inspection | 巡检策略、调度、确定性执行、评分和可选 Engine 解释 | 基础巡检能力保留；Skill 驱动智能巡检暂缓，见 I005 |
-| Notification | HTTPS Webhook、签名、限流、重试和投递记录 | 已实现，T13；邮件等渠道后续扩展 |
+| Inspection | 任务描述驱动的调度、目标冻结、主动取证、Markdown 报告与任务级通知 | 已实现，I009 |
+| Notification | 可配置渠道、签名、限流与异步投递 | 已实现；通知条件和报告内容由巡检任务决定 |
 | Audit | 管理操作、模型调用、工具调用、审批和保留记录 | 已实现，T05-T15；敏感字段脱敏，普通角色不能修改或删除，清理要求先导出并记录批次 |
 
 后端代码默认按业务特性组织。每个特性包拥有自身的类型、业务规则、持久化实现和测试，并在同包内通过文件划分职责；不会把所有业务的数据库实现集中到全局 adapter 层。数据库连接生命周期、缓存客户端、消息传输和外部平台协议等真正跨特性的能力，才建立独立基础设施包。
@@ -128,11 +128,10 @@ flowchart LR
 | 项目工作台 | 应用拓扑、依赖、诊断入口、巡检结果和负责人 |
 | 资源中心 | 按平台/团队/项目范围浏览、创建、测试和同步资源 |
 | 模型中心 | Engine 目录、Provider 渠道、Model 能力、场景默认绑定和连接测试 |
-| 技能中心 | Skill 元数据、正文、版本和工具契约（智能巡检扩展暂缓） |
+| 技能中心 | Skill 元数据、正文、不可变版本和工具使用约定 |
 | 专家中心 | Expert 配置、版本和模型能力契约 |
 | AI 诊断 | 流式对话、资源选择、执行时间线、证据和审批 |
-| Skill 中心 | Skill 版本、适用目标、工具权限和测试记录 |
-| 巡检中心 | 策略、执行历史、异常、健康评分和通知 |
+| 巡检中心 | 任务描述、目标、能力增强、运行报告与通知决策 |
 | 权限中心 | 平台、团队、项目角色和成员授权 |
 | 审计中心 | 登录、资源变更、诊断、工具执行和审批日志 |
 
@@ -154,10 +153,10 @@ flowchart LR
 | `/opsseek/api/v1/resource-roles`、`/opsseek/api/v1/resource-role-bindings` | 已实现，T08 |
 | `/opsseek/api/v1/resources/{id}/connection-tests`、`/opsseek/api/v1/resources/{id}/connection-tests/latest` | 已实现并验收，T09 |
 | `/opsseek/api/v1/diagnosis-sessions`、`/opsseek/api/v1/diagnosis-sessions/{id}/events` | 已实现，T11 |
-| `/opsseek/api/v1/inspection-policies`、`/opsseek/api/v1/inspection-runs` | 已实现，T13 |
+| `/opsseek/api/v1/inspection-tasks`、`/opsseek/api/v1/inspection-runs` | 已实现，I009 |
 | `/opsseek/api/v1/engines`、`/opsseek/api/v1/engine-bindings` | 已实现，Engine 独立管理和场景绑定 |
 | `/opsseek/api/v1/providers`、`/opsseek/api/v1/providers/{id}/test` | 已实现，Provider 渠道和模型配置、异步连接测试 |
-| `/opsseek/api/v1/skills/{id}/versions`、`/opsseek/api/v1/skill-defaults` | 基础接口保留；标准 Skill 执行和智能巡检扩展暂缓 |
+| `/opsseek/api/v1/skills/{id}/versions`、`/opsseek/api/v1/skill-defaults` | 已实现；精确版本可作为诊断和巡检能力增强 |
 | `/opsseek/api/v1/experts`、`/opsseek/api/v1/experts/{id}/versions` | 已实现，Expert 独立管理和版本接口 |
 | `/opsseek/api/v1/providers/{id}/test` | Provider 与指定模型的连接测试 |
 
@@ -167,21 +166,21 @@ flowchart LR
 
 ### 当前实现
 
-- 前后端源码和依赖保持独立；本地既可使用 Go API 与 Vite 分离热更新，也可通过 `make app-run` 构建并嵌入前端后只运行 App。生产构建同时提供非嵌入的 `opsseek-api`、独立 `opsseek-frontend` 静态镜像，以及嵌入前端的 `opsseek-app` 镜像。
+- 前后端源码和依赖保持独立；本地既可使用 Go API 与 Vite 分离热更新，也可通过 `make app-run` 构建并嵌入前端后只运行 App。生产构建同时提供非嵌入的 `opsseek-server`、独立 `opsseek-frontend` 静态镜像，以及嵌入前端的 `opsseek-app` 镜像。
 - 应用临时运行、二进制构建和最终镜像打包统一由根目录 Makefile 提供入口，不使用独立包装脚本。
-- API、Worker、Scheduler、Frontend 和 App 的镜像名称固定为 `opsseek-api`、`opsseek-worker`、`opsseek-scheduler`、`opsseek-frontend` 和 `opsseek-app`；API/App 启动时执行迁移，`OPSK_BASE_PATH` 只控制 API 的 HTTP 路径前缀。
-- API、Worker、Scheduler 和 Migration 的日志格式由 `OPSK_LOG_FORMAT` 统一控制，支持 `json`、`text` 和 `raw`，默认使用 `raw`；字段顺序、Trace/Span 和 ReqID 规则遵循[后端日志规范](../standards/backend-logging.md)。
+- Server、Worker、Scheduler、Frontend 和 App 的镜像名称固定为 `opsseek-server`、`opsseek-worker`、`opsseek-scheduler`、`opsseek-frontend` 和 `opsseek-app`；所有角色启动时执行迁移，`OPSK_BASE_PATH` 只控制 API 的 HTTP 路径前缀。
+- 各角色进程的日志格式由 `OPSK_LOG_FORMAT` 统一控制，支持 `json`、`text` 和 `raw`，默认使用 `raw`；字段顺序、Trace/Span 和 ReqID 规则遵循[后端日志规范](../standards/backend-logging.md)。
 - API 默认不信任客户端转发头；只有 `OPSK_TRUSTED_PROXIES` 明确列出的直连代理才能提供客户端 IP，解析结果写入请求日志并供后续审计使用。
-- 数据库迁移由 API 启动阶段执行，使用 PostgreSQL advisory lock 防止并发；迁移完成前 API 不监听 HTTP 端口，Schema 演进遵循 Expand/Contract。
+- 数据库迁移由所有角色共同启动阶段执行，使用 PostgreSQL advisory lock 防止并发；迁移完成前 API 不监听 HTTP 端口，Schema 演进遵循 Expand/Contract。
 - Connector 调用统一使用超时、全局并发、有限重试、查询范围和最大响应大小限制；连接检查只持久化安全分类、公开消息、耗时和能力，不保存上游响应正文或凭据。
-- T15 Helm Chart 已包含 API/App、Worker、Scheduler、探针、资源限制、非 root 安全上下文、PDB、可选 HPA 和 NetworkPolicy；Chart 不生成或接管运行时 Secret。
+- T15 Helm Chart 已包含 Server/App、Worker、Scheduler、探针、资源限制、非 root 安全上下文、PDB、可选 HPA 和 NetworkPolicy；Chart 不生成或接管运行时 Secret。
 - API 在生产环境启用 HSTS，并统一设置 CSP、点击劫持与内容嗅探防护、Permissions Policy；状态变更请求经过 Origin/Fetch Metadata 校验，并有 CORS、请求体上限和按客户端 IP 的进程内限流。
-- API/App、Worker 和 Scheduler 可通过 OTLP/HTTP 导出链路与指标；审计事件及保留批次采用数据库追加写保护，保留清理必须携带已验证导出引用和变更单。
+- Server/App、Worker 和 Scheduler 可通过 OTLP/HTTP 导出链路与指标；审计事件及保留批次采用数据库追加写保护，保留清理必须携带已验证导出引用和变更单。
 - 生产配置拒绝开发数据库默认地址，并拒绝不安全 Cookie 以及非 HTTPS 跨域 Origin。
 
 ### 目标设计
 
-- API Server 保持无状态，Chart 默认两个副本；真实环境副本可用性仍需在 T15 集群验收确认。
+- API Server 保持无状态，Chart 默认一个全角色副本；真实环境副本可用性仍需在 T15 集群验收确认。
 - Scheduler 在 T13 使用 PostgreSQL advisory lock 保证单一调度主节点。
 - Worker 在 T10-T13 使用任务租约、心跳和幂等键恢复中断任务。
 - Connector 熔断和按目标隔离的配额在真实负载出现后评估；当前已经具备超时、全局并发、有限重试、查询范围和最大响应大小限制。
@@ -192,7 +191,7 @@ flowchart LR
 
 - PostgreSQL Cluster 管理员与 OpsSeek 业务数据库所有者必须是不同角色。管理员负责实例、角色和数据库生命周期，业务角色只拥有应用数据库，不具备超级用户、创建数据库或创建角色权限。
 - 容器首次初始化时，`POSTGRES_*` 只定义基础设施管理员和管理连接数据库，`OPSK_DB_*` 由项目初始化脚本用于创建受限的业务角色和业务数据库。
-- API、Worker、Scheduler 和数据库迁移只允许使用业务角色连接，不得注入或回退使用 PostgreSQL 超级用户凭据。
+- Server、Worker、Scheduler 和数据库迁移只允许使用业务角色连接，不得注入或回退使用 PostgreSQL 超级用户凭据。
 - 初始化环境变量和 `/docker-entrypoint-initdb.d/` 脚本只对空数据目录生效；已有实例的角色、密码和所有权变更必须通过受控的数据库管理操作完成。
 
 数据库迁移和自动化发布的完整流程见[部署指南](../guides/deployment.md)。

@@ -6,5 +6,4 @@
 - Scheduler 建议单副本；Worker 可水平扩展，但数据库连接和外部系统配额是共享瓶颈。
 - 默认 PostgreSQL 同时承担数据库、授权缓存和 Repository Bundle 存储；高峰期缓存回源或 Bundle 读写会增加数据库负载。可按部署规模切换 Memory 或 Redis 缓存、Local 或 S3 Bundle 存储。
 - `OPSK_CREDENTIAL_KEY` 尚无在线双密钥重加密工具，不得直接替换。
-- 内置 Skill 仍是简短 Instruction 和受控 Tool 清单；Markdown 编辑、不可变发布流程和细粒度 Tool Catalog 由 OI-006 跟踪，不属于 T15。
 - 不支持无人值守高风险处置、任意 Shell/SQL 和任意生产脚本。

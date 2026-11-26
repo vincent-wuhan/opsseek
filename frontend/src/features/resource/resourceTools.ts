@@ -18,6 +18,7 @@ const toolsByKind: Record<string, ResourceTool[]> = {
     tool('repository_metadata', '读取仓库远端和近期提交信息')
   ],
   Docker: [
+    tool('docker_health', '检查容器 daemon 是否可连接并读取基础运行信息'),
     tool('docker_info', '读取 Docker Engine 信息'),
     tool('docker_images', '读取镜像列表'),
     tool('docker_containers', '读取容器列表'),
@@ -116,6 +117,16 @@ const toolsByKind: Record<string, ResourceTool[]> = {
     tool('rabbitmq_consumers', '列出 RabbitMQ 消费者'),
     tool('rabbitmq_vhosts', '列出 RabbitMQ 虚拟主机')
   ],
+  NATS: [
+    tool('nats_health', '检查 NATS 服务和 JetStream 可用性'),
+    tool('nats_server_info', '读取 NATS 服务器和集群信息'),
+    tool('nats_connections', '读取 NATS 客户端连接摘要'),
+    tool('nats_jetstream_status', '读取 JetStream 账户状态'),
+    tool('nats_streams', '列出 JetStream Stream'),
+    tool('nats_stream_info', '读取指定 Stream 信息'),
+    tool('nats_consumers', '列出指定 Stream Consumer'),
+    tool('nats_consumer_info', '读取指定 Consumer 进度和积压')
+  ],
   MinIO: [
     tool('minio_health', '检查 MinIO 连接并返回存储桶概要'),
     tool('minio_buckets', '列出当前凭证可见的 MinIO 存储桶'),
@@ -133,12 +144,30 @@ const toolsByKind: Record<string, ResourceTool[]> = {
     tool('redis_database_info', '读取 Redis 键空间和指定数据库信息')
   ],
   Nacos: [
+    tool('nacos_health', '检查 Nacos 服务状态和可用性'),
     tool('nacos_server_state', '读取 Nacos 服务器状态和指标'),
     tool('nacos_namespaces', '列出 Nacos 命名空间'),
     tool('nacos_services', '列出已注册的 Nacos 服务'),
     tool('nacos_service_instances', '列出指定 Nacos 服务的实例'),
     tool('nacos_configs', '列出 Nacos 配置元数据'),
     tool('nacos_config_detail', '读取指定 Nacos 配置内容')
+  ],
+  Prometheus: [
+    tool('prometheus_health', '检查 Prometheus 服务是否可连接'),
+    tool('connector.query_metrics', '查询指定时间范围内的 Prometheus 指标'),
+    tool('connector.get_alerts', '读取 Prometheus 告警记录')
+  ],
+  Loki: [
+    tool('loki_health', '检查 Loki 服务是否可连接'),
+    tool('connector.query_logs', '查询指定时间范围内的 Loki 日志')
+  ],
+  Tempo: [tool('tempo_health', '检查 Tempo 服务是否可连接')],
+  Jaeger: [tool('jaeger_health', '检查 Jaeger 服务是否可连接')],
+  Skywalking: [
+    tool('skywalking_health', '检查 SkyWalking 服务是否可连接')
+  ],
+  Alertmanager: [
+    tool('alertmanager_health', '检查 Alertmanager 服务是否可连接')
   ],
   Kafka: [
     tool('kafka_health', '检查 Kafka 集群健康状态并返回概要'),

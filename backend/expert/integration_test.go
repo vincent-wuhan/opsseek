@@ -38,7 +38,7 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	config.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +84,9 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	versionsForGroup, err := service.ListExpertGroupVersions(ctx, group.ID)
 	if err != nil || len(versionsForGroup) != 1 || len(versionsForGroup[0].Members) != 1 || versionsForGroup[0].Members[0].ExpertVersionID != version.ID {
 		t.Fatalf("list expert group versions: %#v, %v", versionsForGroup, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) VALUES('expert_group',$1::uuid,$2::uuid,'integration-execution')`, group.ID, groupVersion.ID); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE expert_group_members SET responsibility='changed' WHERE group_version_id=$1::uuid`, groupVersion.ID); err == nil {
 		t.Fatal("published expert group members were mutable")

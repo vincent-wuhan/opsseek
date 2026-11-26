@@ -25,7 +25,7 @@
     <div>
       <span>连接端点</span><strong
         >{agent
-          ? mcpServerEndpoint || '关联 MCPServer'
+          ? mcpServerEndpoint || '关联 MCP'
           : resourceEndpointFor(resource)}</strong
       >
     </div>

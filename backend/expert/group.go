@@ -83,6 +83,7 @@ func (r ExpertResolver) resolveGroup(ctx context.Context, scopeID, groupID, vers
 			return engine.ExpertGroup{}, err
 		}
 	}
+	resolved.Revision = published.Revision
 	resolved.Members = make([]engine.ExpertGroupMember, 0, len(published.Members))
 	for _, member := range published.Members {
 		profile, resolveErr := r.ResolveVersion(ctx, scopeID, member.ExpertID, member.ExpertVersionID)
@@ -126,6 +127,7 @@ type ExpertGroupVersion struct {
 	CreatedBy   *string             `json:"created_by,omitempty"`
 	CreatedAt   time.Time           `json:"created_at"`
 	PublishedAt *time.Time          `json:"published_at,omitempty"`
+	Revision    int64               `json:"revision"`
 }
 
 type ExpertGroupInput struct {
@@ -238,6 +240,15 @@ func (s *ExpertService) UpdateExpertGroup(ctx context.Context, id string, patch 
 }
 
 func (s *ExpertService) CreateExpertGroupVersion(ctx context.Context, actorID, groupID string, config map[string]any, members []ExpertGroupMember) (ExpertGroupVersion, error) {
+	return s.saveGroupVersion(ctx, actorID, groupID, "", config, members)
+}
+func (s *ExpertService) UpdateGroupVersion(ctx context.Context, groupID, versionID string, config map[string]any, members []ExpertGroupMember) (ExpertGroupVersion, error) {
+	if strings.TrimSpace(versionID) == "" {
+		return ExpertGroupVersion{}, invalid("version_id is required")
+	}
+	return s.saveGroupVersion(ctx, "", groupID, versionID, config, members)
+}
+func (s *ExpertService) saveGroupVersion(ctx context.Context, actorID, groupID, versionID string, config map[string]any, members []ExpertGroupMember) (ExpertGroupVersion, error) {
 	groups, item, err := s.expertGroup(ctx, groupID)
 	if err != nil {
 		return ExpertGroupVersion{}, err
@@ -259,6 +270,11 @@ func (s *ExpertService) CreateExpertGroupVersion(ctx context.Context, actorID, g
 	}
 	if err := groups.ValidateExpertGroupMembers(ctx, item.ScopeID, members); err != nil {
 		return ExpertGroupVersion{}, err
+	}
+	if versionID != "" {
+		return groups.(interface {
+			UpdateGroupVersion(context.Context, string, string, map[string]any, []ExpertGroupMember) (ExpertGroupVersion, error)
+		}).UpdateGroupVersion(ctx, item.ID, versionID, expertGroupConfigMap(configValue), members)
 	}
 	return groups.CreateExpertGroupVersion(ctx, item.ID, expertGroupConfigMap(configValue), members, strings.TrimSpace(actorID))
 }

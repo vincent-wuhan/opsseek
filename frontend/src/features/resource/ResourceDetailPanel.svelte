@@ -116,7 +116,7 @@
         {scopeOptions}
         {onSelectScope}
       />
-      {#if selectedResource.kind === 'MCPServer'}
+      {#if selectedResource.kind === 'MCP'}
         <div class="mcp-resource-form editor-mcp-form">
           <McpConnectionFields
             bind:url={mcpURL}

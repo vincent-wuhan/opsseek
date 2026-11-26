@@ -9,7 +9,7 @@ DELETE FROM role_permissions
        'ProjectAdmin', 'ProjectOperator'
    ));
 
-DELETE FROM resource_schemas WHERE kind IN ('LLMProvider', 'Skill', 'MCPServer') AND version = 2;
+DELETE FROM resource_schemas WHERE kind IN ('LLMProvider', 'Skill', 'MCP') AND version = 2;
 
 DROP TRIGGER IF EXISTS skill_scope_defaults_validate ON skill_scope_defaults;
 DROP FUNCTION IF EXISTS validate_skill_scope_default();

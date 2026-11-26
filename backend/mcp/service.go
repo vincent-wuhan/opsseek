@@ -48,7 +48,7 @@ type Snapshot struct {
 }
 
 // Config is deliberately resource-owned. It describes only the transport and
-// explicit tools available from one MCPServer resource; resource secrets are
+// explicit tools available from one MCP resource; resource secrets are
 // never copied into MCP snapshots.
 type Config struct {
 	Transport        string            `json:"transport"`
@@ -151,6 +151,9 @@ func CallBoundedWithSecurity(ctx context.Context, endpoint, name string, allowed
 	if err != nil {
 		return nil, err
 	}
+	if err := toolCallError(result); err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return nil, err
@@ -163,6 +166,13 @@ func CallBoundedWithSecurity(ctx context.Context, endpoint, name string, allowed
 		return nil, errors.New("MCP response exceeds configured size limit")
 	}
 	return raw, nil
+}
+
+func toolCallError(result *gomcp.CallToolResult) error {
+	if result != nil && result.IsError {
+		return errors.New("MCP tool reported failure")
+	}
+	return nil
 }
 
 // normalizeToolResult removes the protocol envelope when a tool provides

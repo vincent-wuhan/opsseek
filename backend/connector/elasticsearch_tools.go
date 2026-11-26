@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func (s *Service) resolveElasticsearchTools(ctx context.Context, item engine.ContextResource, add func(string, string, json.RawMessage, func(context.Context, map[string]any) (engine.ToolResult, error))) error {
+func (s *Service) resolveElasticsearchTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
 	if strings.EqualFold(item.Subtype, "agent") {
 		return fmt.Errorf("Elasticsearch agent resources must use the MCP provider")
 	}
@@ -30,7 +30,7 @@ func (s *Service) resolveElasticsearchTools(ctx context.Context, item engine.Con
 	}
 	for _, t := range es.ListTools() {
 		name := t.Name
-		add(name, t.Description, esSchema(name), func(rc context.Context, a map[string]any) (engine.ToolResult, error) {
+		add(name, func(rc context.Context, a map[string]any) (engine.ToolResult, error) {
 			var out any
 			var er error
 			switch name {
@@ -48,6 +48,16 @@ func (s *Service) resolveElasticsearchTools(ctx context.Context, item engine.Con
 				out, er = c.Settings(rc)
 			case "elasticsearch_index_mapping":
 				out, er = c.IndexMapping(rc, stringArg(a, "index"))
+			case "elasticsearch_query":
+				var input es.QueryInput
+				raw, marshalErr := json.Marshal(a)
+				if marshalErr != nil {
+					return engine.ToolResult{}, marshalErr
+				}
+				if unmarshalErr := json.Unmarshal(raw, &input); unmarshalErr != nil {
+					return engine.ToolResult{}, unmarshalErr
+				}
+				out, er = c.Query(rc, input)
 			}
 			if er != nil {
 				return engine.ToolResult{}, fmt.Errorf("%s: %w", name, er)
@@ -56,10 +66,4 @@ func (s *Service) resolveElasticsearchTools(ctx context.Context, item engine.Con
 		})
 	}
 	return nil
-}
-func esSchema(name string) json.RawMessage {
-	if name == "elasticsearch_index_mapping" {
-		return json.RawMessage(`{"type":"object","required":["index"],"properties":{"index":{"type":"string","minLength":1}},"additionalProperties":false}`)
-	}
-	return json.RawMessage(`{"type":"object","additionalProperties":false}`)
 }

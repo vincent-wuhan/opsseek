@@ -11,6 +11,7 @@
   export let editingOracle = false;
   export let editingOceanBase = false;
   export let editingRabbitMQ = false;
+  export let editingNATS = false;
   export let editingMinIO = false;
   export let editingRedis = false;
   export let editingNacos = false;
@@ -27,6 +28,7 @@
   export let oracleConfigurationComplete = false;
   export let oceanBaseConfigurationComplete = false;
   export let rabbitMQConfigurationComplete = false;
+  export let natsConfigurationComplete = false;
   export let minIOConfigurationComplete = false;
   export let redisConfigurationComplete = false;
   export let nacosConfigurationComplete = false;
@@ -48,6 +50,7 @@
   export let onContinueOracle: () => void = () => {};
   export let onContinueOceanBase: () => void = () => {};
   export let onContinueRabbitMQ: () => void = () => {};
+  export let onContinueNATS: () => void = () => {};
   export let onContinueMinIO: () => void = () => {};
   export let onContinueRedis: () => void = () => {};
   export let onContinueNacos: () => void = () => {};
@@ -62,6 +65,7 @@
   export let onSubmitOracle: () => void = () => {};
   export let onSubmitOceanBase: () => void = () => {};
   export let onSubmitRabbitMQ: () => void = () => {};
+  export let onSubmitNATS: () => void = () => {};
   export let onSubmitMinIO: () => void = () => {};
   export let onSubmitRedis: () => void = () => {};
   export let onSubmitNacos: () => void = () => {};
@@ -78,7 +82,7 @@
       type="button"
       on:click={() => onSelectStep(1)}><b>1</b><span>基础配置</span></button
     >
-    {#if kind === 'MCPServer'}
+    {#if kind === 'MCP'}
       <button
         class:active={step === 2}
         class:done={step > 2}
@@ -222,6 +226,22 @@
         on:click={() => rabbitMQConfigurationComplete && onSelectStep(3)}
         ><b>3</b><span>总结核验</span></button
       >
+    {:else if kind === 'NATS'}
+      <button
+        class:active={step === 2}
+        class:done={step > 2}
+        disabled={!basicConfigurationComplete}
+        type="button"
+        on:click={() => basicConfigurationComplete && onSelectStep(2)}
+        ><b>2</b><span>NATS 配置</span></button
+      >
+      <button
+        class:active={step === 3}
+        disabled={!natsConfigurationComplete}
+        type="button"
+        on:click={() => natsConfigurationComplete && onSelectStep(3)}
+        ><b>3</b><span>总结核验</span></button
+      >
     {:else if kind === 'MinIO'}
       <button
         class:active={step === 2}
@@ -238,14 +258,14 @@
         on:click={() => minIOConfigurationComplete && onSelectStep(3)}
         ><b>3</b><span>总结核验</span></button
       >
-    {:else if kind === 'Redis'}
+    {:else if kind === 'Redis' || kind === 'TongRDS'}
       <button
         class:active={step === 2}
         class:done={step > 2}
         disabled={!basicConfigurationComplete}
         type="button"
         on:click={() => basicConfigurationComplete && onSelectStep(2)}
-        ><b>2</b><span>Redis 配置</span></button
+        ><b>2</b><span>{kind} 配置</span></button
       >
       <button
         class:active={step === 3}
@@ -341,7 +361,7 @@
           <button class="primary" type="button" on:click={onContinueBasic}
             >下一步</button
           >
-        {:else if kind === 'MCPServer' && step === 2}
+        {:else if kind === 'MCP' && step === 2}
           <button
             class="secondary"
             type="button"
@@ -349,7 +369,7 @@
           ><button class="primary" type="button" on:click={onContinueMcp}
             >下一步</button
           >
-        {:else if kind === 'MCPServer' && step === 3}
+        {:else if kind === 'MCP' && step === 3}
           <button
             class="secondary"
             type="button"
@@ -524,6 +544,12 @@
             disabled={busy || !scopeSelected}
             >{editingRabbitMQ ? '保存' : '创建'}</button
           >
+        {:else if kind === 'NATS' && step === 2}
+          <button class="secondary" type="button" on:click={() => onSelectStep(1)}>上一步</button
+          ><button class="primary" type="button" on:click={onContinueNATS}>下一步</button>
+        {:else if kind === 'NATS' && step === 3}
+          <button class="secondary" type="button" on:click={() => onSelectStep(2)}>上一步</button
+          ><button class="primary" type="button" on:click={onSubmitNATS} disabled={busy || !scopeSelected}>{editingNATS ? '保存' : '创建'}</button>
         {:else if kind === 'MinIO' && step === 2}
           <button
             class="secondary"
@@ -544,7 +570,7 @@
             disabled={busy || !scopeSelected}
             >{editingMinIO ? '保存' : '创建'}</button
           >
-        {:else if kind === 'Redis' && step === 2}
+        {:else if (kind === 'Redis' || kind === 'TongRDS') && step === 2}
           <button
             class="secondary"
             type="button"
@@ -552,7 +578,7 @@
           ><button class="primary" type="button" on:click={onContinueRedis}
             >下一步</button
           >
-        {:else if kind === 'Redis' && step === 3}
+        {:else if (kind === 'Redis' || kind === 'TongRDS') && step === 3}
           <button
             class="secondary"
             type="button"

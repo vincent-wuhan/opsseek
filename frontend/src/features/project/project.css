@@ -2316,7 +2316,7 @@
   color: var(--theme-fg-muted);
   font-size: 10px;
 }
-.inspection-policy-status {
+.inspection-task-status {
   padding: 3px 6px;
   color: var(--theme-success);
   background: var(--theme-bg-success-soft);
@@ -2324,7 +2324,7 @@
   font-size: 10px;
   white-space: nowrap;
 }
-.inspection-policy-status.disabled {
+.inspection-task-status.disabled {
   color: var(--theme-fg-muted);
   background: var(--theme-bg-subtle);
 }

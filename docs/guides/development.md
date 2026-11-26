@@ -33,12 +33,12 @@ make db-down                     # 停止数据库，保留数据卷
 
 ```bash
 make db-up                       # 先启动 PostgreSQL
-make api-run                     # 终端 1：运行 API 源码
+make server-run                  # 终端 1：运行 Server 源码
 make frontend-run                # 终端 2：启动 Vite，默认访问 http://localhost:5173/opsseek/
 make worker-run                  # 另开终端：需要巡检执行时运行 Worker
 make scheduler-run               # 另开终端：需要巡检调度时运行 Scheduler
 
-# 已有数据库时，也可单独运行嵌入前端的 App；不与 api-run 同时占用同一端口
+# 已有数据库时，也可单独运行嵌入前端的 App；不与 server-run 同时占用同一端口
 make app-run                     # 准备前端资源并运行 App，不启动数据库；前端修改后需重新运行
 ```
 
@@ -52,20 +52,20 @@ make up                          # 同步环境、构建 App 镜像，再启动 
 make down                        # 停止 PostgreSQL 和 App，保留数据卷
 ```
 
-需要拆分组件部署时，使用以下方式替代，不要同时运行占用同一端口的 App 和 API：
+需要拆分组件部署时，使用以下方式替代，不要同时运行占用同一端口的 App 和 Server：
 
 ```bash
 make db-up                       # 启动 PostgreSQL
-make api-up                      # 构建 API 镜像并启动容器
+make server-up                   # 构建 Server 镜像并启动容器
 make frontend-up                 # 构建独立前端镜像并启动容器，默认访问 http://localhost:5173/opsseek/
 make worker-up                   # 需要巡检执行时，构建并启动 Worker 容器
 make scheduler-up                # 需要巡检调度时，构建并启动 Scheduler 容器
 
-docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile svc stop api worker scheduler frontend postgres  # 停止拆分服务及数据库，保留数据
+docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile svc stop server worker scheduler frontend postgres  # 停止拆分服务及数据库，保留数据
 make clean                       # 仅需重置环境时执行：删除 Compose 容器、网络和数据卷，数据库数据不可恢复
 ```
 
-API、Worker、Scheduler、Frontend 属于 `svc` profile，App 不属于任何 profile。Compose 只运行镜像，不执行构建；上述启动入口通过 Makefile 前置目标完成构建。
+Server、Worker、Scheduler、Frontend 属于 `svc` profile，App 不属于任何 profile。Compose 只运行镜像，不执行构建；上述启动入口通过 Makefile 前置目标完成构建。
 
 ## 2. 检查与构建
 
@@ -94,7 +94,7 @@ make quality                     # 完整门禁：格式、静态检查、单元
 
 ```bash
 # 只构建一个主程序或前端静态制品
-make api-build
+make server-build
 make worker-build
 make scheduler-build
 make app-build
@@ -104,28 +104,29 @@ make frontend-build
 make docker-mcp-build
 make host-mcp-build
 make kubernetes-mcp-build
+make nats-mcp-build
 ```
 
 **分组与集中构建**
 
 ```bash
-# 分组构建 API、App、Worker、Scheduler 四个二进制
+# 构建统一 Server 二进制和嵌入前端的 App；Worker/Scheduler 不重复编译
 make backend-build
-# 分组构建 Docker、Host、Kubernetes MCP 二进制
+# 分组构建 Docker、Host、Kubernetes、NATS MCP 二进制
 make mcp-build
 
-# 集中构建 API、Worker、Scheduler、Frontend、App，不含 MCP
+# 集中构建 Server、Worker、Scheduler、Frontend、App，不含 MCP
 make build
 ```
 
-Go 二进制位于 `backend/bin/`；嵌入前端的 App 和不含前端的 API 是两个制品。
+Go 二进制位于 `backend/bin/`；主服务只有 `opsseek-server` 和嵌入前端的 `opsseek-app` 两个制品，均来自 `cmd/server`。`worker-build`、`scheduler-build` 复用 `server-build`，不再生成专属二进制。
 
 ### 2.3 容器镜像构建
 
 **单独构建**
 
 ```bash
-make api-image                   # 构建 opsseek-api:local，不含前端
+make server-image                   # 构建 opsseek-server:local，不含前端
 make worker-image                # 构建 opsseek-worker:local
 make scheduler-image             # 构建 opsseek-scheduler:local
 make frontend-image              # 构建 opsseek-frontend:local，Nginx 静态前端
@@ -135,13 +136,14 @@ make app-image                   # 构建 opsseek-app:local，嵌入前端
 make docker-mcp-image             # 构建 opsseek-docker-mcp:local
 make host-mcp-image               # 构建 opsseek-host-mcp:local
 make kubernetes-mcp-image         # 构建 opsseek-kubernetes-mcp:local
+make nats-mcp-image               # 构建 opsseek-nats-mcp:local
 ```
 
 **集中构建**
 
 ```bash
 make image                       # 集中构建以上五个服务镜像，不启动容器
-make mcp-image                   # 集中构建三个 MCP 镜像，不启动容器
+make mcp-image                   # 集中构建四个 MCP 镜像，不启动容器
 
 # 覆盖仓库前缀和标签；单项 *-image 目标同样支持这些参数，不自动推送镜像
 make image IMAGE_REPOSITORY=registry.example.com/opsseek IMAGE_TAG=v0.1.0
@@ -155,12 +157,14 @@ make image IMAGE_REPOSITORY=registry.example.com/opsseek IMAGE_TAG=v0.1.0
 
 以根目录 [.env.example](../../.env.example) 为配置项参考，只在 `.env` 中保留需要特定配置的值。Compose 使用 `postgres:5432` 和 `http://otel-collector:4318` 访问容器服务；本机进程使用 `.env` 中的地址。
 
-API/App 启动时连接数据库、获取迁移锁并应用待执行迁移，失败则不监听 HTTP。Worker、Scheduler 不执行迁移。首次访问登录页时初始化管理员密码，无需执行独立的 `migrate` 或 `admin` 命令。
+所有角色均在启动时连接数据库、获取迁移锁并应用待执行迁移，失败则不开始循环或监听 HTTP。首次访问登录页时初始化管理员密码，无需执行独立的 `migrate` 或 `admin` 命令。
+
+统一角色变量是 `OPSK_SERVICE_ROLES`，为空默认 `server,scheduler,worker`，根 `.env` 已明确填写三种角色。`app-run` 按 `.env` 启动；`server-run`、`worker-run`、`scheduler-run` 显式覆盖为各自单角色，分别默认监听 8080、8081、8082，后台端口只开放健康接口。需要自行组合时，从 `backend` 执行 `OPSK_SERVICE_ROLES=server,worker go run ./cmd/server`（先载入所需环境变量）。详见[部署指南](deployment.md#6-后台健康与退出)。
 
 ### 3.2 样例数据
 
 ```bash
-# API/App 已启动并完成迁移后执行；只允许连接本地 development 数据库
+# Server/App 已启动并完成迁移后执行；只允许连接本地 development 数据库
 make sample-seed                 # 写入演示数据
 make sample-clean                # 只删除带 sample 标记的演示数据
 ```
@@ -193,17 +197,17 @@ Trace 和 Metrics 经 OTLP/HTTP 发到 Collector，分别进入 Jaeger 和 Prome
 | 类别 | 范围 | 目标 |
 | --- | --- | --- |
 | 环境 | 初始化与依赖 | `env`、`deps` |
-| 本机运行 | 组合入口 / 单项 | `run` / `api-run`、`worker-run`、`scheduler-run`、`frontend-run`、`app-run` |
+| 本机运行 | 组合入口 / 单项 | `run` / `server-run`、`worker-run`、`scheduler-run`、`frontend-run`、`app-run` |
 | 容器运行 | 组合入口 | `up`、`down`、`clean` |
-| 容器运行 | 单项启动（先构建） | `api-up`、`worker-up`、`scheduler-up`、`frontend-up`、`app-up` |
+| 容器运行 | 单项启动（先构建） | `server-up`、`worker-up`、`scheduler-up`、`frontend-up`、`app-up` |
 | 容器运行 | 单项停止 / 清理 / 日志 | `api-*`、`worker-*`、`scheduler-*`、`frontend-*`、`app-*`，后缀为 `down`、`clean`、`logs`；单项 `clean` 仅停止并删除对应容器，不删除共享数据卷或镜像 |
-| 二进制构建 | 主程序单项 | `api-build`、`worker-build`、`scheduler-build`、`app-build` |
+| 二进制构建 | 主程序单项 | `server-build`、`worker-build`、`scheduler-build`、`app-build` |
 | 二进制构建 | 主程序分组 / 集中 | `backend-build` / `build`（含前端，不含 MCP） |
-| 二进制构建 | MCP 单项 / 集中 | `docker-mcp-build`、`host-mcp-build`、`kubernetes-mcp-build` / `mcp-build` |
+| 二进制构建 | MCP 单项 / 集中 | `docker-mcp-build`、`host-mcp-build`、`kubernetes-mcp-build`、`nats-mcp-build` / `mcp-build` |
 | 前端静态制品 | 单项 / 嵌入资源 | `frontend-build` / `webui-assets` |
-| 容器构建 | 单项 | `api-image`、`worker-image`、`scheduler-image`、`frontend-image`、`app-image` |
+| 容器构建 | 单项 | `server-image`、`worker-image`、`scheduler-image`、`frontend-image`、`app-image` |
 | 容器构建 | 集中（五个镜像） | `image` |
-| 容器构建 | MCP 单项 / 集中 | `docker-mcp-image`、`host-mcp-image`、`kubernetes-mcp-image` / `mcp-image` |
+| 容器构建 | MCP 单项 / 集中 | `docker-mcp-image`、`host-mcp-image`、`kubernetes-mcp-image`、`nats-mcp-image` / `mcp-image` |
 | 测试 | 集中 / 单项 | `test` / `backend-test`、`frontend-test`、`backend-embedded-test`、`backend-integration-test` |
 | 检查 | 集中 / 单项 | `lint` / `backend-lint`、`frontend-lint`、`format`、`format-check` |
 | 质量门禁 | 检查、测试、构建 | `quality` |

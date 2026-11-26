@@ -15,6 +15,7 @@
   import MySQLResourceDetails from './MySQLResourceDetails.svelte';
   import OracleResourceDetails from './OracleResourceDetails.svelte';
   import RabbitMQResourceDetails from './RabbitMQResourceDetails.svelte';
+  import NATSResourceDetails from './NATSResourceDetails.svelte';
   import MinIOResourceDetails from './MinIOResourceDetails.svelte';
   import RedisResourceDetails from './RedisResourceDetails.svelte';
   import NacosResourceDetails from './NacosResourceDetails.svelte';
@@ -37,7 +38,7 @@
   export let applicationReferences: ApplicationReference[] = [];
 
   $: toolRows =
-    resource.kind === 'MCPServer'
+    resource.kind === 'MCP'
       ? (operationSnapshots[resource.id]?.[0]?.tools ?? []).map(
           ({ name, description }) => ({ name, description })
         )
@@ -45,7 +46,7 @@
 </script>
 
 <div class="resource-catalog-details-stack">
-  {#if resource.kind === 'MCPServer'}
+  {#if resource.kind === 'MCP'}
     <McpResourceDetails
       {resource}
       snapshots={operationSnapshots[resource.id] ?? []}
@@ -90,6 +91,13 @@
     <OracleResourceDetails {resource} />
   {:else if resource.kind === 'RabbitMQ'}
     <RabbitMQResourceDetails {resource} />
+  {:else if resource.kind === 'NATS'}
+    <NATSResourceDetails
+      {resource}
+      {resourceCheck}
+      mcpServerEndpoint={mcpServerEndpointFor(resource)}
+      {formatDate}
+    />
   {:else if resource.kind === 'MinIO'}
     <MinIOResourceDetails
       {resource}
@@ -172,7 +180,7 @@
         { key: 'description', label: '工具说明' }
       ]}
       rows={toolRows}
-      emptyText={resource.kind === 'MCPServer'
+      emptyText={resource.kind === 'MCP'
         ? '尚未发现工具，请先执行连接测试。'
         : '暂无工具'}
     />

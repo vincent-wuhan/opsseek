@@ -283,8 +283,8 @@ func (r routingPlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, ide
 func TestRuntimeRoutesDiagnosisSkillsWithoutLettingExpertReplaceContextSkills(t *testing.T) {
 	plans := routingPlanResolver{
 		builtinPlans: map[string]ExecutionPlan{
-			"application-diagnosis": {SourceSkillID: "application", SourceVersionID: "application-v1", Name: "application-diagnosis", Instruction: "application workflow"},
-			"repository-diagnosis":  {SourceSkillID: "repository", SourceVersionID: "repository-v1", Name: "repository-diagnosis", Instruction: "repository workflow"},
+			"application-operations": {SourceSkillID: "application", SourceVersionID: "application-v1", Name: "application-operations", Instruction: "application workflow"},
+			"repository-operations":  {SourceSkillID: "repository", SourceVersionID: "repository-v1", Name: "repository-operations", Instruction: "repository workflow"},
 		},
 		plans: map[string]ExecutionPlan{
 			"user:v1":       {SourceSkillID: "shared", SourceVersionID: "user-v1", Name: "user-skill", Instruction: "user workflow"},
@@ -302,7 +302,7 @@ func TestRuntimeRoutesDiagnosisSkillsWithoutLettingExpertReplaceContextSkills(t 
 	_, err := runtime.Execute(context.Background(), Request{
 		ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", Instruction: "platform contract",
 		SkillID: "user", SkillVersionID: "v1", ExpertID: "expert-1",
-		AutomaticSkills: []AutomaticSkill{{Identifier: "application-diagnosis", Reason: "application context"}, {Identifier: "repository-diagnosis", Reason: "repository target"}},
+		AutomaticSkills: []AutomaticSkill{{Identifier: "application-operations", Reason: "application context"}, {Identifier: "repository-operations", Reason: "repository target"}},
 		EventSink:       func(event Event) error { events = append(events, event); return nil },
 	})
 	if err != nil {
@@ -340,7 +340,7 @@ func TestRuntimeRejectsAutomaticDiagnosisSkillWithoutBuiltinResolver(t *testing.
 		t.Fatal("runner must not execute when an automatic skill cannot resolve")
 		return Result{}, nil
 	}}).WithPlanResolver(struct{ PlanResolver }{})
-	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", AutomaticSkills: []AutomaticSkill{{Identifier: "application-diagnosis"}}})
+	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", AutomaticSkills: []AutomaticSkill{{Identifier: "application-operations"}}})
 	if err == nil || result.ErrorCode != "skill_activation" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

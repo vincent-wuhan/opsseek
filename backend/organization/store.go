@@ -71,14 +71,7 @@ const projectSelect = `
                    WHERE a.project_id = p.id
                      AND a.deleted_at IS NULL
                      AND d.target_resource_id = r.id))) AS resource_count,
-       (SELECT count(*)::int
-          FROM inspection_findings f
-          JOIN inspection_policies policy ON policy.id = f.policy_id
-          JOIN resources r ON r.id = f.target_resource_id
-         WHERE policy.scope_id = p.scope_id
-           AND r.scope_id = p.scope_id
-           AND f.status = 'open'
-           AND r.deleted_at IS NULL) AS alert_count,
+       0::int AS alert_count,
        (SELECT count(*)::int
           FROM application_dependencies d
           JOIN applications a ON a.id = d.application_id
@@ -622,17 +615,11 @@ func archiveScopes(ctx context.Context, tx pgx.Tx, scopeIDs []string, parentScop
 	if _, err := tx.Exec(ctx, `UPDATE skills SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive skills: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE inspection_policies SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
-		return fmt.Errorf("archive inspection policies: %w", err)
+	if _, err := tx.Exec(ctx, `UPDATE inspection_tasks SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+		return fmt.Errorf("archive inspection tasks: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE notification_channels SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive notification channels: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE notification_rules SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
-		return fmt.Errorf("archive notification rules: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE notification_templates SET deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
-		return fmt.Errorf("archive notification templates: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM application_dependencies WHERE application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::uuid[]))`, scopeIDs); err != nil {
 		return fmt.Errorf("delete application dependencies: %w", err)

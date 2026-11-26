@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"opsseek/backend/toolcatalog"
 )
 
 const (
@@ -32,26 +33,6 @@ type Config struct {
 	BearerToken string
 	CORSEnabled bool
 	Logger      *log.Logger
-}
-
-type ToolInfo struct {
-	Name        string
-	Description string
-}
-
-var toolCatalog = []ToolInfo{
-	{Name: "docker_info", Description: "Read Docker Engine information only; this does not report any container's state or resource usage. For an application instance use docker_container_inspect or docker_container_stats."},
-	{Name: "docker_images", Description: "List Docker images."},
-	{Name: "docker_containers", Description: "List Docker containers and their states. Use returned ids only as container_id and returned Names values as container_name."},
-	{Name: "docker_container_logs", Description: "Read bounded, non-following logs from a Docker container."},
-	{Name: "docker_container_file", Description: "Read a bounded regular file from a Docker container."},
-	{Name: "docker_container_inspect", Description: "Inspect one concrete Docker container instance with sensitive values removed. Use container_name for a human-readable name."},
-	{Name: "docker_container_listeners", Description: "Read Docker-reported addressable port mappings for one concrete container."},
-	{Name: "docker_container_stats", Description: "Read one snapshot of CPU and memory statistics for one concrete Docker container instance. Use container_name for a human-readable name."},
-}
-
-func AvailableTools() []ToolInfo {
-	return append([]ToolInfo(nil), toolCatalog...)
 }
 
 func ConfigFromEnv() Config {
@@ -113,7 +94,7 @@ func LogStartup(logger *log.Logger, cfg Config) {
 	logLine(logger, "MCP server listening on %s", cfg.Address)
 	logLine(logger, "Endpoint: streamable_http=%s | sse=%s", StreamableHTTPPath, SSEPath)
 	logLine(logger, "Bearer auth: %t | CORS: %t", strings.TrimSpace(cfg.BearerToken) != "", cfg.CORSEnabled)
-	for _, tool := range AvailableTools() {
+	for _, tool := range toolcatalog.ListObject("Docker") {
 		logLine(logger, "Available tool: %s (%s)", tool.Name, tool.Description)
 	}
 }

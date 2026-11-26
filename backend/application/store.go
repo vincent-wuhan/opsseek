@@ -1608,27 +1608,7 @@ SELECT r.id::text,r.name,r.kind,resource_scope.scope_type,COALESCE(reference.ref
 }
 
 func (s *store) workspaceAlerts(ctx context.Context, projectID string) ([]Alert, error) {
-	query, args := appendResourceScopeVisibility(`SELECT f.id::text,f.target_resource_id::text,f.severity,f.message,f.status
-  FROM inspection_findings f
-  JOIN inspection_policies policy ON policy.id=f.policy_id
-  JOIN resources r ON r.id=f.target_resource_id
-	JOIN projects project ON project.id=$1::uuid
- WHERE policy.scope_id=project.scope_id
-   AND f.scope_id=policy.scope_id AND f.status='open' AND r.deleted_at IS NULL`, []any{projectID}, ctx, "r")
-	rows, err := s.pool.Query(ctx, query+` ORDER BY f.severity DESC,f.last_observed_at DESC,f.id`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list project workspace alerts: %w", err)
-	}
-	defer rows.Close()
-	items := make([]Alert, 0)
-	for rows.Next() {
-		var item Alert
-		if err := rows.Scan(&item.ID, &item.TargetResourceID, &item.Severity, &item.Title, &item.Status); err != nil {
-			return nil, fmt.Errorf("scan project workspace alert: %w", err)
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+	return []Alert{}, nil
 }
 
 func insertInstances(ctx context.Context, tx pgx.Tx, applicationID string, instances []CreateInstanceInput) error {

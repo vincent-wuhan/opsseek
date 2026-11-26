@@ -174,12 +174,12 @@ func (s *Snapshot) Metadata(ctx context.Context) (map[string]any, error) {
 }
 
 var tools = []ToolInfo{
-	{"repository_branches", "List repository branches."},
-	{"repository_status", "Read the resolved repository revision and worktree status when applicable."},
-	{"repository_tree", "List tracked files at the execution-pinned revision, optionally under a repository-relative directory. Results are paginated; follow next_offset until done=true before treating the listing as complete."},
-	{"repository_file", "Read a tracked text file at the execution-pinned revision by byte range. Follow next_offset until done=true before treating the file as fully read; a truncated range is not the whole file."},
-	{"repository_search", "Search tracked text files at the execution-pinned revision using literal text by default or grep-style extended regular expressions when requested. Results may be paginated or truncated; use next_offset to continue until done=true and complete=true before treating the search as complete."},
-	{"repository_metadata", "Read repository remotes and recent commits at the resolved revision."},
+	{"repository_branches", "列出代码仓库分支。"},
+	{"repository_status", "读取已解析的仓库版本以及适用时的工作区状态。"},
+	{"repository_tree", "列出执行固定版本中的受跟踪文件，可限定在仓库相对目录内。结果采用分页；必须使用 next_offset 继续，直到 done=true 后才能视为列表完整。"},
+	{"repository_file", "按字节范围读取执行固定版本中的受跟踪文本文件。使用 next_offset 继续，直到 done=true 后才能视为文件已完整读取；截断范围不代表完整文件。"},
+	{"repository_search", "在执行固定版本的受跟踪文本文件中搜索，默认按字面文本匹配，也可指定 grep 风格扩展正则表达式。结果可能分页或截断；使用 next_offset 继续，直到 done=true 且 complete=true 后才能视为搜索完整。"},
+	{"repository_metadata", "读取已解析版本中的仓库远端和近期提交。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }

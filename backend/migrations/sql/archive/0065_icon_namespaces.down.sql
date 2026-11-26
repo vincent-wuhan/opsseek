@@ -35,7 +35,7 @@ SET icon = CASE kind
   WHEN 'LLM' THEN 'llm'
   WHEN 'LLMProvider' THEN 'llm'
   WHEN 'AIEngine' THEN 'engine'
-  WHEN 'MCPServer' THEN 'mcp'
+  WHEN 'MCP' THEN 'mcp'
   WHEN 'Skill' THEN 'skill'
   WHEN 'Prometheus' THEN 'metrics'
   WHEN 'Loki' THEN 'logs'

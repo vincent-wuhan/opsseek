@@ -280,7 +280,7 @@ func diagnosticResourceType(kind, displayName string) string {
 		return "检索库"
 	case "MinIO":
 		return "对象存储"
-	case "MCPServer":
+	case "MCP":
 		return "模型工具"
 	case "Prometheus":
 		return "指标度量"
@@ -304,7 +304,7 @@ func diagnosticResourceDomain(kind string) string {
 	switch kind {
 	case "Host", "Docker", "Kubernetes":
 		return "运行时"
-	case "MCPServer":
+	case "MCP":
 		return "大模型"
 	case "Artifact", "Repository", "KnowledgeBase":
 		return "物料仓"

@@ -40,7 +40,7 @@ UPDATE resources logical_resource
         FROM resource_relations relation
         JOIN resources server ON server.id = relation.target_resource_id
        WHERE relation.relation_type = 'served_by_mcp'
-         AND server.kind = 'MCPServer'
+         AND server.kind = 'MCP'
        GROUP BY relation.source_resource_id
        HAVING count(DISTINCT relation.target_resource_id) = 1
   ) linked

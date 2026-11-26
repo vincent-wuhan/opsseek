@@ -96,7 +96,7 @@ func TestRouterSupportsRootBasePath(t *testing.T) {
 		writer.Header().Set("Content-Type", "text/html")
 		_, _ = writer.Write([]byte("web UI"))
 	})
-	router := NewRouter(logger, health.NewService("opsseek-api", time.Second, nil), testBuild, Options{BasePath: "/"}, nil, webUI)
+	router := NewRouter(logger, health.NewService("opsseek-server", time.Second, nil), testBuild, Options{BasePath: "/"}, nil, webUI)
 
 	for _, test := range []struct {
 		path        string

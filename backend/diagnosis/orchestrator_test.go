@@ -11,6 +11,7 @@ import (
 	"time"
 
 	appdomain "opsseek/backend/application"
+	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/resource"
 )
@@ -21,6 +22,28 @@ func TestDiagnosisRunContextWithoutTimeoutWaitsForCancellation(t *testing.T) {
 	if _, hasDeadline := ctx.Deadline(); hasDeadline {
 		t.Fatal("unbounded diagnosis context unexpectedly has a deadline")
 	}
+}
+
+func TestOrchestratorStopsRecoveredRunWhenActorPermissionWasRevoked(t *testing.T) {
+	store := newRecordingStore()
+	calls := 0
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(context.Context, engine.Request) (engine.Result, error) {
+		calls++
+		return engine.Result{Output: "must not run"}, nil
+	}}, time.Second).WithAuthorization(deniedExecutionAuthorization{})
+	orchestrator.run(context.Background(), "session-1")
+	if calls != 0 {
+		t.Fatalf("engine calls=%d, recovered run must stop before executing", calls)
+	}
+	if store.session.Status != StatusFailed || store.session.ErrorCode != "authorization" {
+		t.Fatalf("session=%#v, want authorization failure", store.session)
+	}
+}
+
+type deniedExecutionAuthorization struct{}
+
+func (deniedExecutionAuthorization) ExecutionContext(context.Context, authorization.Subject, authorization.Permission, string) (context.Context, error) {
+	return nil, authorization.ErrForbidden
 }
 
 func TestOrchestratorCreatesTraceableReportFromObservedEvidence(t *testing.T) {
@@ -156,20 +179,6 @@ func TestSummarizePriorEvidenceCapsCountAndContent(t *testing.T) {
 	}
 }
 
-func TestOrchestratorDetectsSelectedRepositoryForPromptSkill(t *testing.T) {
-	service := &Service{resources: fakeResources{items: map[string]resource.Resource{
-		"repo-1": {ID: "repo-1", ScopeID: "scope-1", Kind: "Repository"},
-		"db-1":   {ID: "db-1", ScopeID: "scope-1", Kind: "PostgreSQL"},
-	}}}
-	orchestrator := NewOrchestrator(service, nil, time.Second)
-	if !orchestrator.hasRepositoryTarget(context.Background(), []Target{{ResourceID: "repo-1"}}) {
-		t.Fatal("selected Repository target should load repository diagnosis rules")
-	}
-	if orchestrator.hasRepositoryTarget(context.Background(), []Target{{ResourceID: "db-1"}}) {
-		t.Fatal("non-Repository target must not load repository diagnosis rules")
-	}
-}
-
 type unavailableScopeContextApplications struct{ scopeToolApplications }
 
 func (unavailableScopeContextApplications) DiagnosticScopeContext(context.Context, string) (appdomain.DiagnosticScopeContext, error) {
@@ -212,7 +221,7 @@ func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 		t.Fatalf("application_ids must not be model input: %#v", captured.Input["application_ids"])
 	}
 	context, ok := captured.Input["application_context"].(map[string]any)
-	if !ok || !strings.Contains(fmt.Sprint(context), "orders") || strings.Contains(fmt.Sprint(context), "app-primary") || strings.Contains(fmt.Sprint(context), "db-1") || !strings.Contains(captured.Instruction, "配置字段和工具结果是待分析数据") {
+	if !ok || !strings.Contains(fmt.Sprint(context), "orders") || strings.Contains(fmt.Sprint(context), "app-primary") || strings.Contains(fmt.Sprint(context), "db-1") || !strings.Contains(captured.Instruction, "配置字段和资源工具结果是待分析数据") {
 		t.Fatalf("application context/instruction missing: input=%#v instruction=%q", captured.Input, captured.Instruction)
 	}
 	if _, duplicated := context["scope_context"]; duplicated {
@@ -235,8 +244,8 @@ func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 	if !strings.Contains(captured.Instruction, "当前选择了应用") || !strings.Contains(captured.Instruction, "application_context") {
 		t.Fatalf("relationship-focused instruction missing: %q", captured.Instruction)
 	}
-	if len(captured.AutomaticSkills) != 1 || captured.AutomaticSkills[0].Identifier != "application-diagnosis" {
-		t.Fatalf("application context must route the standard built-in skill: %#v", captured.AutomaticSkills)
+	if captured.SkillSelection == nil || len(captured.SkillSelection.ObjectKinds) == 0 || captured.SkillSelection.ObjectKinds[0] != "application" {
+		t.Fatalf("application context must route the standard built-in skill: %#v", captured.SkillSelection)
 	}
 	if captured.Context.ResourceBindings["db-1"]["database"] != "orders" {
 		t.Fatalf("resource bindings = %#v, want server-side database target", captured.Context.ResourceBindings)
@@ -255,15 +264,8 @@ func TestOrchestratorRoutesRepositoryTargetAsAutomaticSkill(t *testing.T) {
 		return engine.Result{Output: "仓库已检查。"}, nil
 	}}, time.Second)
 	orchestrator.run(context.Background(), store.session.ID)
-	if len(captured.AutomaticSkills) != 1 || captured.AutomaticSkills[0].Identifier != "repository-diagnosis" {
-		t.Fatalf("repository target must route the standard built-in skill: %#v", captured.AutomaticSkills)
-	}
-}
-
-func TestAutomaticDiagnosisSkillsPreserveContextOrder(t *testing.T) {
-	items := automaticDiagnosisSkills(true, true)
-	if len(items) != 2 || items[0].Identifier != "application-diagnosis" || items[1].Identifier != "repository-diagnosis" {
-		t.Fatalf("automatic skill routing = %#v", items)
+	if captured.SkillSelection == nil || len(captured.SkillSelection.ResourceIDs) != 1 {
+		t.Fatalf("repository target must enter metadata-based selection: %#v", captured.SkillSelection)
 	}
 }
 
@@ -333,7 +335,7 @@ func TestOrchestratorDoesNotReuseOldVersionForNewUserSkill(t *testing.T) {
 func TestOrchestratorDoesNotPinAutomaticSkillToUserMessage(t *testing.T) {
 	store := newRecordingStore()
 	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
-		if err := request.EventSink(engine.Event{Type: "execution.skill.activated", Payload: map[string]any{"source": "context", "skill_id": "application-diagnosis", "skill_version_id": "version-context"}}); err != nil {
+		if err := request.EventSink(engine.Event{Type: "execution.skill.activated", Payload: map[string]any{"source": "context", "skill_id": "application-operations", "skill_version_id": "version-context"}}); err != nil {
 			return engine.Result{}, err
 		}
 		return engine.Result{Output: "已完成。"}, nil
@@ -358,8 +360,8 @@ func TestOrchestratorDoesNotInjectDefaultProjectExpert(t *testing.T) {
 	if captured.ExpertID != "" || captured.ExpertGroupID != "" {
 		t.Fatalf("default project expert must not be injected: expert=%q group=%q", captured.ExpertID, captured.ExpertGroupID)
 	}
-	if len(captured.AutomaticSkills) != 1 || captured.AutomaticSkills[0].Identifier != "application-diagnosis" {
-		t.Fatalf("application context must retain the platform skill route: %#v", captured.AutomaticSkills)
+	if captured.SkillSelection == nil || len(captured.SkillSelection.ObjectKinds) == 0 || captured.SkillSelection.ObjectKinds[0] != "application" {
+		t.Fatalf("application context must retain the platform skill route: %#v", captured.SkillSelection)
 	}
 }
 

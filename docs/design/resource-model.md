@@ -47,7 +47,7 @@ platform scope
 
 ## 3. 统一资源模型
 
-所有资源必须使用同一套结构，不得因为 Direct、Agent 或其他子类型创建不同资源结构体。`subtype` 是接入方式的权威字段，Agent 关联通过统一的 `agent_ref` 字段表达；连接参数统一放入 `config`。`config` 为空对象或 null 表示未配置资源级连接覆盖；非空时其中的字段按该资源工具的公共参数传递。资源的 Direct/Agent 接入语义、MCPServer 关联、公共工具和 Engine 解析规则以[统一资源接入设计](resource-access.md)为准。
+所有资源必须使用同一套结构，不得因为 Direct、Agent 或其他子类型创建不同资源结构体。`subtype` 是接入方式的权威字段，Agent 关联通过统一的 `agent_ref` 字段表达；连接参数统一放入 `config`。`config` 为空对象或 null 表示未配置资源级连接覆盖；非空时其中的字段按该资源工具的公共参数传递。资源的 Direct/Agent 接入语义、MCP 关联、公共工具和 Engine 解析规则以[统一资源接入设计](resource-access.md)为准。
 
 ```text
 resources {
@@ -76,8 +76,8 @@ resources {
 |---|---|
 | 基础设施 | Kubernetes |
 | 业务 | Application |
-| 中间件 | PostgreSQL、Redis、Kafka、Elasticsearch、GenericMiddleware |
-| AI 接入 | MCPServer |
+| 微服务 | PostgreSQL、Redis、Kafka、RabbitMQ、NATS、Elasticsearch、GenericMiddleware |
+| AI 接入 | MCP |
 | 可观测平台 | Prometheus、Loki、Tempo、Jaeger、Elastic、Datadog、GenericAPI |
 | 开发交付 | Repository、Artifact |
 | 运维支撑 | NotificationChannel、Runbook |
@@ -98,6 +98,7 @@ Kubernetes 来源的 Application 在 `kubernetes.workload_kind` 中保留 Deploy
 | PostgreSQL | Host、Port、Database、Username | Password |
 | Redis | Host、Port、Database、Username | Password |
 | Kafka | Brokers、TLS | Username、Password |
+| NATS | URL、Monitoring URL、TLS、Timeout | Username、Password、Token |
 | Repository | URL、Provider、默认分支 | Username、Token、SSH 私钥 |
 | Artifact | URL、Provider、Namespace | Username、Password、Token |
 | Prometheus | URL | Username、Password、Token |
@@ -174,7 +175,7 @@ redis-shared [团队: 支付团队]
 prometheus-main [平台]
 ```
 
-模型与 Skill/Expert 选择遵循显式指定优先，其次才是作用域默认配置：项目默认 > 团队默认 > 平台默认。AI 默认项固定 Scope + 场景标签对应的 Provider，执行时解析并固定模型；Skill 和 Expert 只提供可选 Prompt、工具和契约来源。巡检策略未指定 Expert 时使用内置巡检契约。每次执行再次把最终解析结果写入执行记录，后续默认配置变化不影响历史审计。
+模型与 Skill/Expert 选择遵循显式指定优先，其次才是作用域默认配置：项目默认 > 团队默认 > 平台默认。AI 默认项固定 Scope + 场景标签对应的 Provider，执行时解析并固定模型；Skill 和 Expert 只提供可选 Prompt、工具和契约来源。巡检任务始终使用通用巡检契约，任务描述存在时优先约束业务目标。每次执行再次把最终解析结果写入执行记录，后续默认配置变化不影响历史审计。
 
 ## 7. 主要数据表
 
@@ -193,7 +194,7 @@ skills
 experts
 skill_versions
 expert_versions
-inspection_policies (可选 expert_id)
+inspection_tasks (可选 skill_id、expert_id、expert_group_id)
 provider_scope_bindings
 skill_scope_defaults
 scope_defaults（仅保留资源默认项）

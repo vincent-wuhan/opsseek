@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"opsseek/backend/authorization"
+	"opsseek/backend/capability"
 )
 
 var (
@@ -26,6 +27,9 @@ func allowsScope(ctx context.Context, scopeID string) bool {
 }
 
 func mapStoreError(err error) error {
+	if mapped := capability.Error(err); mapped != err {
+		return mapped
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {

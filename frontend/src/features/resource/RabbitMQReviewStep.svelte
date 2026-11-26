@@ -23,7 +23,7 @@
         : 'Direct · Management API'}</strong
     ><small
       >{accessMode === 'agent'
-        ? mcpServerName || '未选择 MCPServer'
+        ? mcpServerName || '未选择 MCP'
         : url || '未设置 API 地址'}</small
     >
   </div>

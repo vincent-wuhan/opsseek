@@ -3,7 +3,6 @@
   import FormField from '../../components/FormField.svelte';
   import McpServerSelect from './McpServerSelect.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
-  import Switch from '../../components/Switch.svelte';
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import type { Resource } from '../../lib/api';
@@ -25,12 +24,12 @@
   export let mcpServerResourceId = '';
   export let connectionOverride = false;
   export let mcpServers: Resource[] = [];
-  export let allowAddMCPServer = true;
+  export let allowAddMCP = true;
   export let configurationAttempted = false;
   export let credentialLoading = false;
   export let credentialConfigured = false;
   export let onConfigurationChange: () => void = () => {};
-  export let onAddMCPServer: () => void = () => {};
+  export let onAddMCP: () => void = () => {};
 
   type CredentialField = 'privateKey' | 'knownHosts';
   let selectedFileNames: Record<CredentialField, string> = {
@@ -96,10 +95,10 @@
   $: sshMode = Boolean(host.trim());
   $: if (authMethod === 'password') privateKey = '';
   $: if (authMethod === 'key') password = '';
-  function selectMCPServer(event: CustomEvent<string>) {
+  function selectMCP(event: CustomEvent<string>) {
     if (event.detail === '__add_mcp_server__') {
       mcpServerResourceId = '';
-      onAddMCPServer();
+      onAddMCP();
     }
     onConfigurationChange();
   }
@@ -111,17 +110,11 @@
       <McpServerSelect
         bind:value={mcpServerResourceId}
         resources={mcpServers}
-        allowAdd={allowAddMCPServer}
+        allowAdd={allowAddMCP}
         invalid={configurationAttempted && !mcpServerResourceId}
-        on:change={selectMCPServer}
+        on:change={selectMCP}
       />
-      <label class="docker-agent-override-toggle"
-        ><span>使用自定义 Host 连接</span><Switch
-          bind:checked={connectionOverride}
-          ariaLabel="使用自定义 Host 连接"
-          on:change={onConfigurationChange}
-        /></label
-      >
+      <button class="agent-advanced-link" type="button" on:click={() => { connectionOverride = !connectionOverride; onConfigurationChange(); }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button>
     </div>
     <p class="docker-field-help">
       Host Agent 统一支持本机和 SSH：工具参数未提供时，MCP Agent 读取 HOST_MCP_*

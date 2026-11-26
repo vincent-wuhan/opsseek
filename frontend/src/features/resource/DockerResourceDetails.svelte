@@ -28,7 +28,7 @@
       <span>连接端点</span><strong
         >{accessMode === 'direct'
           ? resourceEndpointFor(resource)
-          : mcpServerEndpoint || '关联 MCPServer'}</strong
+          : mcpServerEndpoint || '关联 MCP'}</strong
       >
     </div>
     <div><span>工具数量</span><strong>6 个</strong></div>
@@ -39,7 +39,7 @@
     <div>
       <span>传输凭据</span><strong
         >{accessMode === 'agent'
-          ? '由 MCPServer 管理'
+          ? '由 MCP 管理'
           : resource.credential_configured
             ? 'TLS 凭据已配置'
             : '未配置 TLS 凭据'}</strong

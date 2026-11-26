@@ -450,7 +450,7 @@ Tempo/Jaeger/Elastic 实现、AI 诊断编排和自动巡检。
 
 ### 实施细节
 
-1. 注册 LLMProvider、Skill 和 MCPServer 资源 Schema；Model 是 LLMProvider 的版本化配置，不作为独立资源登记。
+1. 注册 LLMProvider、Skill 和 MCP 资源 Schema；Model 是 LLMProvider 的版本化配置，不作为独立资源登记。
 2. 使用 `google/adk-go` 最新稳定 v2 作为 Agent、Skill Tool 调用和 Runner 执行内核；对应任务开始时核对并固定最新版本。
 3. 支持主流大模型，首版必须实现 OpenAI-compatible Chat/Tool Calling；若 ADK 缺少所需适配器，参考 `achetronic/adk-utils-go` 将必要实现纳入本仓库，但禁止 import 或依赖该项目。
 4. 实现模型能力、上下文窗口、Token 价格、超时和 Scope 默认模型配置。

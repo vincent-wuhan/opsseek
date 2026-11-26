@@ -9,14 +9,16 @@ import (
 )
 
 type Check struct {
-	Name string
-	Run  func(context.Context) error
+	Name    string
+	Run     func(context.Context) error
+	Details func() any
 }
 
 type CheckResult struct {
 	Status    string `json:"status"`
 	LatencyMS int64  `json:"latency_ms"`
 	Error     string `json:"error,omitempty"`
+	Details   any    `json:"details,omitempty"`
 }
 
 type Report struct {
@@ -71,6 +73,9 @@ func (s *Service) Readiness(ctx context.Context, build version.Info) Report {
 				result.Error = err.Error()
 			}
 			result.LatencyMS = time.Since(start).Milliseconds()
+			if dependency.Details != nil {
+				result.Details = dependency.Details()
+			}
 
 			mutex.Lock()
 			report.Checks[dependency.Name] = result

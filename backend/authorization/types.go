@@ -85,6 +85,7 @@ type contextKey struct{}
 type resourceContextKey struct{}
 type resourceUseContextKey struct{}
 type resourceReadContextKey struct{}
+type capabilityContextKey struct{}
 
 func WithScopeFilter(ctx context.Context, filter ScopeFilter) context.Context {
 	return context.WithValue(ctx, contextKey{}, filter)
@@ -121,4 +122,33 @@ func WithResourceReadFilter(ctx context.Context, filter ResourceFilter) context.
 func ResourceReadFilterFromContext(ctx context.Context) (ResourceFilter, bool) {
 	filter, ok := ctx.Value(resourceReadContextKey{}).(ResourceFilter)
 	return filter, ok
+}
+
+// WithCapabilityFilter records a scope-limited execution permission without
+// replacing the primary scope or resource filters used by the request.
+func WithCapabilityFilter(ctx context.Context, filter ScopeFilter) context.Context {
+	filters, _ := ctx.Value(capabilityContextKey{}).(map[Permission]ScopeFilter)
+	copy := make(map[Permission]ScopeFilter, len(filters)+1)
+	for permission, item := range filters {
+		copy[permission] = item
+	}
+	copy[filter.Permission] = filter
+	return context.WithValue(ctx, capabilityContextKey{}, copy)
+}
+
+func CapabilityFilterFromContext(ctx context.Context, permission Permission) (ScopeFilter, bool) {
+	filters, ok := ctx.Value(capabilityContextKey{}).(map[Permission]ScopeFilter)
+	if !ok {
+		return ScopeFilter{}, false
+	}
+	filter, ok := filters[permission]
+	return filter, ok
+}
+
+// CapabilityAllowed is fail-closed only when the execution context carries a
+// filter for this permission. Management and read-only flows do not need to
+// construct capability filters.
+func CapabilityAllowed(ctx context.Context, permission Permission, scopeID string) bool {
+	filter, restricted := CapabilityFilterFromContext(ctx, permission)
+	return !restricted || filter.Allows(scopeID)
 }

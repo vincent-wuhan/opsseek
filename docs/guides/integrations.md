@@ -8,13 +8,16 @@ Application 是项目级聚合对象，只暴露其实例关联的受控工具�
 
 ## 2. MCP 服务
 
-项目提供 Docker、Kubernetes 和 Host 三类只读 MCP 服务。它们均支持 Streamable HTTP 和 SSE，并可用 Bearer Token 保护；默认监听地址和完整参数见对应实现及 `.env.example`。
+项目提供 Docker、Kubernetes、Host 和 NATS 四类只读 MCP 服务。它们均支持 Streamable HTTP 和 SSE，并可用 Bearer Token 保护。
+
+NATS MCP 使用 `make nats-mcp-run` 启动，默认监听 `8819`，用于读取 Core NATS 和 JetStream 状态。可通过 `NATS_MCP_NATS_URL`、`NATS_MCP_MONITORING_URL`、`NATS_MCP_USERNAME`、`NATS_MCP_PASSWORD`、`NATS_MCP_TOKEN`、`NATS_MCP_TIMEOUT_SECONDS` 和 `NATS_MCP_TLS_INSECURE` 在 MCP 服务所在网络中配置目标连接；它们仅属于 NATS MCP，不能与平台内部任务唤醒使用的 `OPSK_NATS_URL` 混用。
 
 | 服务 | Make 命令 | 默认端口 | 典型能力 |
 | --- | --- | ---: | --- |
 | Docker MCP | `make docker-mcp-run` | 8811 | Engine、镜像、容器、日志、inspect、stats |
 | Kubernetes MCP | `make kubernetes-mcp-run` | 8812 | 集群、工作负载、Pod、事件、日志、受控文件读取 |
 | Host MCP | `make host-mcp-run` | 8813 | 主机信息、指标、进程和日志 |
+| NATS MCP | `make nats-mcp-run` | 8819 | Core NATS、可选监控连接摘要、JetStream Stream 与 Consumer |
 
 所有服务只执行固定的只读工具，不接受任意 Shell、SQL、Docker 命令、Kubernetes 路径或写操作。凭据、Token、私钥和 kubeconfig 不写入日志或结果。
 

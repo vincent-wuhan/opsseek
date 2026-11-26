@@ -13,7 +13,7 @@ import (
 func (s *expertCatalog) ListExpertGroups(ctx context.Context, scopeID string) ([]ExpertGroup, error) {
 	rows, err := s.pool.Query(ctx, `SELECT g.id::text,g.scope_id::text,g.source,g.identifier,g.name,g.description,g.tags,COALESCE(v.config,g.config),g.status
  FROM expert_groups g LEFT JOIN LATERAL (
-   SELECT config FROM expert_group_versions WHERE group_id=g.id AND status='published' ORDER BY version DESC LIMIT 1
+   SELECT config FROM expert_group_versions WHERE group_id=g.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1
  ) v ON true WHERE g.deleted_at IS NULL AND resource_scope_contains(g.scope_id,$1::uuid) ORDER BY g.name`, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("list expert groups: %w", err)
@@ -84,7 +84,7 @@ func (s *expertCatalog) ValidateExpertGroupMembers(ctx context.Context, scopeID 
 		err := s.pool.QueryRow(ctx, `SELECT EXISTS(
  SELECT 1 FROM experts e JOIN expert_versions v ON v.expert_id=e.id
  WHERE e.id=$1::uuid AND v.id=$2::uuid AND e.deleted_at IS NULL AND e.status='active'
-   AND v.status='published' AND resource_scope_contains(e.scope_id,$3::uuid))`, member.ExpertID, member.ExpertVersionID, scopeID).Scan(&valid)
+   AND v.status='published' AND v.deleted_at IS NULL AND resource_scope_contains(e.scope_id,$3::uuid))`, member.ExpertID, member.ExpertVersionID, scopeID).Scan(&valid)
 		if err != nil {
 			return mapStoreError(err)
 		}
@@ -131,7 +131,7 @@ func (s *expertCatalog) CreateExpertGroupVersion(ctx context.Context, groupID st
 }
 
 func (s *expertCatalog) ListExpertGroupVersions(ctx context.Context, groupID string) ([]ExpertGroupVersion, error) {
-	rows, err := s.pool.Query(ctx, expertGroupVersionSelect+` WHERE group_id=$1::uuid ORDER BY version DESC`, groupID)
+	rows, err := s.pool.Query(ctx, expertGroupVersionSelect+` WHERE group_id=$1::uuid AND deleted_at IS NULL ORDER BY version DESC`, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("list expert group versions: %w", err)
 	}
@@ -197,7 +197,7 @@ func (s *expertCatalog) DisableExpertGroupVersion(ctx context.Context, groupID, 
 	return getExpertGroupVersion(ctx, s.pool, versionID)
 }
 
-const expertGroupVersionSelect = `SELECT id::text,group_id::text,version,config,status,created_by::text,created_at,published_at FROM expert_group_versions`
+const expertGroupVersionSelect = `SELECT id::text,group_id::text,version,config,status,created_by::text,created_at,published_at,revision FROM expert_group_versions`
 
 type groupRowScanner interface{ Scan(...any) error }
 
@@ -222,7 +222,7 @@ func scanExpertGroup(row groupRowScanner) (ExpertGroup, error) {
 func scanExpertGroupVersion(row groupRowScanner) (ExpertGroupVersion, error) {
 	var item ExpertGroupVersion
 	var config []byte
-	if err := row.Scan(&item.ID, &item.GroupID, &item.Version, &config, &item.Status, &item.CreatedBy, &item.CreatedAt, &item.PublishedAt); err != nil {
+	if err := row.Scan(&item.ID, &item.GroupID, &item.Version, &config, &item.Status, &item.CreatedBy, &item.CreatedAt, &item.PublishedAt, &item.Revision); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExpertGroupVersion{}, ErrNotFound
 		}
@@ -237,7 +237,7 @@ func scanExpertGroupVersion(row groupRowScanner) (ExpertGroupVersion, error) {
 func getExpertGroupVersion(ctx context.Context, query interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, id string) (ExpertGroupVersion, error) {
-	return scanExpertGroupVersion(query.QueryRow(ctx, expertGroupVersionSelect+` WHERE id=$1::uuid`, id))
+	return scanExpertGroupVersion(query.QueryRow(ctx, expertGroupVersionSelect+` WHERE id=$1::uuid AND deleted_at IS NULL`, id))
 }
 
 func getExpertGroupMembers(ctx context.Context, query interface {

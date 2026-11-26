@@ -16,15 +16,19 @@ import (
 	mongodb "opsseek/backend/tool/mongodb"
 	mysql "opsseek/backend/tool/mysql"
 	nacos "opsseek/backend/tool/nacos"
+	nats "opsseek/backend/tool/nats"
 	oceanbase "opsseek/backend/tool/oceanbase"
 	oracle "opsseek/backend/tool/oracle"
 	postgresql "opsseek/backend/tool/postgresql"
 	rabbitmq "opsseek/backend/tool/rabbitmq"
 	redis "opsseek/backend/tool/redis"
+	"opsseek/backend/tool/relational"
 	repository "opsseek/backend/tool/repository"
+	tongrds "opsseek/backend/tool/tongrds"
+	"opsseek/backend/toolcatalog"
 )
 
-// EngineProvider exposes MCPServer resources and Agent logical resources as
+// EngineProvider exposes MCP resources and Agent logical resources as
 // context sources. Discovery and calls still pass through Service, which
 // enforces resource scope, HTTPS, allowlists, timeouts and response bounds.
 func (s *Service) EngineProvider() engine.ContextProvider {
@@ -33,8 +37,51 @@ func (s *Service) EngineProvider() engine.ContextProvider {
 
 type mcpContextProvider struct{ service *Service }
 
+func validateAgentQuery(kind, name string, args map[string]any) error {
+	if !strings.HasSuffix(name, "_query") && !strings.HasSuffix(name, "_explain") {
+		return nil
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(kind) {
+	case "postgresql", "mysql", "oceanbase", "oracle":
+		var input relational.ReadOnlyQueryInput
+		if err := json.Unmarshal(encoded, &input); err != nil {
+			return err
+		}
+		dialect := relational.SQLDialect(strings.ToLower(kind))
+		if dialect == "oceanbase" {
+			dialect = relational.MySQL
+			if strings.EqualFold(fmt.Sprint(args["mode"]), "oracle") {
+				dialect = relational.Oracle
+			}
+		}
+		query, _, _, queryErr := relational.NormalizeReadOnlyQuery(input, dialect)
+		if strings.HasSuffix(name, "_explain") {
+			query, queryErr = relational.NormalizeReadOnlySelect(input, dialect)
+		}
+		err = queryErr
+		if err == nil {
+			args["query"] = query
+		}
+	case "redis", "tongrds":
+		var input redis.QueryInput
+		if err := json.Unmarshal(encoded, &input); err != nil {
+			return err
+		}
+		_, _, err = redis.ValidateReadOnlyCommand(input)
+	case "mongodb":
+		err = mongodb.ValidateQueryArguments(args)
+	case "elasticsearch":
+		err = elasticsearch.ValidateQueryArguments(args)
+	}
+	return err
+}
+
 func (mcpContextProvider) Kinds() []string {
-	return []string{"MCPServer", "Host", "Docker", "Kubernetes", "Nacos", "Repository", "Redis", "MongoDB", "PostgreSQL", "Kafka", "RabbitMQ", "Elasticsearch", "MinIO", "OceanBase", "Oracle", "MySQL", "TongRDS", "Prometheus", "Loki"}
+	return []string{"MCP", "Host", "Docker", "Kubernetes", "Nacos", "Repository", "Redis", "MongoDB", "PostgreSQL", "Kafka", "RabbitMQ", "NATS", "Elasticsearch", "MinIO", "OceanBase", "Oracle", "MySQL", "TongRDS", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"}
 }
 
 func (mcpContextProvider) AccessModes() []string {
@@ -48,7 +95,7 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 	transportResourceID := resource.ID
 	if strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
 		if resource.AgentRef == nil || strings.TrimSpace(*resource.AgentRef) == "" {
-			return nil, nil, fmt.Errorf("agent resource requires an MCPServer association")
+			return nil, nil, fmt.Errorf("agent resource requires an MCP association")
 		}
 		transportResourceID = strings.TrimSpace(*resource.AgentRef)
 	}
@@ -82,9 +129,13 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 			inputSchema = oceanBaseAgentSchema(inputSchema)
 		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "RabbitMQ") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
 			inputSchema = rabbitMQAgentSchema(inputSchema)
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "NATS") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+			inputSchema = natsAgentSchema(inputSchema)
 		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MinIO") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
 			inputSchema = minIOAgentSchema(inputSchema)
 		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Redis") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+			inputSchema = redisAgentSchema(inputSchema)
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "TongRDS") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
 			inputSchema = redisAgentSchema(inputSchema)
 		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Nacos") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
 			inputSchema = nacosAgentSchema(inputSchema)
@@ -96,11 +147,12 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 			inputSchema = elasticsearchAgentSchema(inputSchema)
 		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MongoDB") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
 			inputSchema = mongodbAgentSchema(inputSchema)
+		} else if isObservabilityKind(resource.Kind) && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+			inputSchema = observabilityAgentSchema(inputSchema)
 		}
-		inputSchema = engine.DescribeToolParameters(resource.Kind, inputSchema)
 		tools = append(tools, engine.ToolFunc{
 			Def: engine.ToolDefinition{
-				Name: item.Name, Description: item.Description, InputSchema: inputSchema,
+				Name: item.Name, Description: item.Description, ShortDescription: item.Description, InputSchema: inputSchema,
 				Source: "mcp", ResourceID: resource.ID,
 				// MCP metadata is untrusted and does not prove that a tool is read-only.
 				ReadOnly: false,
@@ -112,6 +164,9 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 				}
 				callArguments, err := p.agentArguments(runCtx, resource, arguments)
 				if err != nil {
+					return engine.ToolResult{}, err
+				}
+				if err := validateAgentQuery(resource.Kind, item.Name, callArguments); err != nil {
 					return engine.ToolResult{}, err
 				}
 				result, callErr := p.service.Call(runCtx, transportResourceID, item.Name, callArguments)
@@ -142,7 +197,7 @@ func agentToolNames(kind string) map[string]struct{} {
 	case "host":
 		names = []string{"host_info", "host_metrics", "host_processes", "host_process_listeners", "host_file_logs", "host_health"}
 	case "docker":
-		names = []string{"docker_info", "docker_images", "docker_containers", "docker_container_logs", "docker_container_file", "docker_container_inspect", "docker_container_listeners", "docker_container_stats"}
+		names = []string{"docker_health", "docker_info", "docker_images", "docker_containers", "docker_container_logs", "docker_container_file", "docker_container_inspect", "docker_container_listeners", "docker_container_stats"}
 	case "kubernetes":
 		for _, tool := range kubernetes.AvailableTools() {
 			names = append(names, tool.Name)
@@ -157,6 +212,10 @@ func agentToolNames(kind string) map[string]struct{} {
 		}
 	case "redis":
 		for _, tool := range redis.ListTools() {
+			names = append(names, tool.Name)
+		}
+	case "tongrds":
+		for _, tool := range tongrds.ListTools() {
 			names = append(names, tool.Name)
 		}
 	case "mongodb":
@@ -187,6 +246,10 @@ func agentToolNames(kind string) map[string]struct{} {
 		for _, tool := range rabbitmq.ListTools() {
 			names = append(names, tool.Name)
 		}
+	case "nats":
+		for _, tool := range nats.ListTools() {
+			names = append(names, tool.Name)
+		}
 	case "minio":
 		for _, tool := range minio.ListTools() {
 			names = append(names, tool.Name)
@@ -196,9 +259,13 @@ func agentToolNames(kind string) map[string]struct{} {
 			names = append(names, tool.Name)
 		}
 	case "prometheus":
-		names = []string{"connector.query_metrics", "connector.get_alerts"}
+		names = []string{"prometheus_health", "connector.query_metrics", "connector.get_alerts"}
 	case "loki":
-		names = []string{"connector.query_logs"}
+		names = []string{"loki_health", "connector.query_logs"}
+	case "tempo", "jaeger", "skywalking", "alertmanager":
+		if healthTool, ok := toolcatalog.HealthToolName(kind); ok {
+			names = []string{healthTool}
+		}
 	default:
 		return nil
 	}
@@ -274,14 +341,41 @@ func (p mcpContextProvider) dockerAgentArguments(ctx context.Context, contextRes
 	return p.agentArguments(ctx, contextResource, arguments)
 }
 
-func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource engine.ContextResource, arguments map[string]any) (result map[string]any, resultErr error) {
+func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource engine.ContextResource, arguments map[string]any) (map[string]any, error) {
+	var secret map[string]any
+	if p.service == nil || p.service.resources == nil {
+		return p.agentArgumentsWithSecret(contextResource, arguments, nil)
+	}
+	reader, ok := p.service.resources.(interface {
+		RevealSecret(context.Context, string) ([]byte, error)
+	})
+	if !ok || strings.TrimSpace(contextResource.ID) == "" {
+		return p.agentArgumentsWithSecret(contextResource, arguments, nil)
+	}
+	raw, err := reader.RevealSecret(ctx, contextResource.ID)
+	if err != nil {
+		if errors.Is(err, resource.ErrNotFound) {
+			return p.agentArgumentsWithSecret(contextResource, arguments, nil)
+		}
+		return nil, fmt.Errorf("read %s Agent resource secret: %w", contextResource.Kind, err)
+	}
+	if json.Unmarshal(raw, &secret) != nil {
+		secret = nil
+	}
+	return p.agentArgumentsWithSecret(contextResource, arguments, secret)
+}
+
+// agentArgumentsWithSecret is shared by saved-resource execution and draft
+// health checks. Both paths therefore pass the same resource-owned connection
+// parameters to every tool, including the resource-specific health tool.
+func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.ContextResource, arguments, secret map[string]any) (result map[string]any, resultErr error) {
 	defer func() {
 		if resultErr == nil && strings.EqualFold(contextResource.Subtype, "agent") {
 			result, resultErr = engine.DatabaseConnectionTarget(contextResource.Kind, result, contextResource.Binding)
 		}
 	}()
 	kind := strings.TrimSpace(contextResource.Kind)
-	if (!strings.EqualFold(kind, "Docker") && !strings.EqualFold(kind, "Kubernetes") && !strings.EqualFold(kind, "Host") && !strings.EqualFold(kind, "PostgreSQL") && !strings.EqualFold(kind, "MySQL") && !strings.EqualFold(kind, "Oracle") && !strings.EqualFold(kind, "OceanBase") && !strings.EqualFold(kind, "Redis") && !strings.EqualFold(kind, "MongoDB") && !strings.EqualFold(kind, "Nacos") && !strings.EqualFold(kind, "Repository") && !strings.EqualFold(kind, "Kafka") && !strings.EqualFold(kind, "RabbitMQ") && !strings.EqualFold(kind, "Elasticsearch") && !strings.EqualFold(kind, "MinIO")) || !strings.EqualFold(strings.TrimSpace(contextResource.Subtype), "agent") {
+	if (!strings.EqualFold(kind, "Docker") && !strings.EqualFold(kind, "Kubernetes") && !strings.EqualFold(kind, "Host") && !strings.EqualFold(kind, "PostgreSQL") && !strings.EqualFold(kind, "MySQL") && !strings.EqualFold(kind, "Oracle") && !strings.EqualFold(kind, "OceanBase") && !strings.EqualFold(kind, "Redis") && !strings.EqualFold(kind, "TongRDS") && !strings.EqualFold(kind, "MongoDB") && !strings.EqualFold(kind, "Nacos") && !strings.EqualFold(kind, "Repository") && !strings.EqualFold(kind, "Kafka") && !strings.EqualFold(kind, "RabbitMQ") && !strings.EqualFold(kind, "NATS") && !strings.EqualFold(kind, "Elasticsearch") && !strings.EqualFold(kind, "MinIO") && !isObservabilityKind(kind)) || !strings.EqualFold(strings.TrimSpace(contextResource.Subtype), "agent") {
 		return arguments, nil
 	}
 	if err := rejectInternalLocatorArguments(kind, arguments); err != nil {
@@ -347,13 +441,19 @@ func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource 
 				merged[key] = value
 			}
 		}
+	} else if strings.EqualFold(kind, "NATS") {
+		for _, key := range []string{"url", "monitoring_url", "timeout_seconds", "tls_insecure"} {
+			if value, ok := contextResource.Config[key]; ok && value != nil {
+				merged[key] = value
+			}
+		}
 	} else if strings.EqualFold(kind, "MinIO") {
 		for _, key := range []string{"endpoint", "region", "secure", "timeout_seconds"} {
 			if value, ok := contextResource.Config[key]; ok && value != nil {
 				merged[key] = value
 			}
 		}
-	} else if strings.EqualFold(kind, "Redis") {
+	} else if strings.EqualFold(kind, "Redis") || strings.EqualFold(kind, "TongRDS") {
 		for _, key := range []string{"host", "port", "database", "username", "password", "timeout_seconds"} {
 			setString(key)
 		}
@@ -383,6 +483,12 @@ func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource 
 				merged[key] = value
 			}
 		}
+	} else if isObservabilityKind(kind) {
+		for _, key := range []string{"url", "tenant_id", "timeout_seconds", "tls_insecure"} {
+			if value, ok := contextResource.Config[key]; ok && value != nil {
+				merged[key] = value
+			}
+		}
 	} else {
 		setString("host")
 	}
@@ -397,22 +503,9 @@ func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource 
 	if value, ok := contextResource.Config["skip_tls_verify"].(bool); ok {
 		merged["skip_tls_verify"] = value
 	}
-	reader, ok := p.service.resources.(interface {
-		RevealSecret(context.Context, string) ([]byte, error)
-	})
-	if !ok {
-		return merged, nil
-	}
-	secret, err := reader.RevealSecret(ctx, contextResource.ID)
-	if err != nil {
-		if errors.Is(err, resource.ErrNotFound) {
-			return merged, nil
-		}
-		return nil, fmt.Errorf("read %s Agent resource secret: %w", kind, err)
-	}
 	var values map[string]any
-	if err := json.Unmarshal(secret, &values); err != nil {
-		return merged, nil
+	if secret != nil {
+		values = secret
 	}
 	connectionMode, _ := contextResource.Config["connection_mode"].(string)
 	if strings.EqualFold(kind, "Kubernetes") {
@@ -439,9 +532,11 @@ func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource 
 		keys = []string{"host", "port", "mode", "database", "service_name", "username", "password", "timeout_seconds"}
 	} else if strings.EqualFold(kind, "RabbitMQ") {
 		keys = []string{"url", "username", "password", "timeout_seconds", "tls_insecure"}
+	} else if strings.EqualFold(kind, "NATS") {
+		keys = []string{"url", "monitoring_url", "username", "password", "token", "timeout_seconds", "tls_insecure"}
 	} else if strings.EqualFold(kind, "MinIO") {
 		keys = []string{"endpoint", "access_key", "secret_key", "session_token", "region", "timeout_seconds", "secure"}
-	} else if strings.EqualFold(kind, "Redis") {
+	} else if strings.EqualFold(kind, "Redis") || strings.EqualFold(kind, "TongRDS") {
 		keys = []string{"host", "port", "database", "username", "password", "timeout_seconds"}
 	} else if strings.EqualFold(kind, "Nacos") {
 		keys = []string{"host", "port", "scheme", "context_path", "username", "password", "access_token", "timeout_seconds"}
@@ -453,6 +548,8 @@ func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource 
 		keys = []string{"url", "username", "password", "tls_insecure", "timeout_seconds"}
 	} else if strings.EqualFold(kind, "MongoDB") {
 		keys = []string{"host", "port", "database", "auth_source", "username", "password", "timeout_seconds"}
+	} else if isObservabilityKind(kind) {
+		keys = []string{"url", "token", "username", "password", "tenant_id", "timeout_seconds", "tls_insecure"}
 	}
 	for _, key := range keys {
 		if strings.EqualFold(strings.TrimSpace(connectionMode), "endpoint") && key == "kubeconfig" {
@@ -476,6 +573,15 @@ func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource 
 		}
 	}
 	return merged, nil
+}
+
+func isObservabilityKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "prometheus", "loki", "tempo", "jaeger", "skywalking", "alertmanager":
+		return true
+	default:
+		return false
+	}
 }
 
 func rejectInternalLocatorArguments(kind string, arguments map[string]any) error {
@@ -537,6 +643,9 @@ func oceanBaseAgentSchema(raw json.RawMessage) json.RawMessage {
 func rabbitMQAgentSchema(raw json.RawMessage) json.RawMessage {
 	return hideConnectionFields(raw, "url", "username", "password", "timeout_seconds", "tls_insecure")
 }
+func natsAgentSchema(raw json.RawMessage) json.RawMessage {
+	return hideConnectionFields(raw, "url", "monitoring_url", "username", "password", "token", "timeout_seconds", "tls_insecure")
+}
 func minIOAgentSchema(raw json.RawMessage) json.RawMessage {
 	return hideConnectionFields(raw, "endpoint", "access_key", "secret_key", "session_token", "region", "secure", "timeout_seconds")
 }
@@ -554,4 +663,8 @@ func elasticsearchAgentSchema(raw json.RawMessage) json.RawMessage {
 
 func mongodbAgentSchema(raw json.RawMessage) json.RawMessage {
 	return hideConnectionFields(raw, "host", "port", "database", "auth_source", "username", "password", "timeout_seconds")
+}
+
+func observabilityAgentSchema(raw json.RawMessage) json.RawMessage {
+	return hideConnectionFields(raw, "url", "token", "username", "password", "tenant_id", "timeout_seconds", "tls_insecure", "tls_ca", "tls_cert", "tls_key", "skip_tls_verify")
 }

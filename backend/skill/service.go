@@ -109,7 +109,7 @@ func (s *Service) CreateVersion(ctx context.Context, actorID string, input Creat
 	}
 	return versions[0], nil
 }
-func (s *Service) UpdateDraftVersion(ctx context.Context, actorID string, input CreateVersionInput) (Version, error) {
+func (s *Service) UpdateVersion(ctx context.Context, actorID string, input CreateVersionInput) (Version, error) {
 	item, err := s.mutableSkill(ctx, input.SkillID)
 	if err != nil {
 		return Version{}, err
@@ -125,7 +125,14 @@ func (s *Service) UpdateDraftVersion(ctx context.Context, actorID string, input 
 	if input.SourceVersionID == strings.TrimSpace(input.VersionID) {
 		return Version{}, invalid("a draft version cannot reference itself")
 	}
-	if input.SourceVersionID != "" {
+	current, err := s.GetVersion(ctx, input.VersionID)
+	if err != nil {
+		return Version{}, err
+	}
+	if current.SkillID != item.ID {
+		return Version{}, ErrNotFound
+	}
+	if input.SourceVersionID != "" && input.SourceVersionID != current.SourceVersionID {
 		base, err := s.GetVersion(ctx, input.SourceVersionID)
 		if err != nil {
 			return Version{}, err
@@ -134,7 +141,7 @@ func (s *Service) UpdateDraftVersion(ctx context.Context, actorID string, input 
 			return Version{}, invalid("source version must belong to the skill")
 		}
 	}
-	return s.store.UpdateDraftVersion(ctx, item.ID, strings.TrimSpace(input.VersionID), input.SourceVersionID, strings.TrimSpace(input.ReleaseNote), p)
+	return s.store.UpdateVersion(ctx, item.ID, strings.TrimSpace(input.VersionID), input.SourceVersionID, strings.TrimSpace(input.ReleaseNote), p)
 }
 func packageFromInput(input []FileInput) (Package, error) {
 	if len(input) == 0 || len(input) > MaxPackageEntries {
@@ -292,13 +299,6 @@ func (s *Service) Update(ctx context.Context, id string, patch SkillPatch) (Skil
 		}
 		patch.Identifier = &identifier
 	}
-	if patch.Category != nil {
-		category := strings.TrimSpace(*patch.Category)
-		if !slices.Contains([]string{CategoryDiagnosis, CategoryMonitoring, CategoryOptimization, CategoryMaintenance}, category) {
-			return Skill{}, invalid("skill category is invalid")
-		}
-		patch.Category = &category
-	}
 	if patch.Tags != nil {
 		tags := make([]string, 0, len(*patch.Tags))
 		seen := make(map[string]struct{}, len(*patch.Tags))
@@ -325,7 +325,7 @@ func (s *Service) Update(ctx context.Context, id string, patch SkillPatch) (Skil
 		}
 		patch.Status = &status
 	}
-	if patch.Identifier == nil && patch.Category == nil && patch.Tags == nil && patch.Status == nil {
+	if patch.Identifier == nil && patch.Tags == nil && patch.Status == nil {
 		return item, nil
 	}
 	return s.store.UpdateSkill(ctx, item.ID, patch)
@@ -377,6 +377,9 @@ func (s *Service) Resolve(ctx context.Context, scopeID, id, versionID string) (V
 	if v.Status != "published" || item.Status != "active" {
 		return Version{}, invalid("skill version is not available")
 	}
+	if item.Source != "built-in" && !authorization.CapabilityAllowed(ctx, authorization.SkillExecute, scopeID) {
+		return Version{}, authorization.ErrForbidden
+	}
 	// Visibility from the execution scope is independent of management permission.
 	visible, err := s.catalog.ListSkills(ctx, scopeID)
 	if err != nil {
@@ -417,7 +420,7 @@ func executionPlan(v Version) engine.ExecutionPlan {
 	if fm.AllowedTools != nil {
 		tools = strings.Fields(*fm.AllowedTools)
 	}
-	return engine.ExecutionPlan{SourceSkillID: v.SkillID, SourceVersionID: v.ID, Name: fm.Name, Description: fm.Description, Instruction: v.Document.Body, ToolHints: tools}
+	return engine.ExecutionPlan{SourceSkillID: v.SkillID, SourceVersionID: v.ID, ContentSHA256: v.ContentSHA256, Name: fm.Name, Description: fm.Description, Instruction: v.Document.Body, ToolHints: tools}
 }
 
 // ResolveBuiltinPlan resolves only a trusted, visible platform skill. The

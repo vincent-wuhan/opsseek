@@ -21,7 +21,7 @@
       >{accessMode === 'agent' ? 'Agent · MCP 代理' : 'Direct · S3 API'}</strong
     ><small
       >{accessMode === 'agent'
-        ? mcpServerName || '未选择 MCPServer'
+        ? mcpServerName || '未选择 MCP'
         : endpoint || '未设置 Endpoint'}</small
     >
   </div>

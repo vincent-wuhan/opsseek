@@ -5,7 +5,7 @@
 
 ## 决策
 
-MCP Server 是受 Scope 与资源权限保护的 `MCPServer` 资源，而不是全局插件。API 和 Worker 只通过官方 MCP Go SDK 连接 HTTPS Streamable HTTP 服务，使用显式工具白名单，保存能力快照，并把所有外部内容标记为不可信。
+MCP Server 是受 Scope 与资源权限保护的 `MCP` 资源，而不是全局插件。API 和 Worker 只通过官方 MCP Go SDK 连接 HTTPS Streamable HTTP 服务，使用显式工具白名单，保存能力快照，并把所有外部内容标记为不可信。
 
 系统把读与写分离。ReadOnly/Low 操作允许在 Resource Filter 检查后直接排队；Medium/High 需要另一位有 `operation:approve` 权限的用户在有效期内批准准确参数哈希。删除和写 SQL 不在本阶段开放。操作请求、审批、执行均是独立的持久化记录并进入审计日志。
 

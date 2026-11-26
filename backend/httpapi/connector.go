@@ -42,6 +42,9 @@ type postgresqlDraftConnectorService interface {
 type redisDraftConnectorService interface {
 	TestRedisDraft(context.Context, connector.RedisDraftInput) (connector.RedisDraftCheck, error)
 }
+type tongRDSDraftConnectorService interface {
+	TestTongRDSDraft(context.Context, connector.TongRDSDraftInput) (connector.TongRDSDraftCheck, error)
+}
 type nacosDraftConnectorService interface {
 	TestNacosDraft(context.Context, connector.NacosDraftInput) (connector.NacosDraftCheck, error)
 }
@@ -56,6 +59,9 @@ type oceanBaseDraftConnectorService interface {
 }
 type rabbitMQDraftConnectorService interface {
 	TestRabbitMQDraft(context.Context, connector.RabbitMQDraftInput) (connector.RabbitMQDraftCheck, error)
+}
+type natsDraftConnectorService interface {
+	TestNATSDraft(context.Context, connector.NATSDraftInput) (connector.NATSDraftCheck, error)
 }
 type kafkaDraftConnectorService interface {
 	TestKafkaDraft(context.Context, connector.KafkaDraftInput) (connector.KafkaDraftCheck, error)
@@ -202,6 +208,20 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 			writeJSON(w, http.StatusOK, check)
 		})
 	}
+	if draft, ok := service.(tongRDSDraftConnectorService); ok {
+		router.With(guard(authorization.ResourceUpdate)).Post("/tongrds/connection-tests", func(w http.ResponseWriter, r *http.Request) {
+			var body connector.TongRDSDraftInput
+			if !decodeRequest(w, r, &body) {
+				return
+			}
+			check, err := draft.TestTongRDSDraft(r.Context(), body)
+			if err != nil {
+				writeConnectorError(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, check)
+		})
+	}
 	if draft, ok := service.(nacosDraftConnectorService); ok {
 		router.With(guard(authorization.ResourceUpdate)).Post("/nacos/connection-tests", func(w http.ResponseWriter, r *http.Request) {
 			var body connector.NacosDraftInput
@@ -265,6 +285,20 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 				return
 			}
 			check, err := draft.TestRabbitMQDraft(r.Context(), body)
+			if err != nil {
+				writeConnectorError(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, check)
+		})
+	}
+	if draft, ok := service.(natsDraftConnectorService); ok {
+		router.With(guard(authorization.ResourceUpdate)).Post("/nats/connection-tests", func(w http.ResponseWriter, r *http.Request) {
+			var body connector.NATSDraftInput
+			if !decodeRequest(w, r, &body) {
+				return
+			}
+			check, err := draft.TestNATSDraft(r.Context(), body)
 			if err != nil {
 				writeConnectorError(w, r, err)
 				return

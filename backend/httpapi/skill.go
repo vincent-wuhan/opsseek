@@ -12,11 +12,13 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
+	"opsseek/backend/capability"
 	"opsseek/backend/connector"
 	"opsseek/backend/expert"
 	"opsseek/backend/llm"
 	"opsseek/backend/resource"
 	"opsseek/backend/skill"
+	"opsseek/backend/toolcatalog"
 )
 
 type llmService interface {
@@ -54,7 +56,7 @@ type skillService interface {
 	Update(context.Context, string, skill.SkillPatch) (skill.Skill, error)
 	ListSkills(context.Context, string) ([]skill.Skill, error)
 	CreateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
-	UpdateDraftVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
+	UpdateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	ListVersions(context.Context, string) ([]skill.Version, error)
 	Publish(context.Context, string, string, string) (skill.Version, error)
 	Disable(context.Context, string, string) (skill.Version, error)
@@ -129,7 +131,6 @@ type publishSkillVersionRequest struct {
 }
 type updateSkillRequest struct {
 	Identifier *string   `json:"identifier"`
-	Category   *string   `json:"category"`
 	Tags       *[]string `json:"tags"`
 	Status     *string   `json:"status"`
 }
@@ -174,6 +175,7 @@ type createExpertGroupVersionRequest struct {
 
 func registerAIRoutes(router chi.Router, llms llmService, skills skillService, experts expertService, authorizer authorizationService, auditor audit.Logger, checks connectionCheckRecorder, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
 	h := aiHandler{llms: llms, skills: skills, experts: experts, authorization: authorizer, auditor: auditor, checks: checks}
+	h.registerLifecycleRoutes(router, requirePermission)
 	if bindings, ok := llms.(providerBindingService); ok {
 		registerProviderBindingRoutes(router, bindings, requirePermission)
 	}
@@ -230,6 +232,9 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		}
 	}
 	if skills != nil {
+		router.With(guard(authorization.SkillRead)).Get("/skill-tool-catalog", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{"items": toolcatalog.List()})
+		})
 		router.With(guard(authorization.SkillManage)).Post("/skills/import/preview", h.previewSkillImport)
 		router.With(guard(authorization.SkillManage)).Post("/skills/import", h.importSkills)
 		router.With(guard(authorization.SkillRead)).Get("/skill-versions/{versionID}", h.getSkillVersion)
@@ -268,7 +273,7 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 	}
 	if skills != nil {
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions", h.createVersion)
-		router.With(guard(authorization.SkillManage)).Put("/skills/{skillID}/versions/{versionID}", h.updateDraftVersion)
+		router.With(guard(authorization.SkillManage)).Put("/skills/{skillID}/versions/{versionID}", h.updateVersion)
 		router.With(guard(authorization.SkillRead)).Get("/skills/{skillID}/versions", h.listVersions)
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions/{versionID}/publish", h.publishVersion)
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions/{versionID}/disable", h.disableVersion)
@@ -561,7 +566,7 @@ func (h aiHandler) updateSkill(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.skills.Update(r.Context(), chi.URLParam(r, "skillID"), skill.SkillPatch{Identifier: body.Identifier, Category: body.Category, Tags: body.Tags, Status: body.Status})
+	item, err := h.skills.Update(r.Context(), chi.URLParam(r, "skillID"), skill.SkillPatch{Identifier: body.Identifier, Tags: body.Tags, Status: body.Status})
 	if err != nil {
 		writeAIError(w, r, err)
 		return
@@ -569,12 +574,12 @@ func (h aiHandler) updateSkill(w http.ResponseWriter, r *http.Request) {
 	h.record(r, "skill.update", "skill", item.ID, item.ScopeID)
 	writeJSON(w, http.StatusOK, item)
 }
-func (h aiHandler) updateDraftVersion(w http.ResponseWriter, r *http.Request) {
+func (h aiHandler) updateVersion(w http.ResponseWriter, r *http.Request) {
 	var body createSkillVersionRequest
 	if !decodeRequestLimit(w, r, &body, skill.MaxExpandedBytes*4/3+(1<<20)) {
 		return
 	}
-	item, err := h.skills.UpdateDraftVersion(r.Context(), currentUser(r).ID, skill.CreateVersionInput{SkillID: chi.URLParam(r, "skillID"), VersionID: chi.URLParam(r, "versionID"), SourceVersionID: body.SourceVersionID, ReleaseNote: body.ReleaseNote, Files: body.Files})
+	item, err := h.skills.UpdateVersion(r.Context(), currentUser(r).ID, skill.CreateVersionInput{SkillID: chi.URLParam(r, "skillID"), VersionID: chi.URLParam(r, "versionID"), SourceVersionID: body.SourceVersionID, ReleaseNote: body.ReleaseNote, Files: body.Files})
 	if err != nil {
 		writeAIError(w, r, err)
 		return
@@ -641,10 +646,16 @@ func (h aiHandler) record(r *http.Request, action, targetType, targetID, scopeID
 }
 
 func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
+	var referenced *capability.ReferencedError
+	var expertValidation *expert.ValidationError
 	var llmValidation *llm.ValidationError
 	var skillValidation *skill.ValidationError
 	var resourceValidation *resource.ValidationError
 	switch {
+	case errors.As(err, &referenced):
+		writeError(w, r, http.StatusConflict, "capability_referenced", referenced.Error())
+	case errors.As(err, &expertValidation):
+		writeError(w, r, http.StatusBadRequest, "invalid_request", expertValidation.Message)
 	case errors.As(err, &llmValidation):
 		writeError(w, r, http.StatusBadRequest, "invalid_request", llmValidation.Message)
 	case errors.As(err, &skillValidation):
@@ -653,7 +664,7 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", resourceValidation.Message)
 	case errors.Is(err, authorization.ErrForbidden):
 		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this operation")
-	case errors.Is(err, llm.ErrNotFound), errors.Is(err, skill.ErrNotFound), errors.Is(err, resource.ErrNotFound):
+	case errors.Is(err, llm.ErrNotFound), errors.Is(err, skill.ErrNotFound), errors.Is(err, resource.ErrNotFound), errors.Is(err, expert.ErrNotFound):
 		writeError(w, r, http.StatusNotFound, "not_found", "Requested AI configuration was not found")
 	case errors.Is(err, llm.ErrConflict), errors.Is(err, skill.ErrConflict):
 		writeError(w, r, http.StatusConflict, "conflict", "AI configuration conflicts with existing data")

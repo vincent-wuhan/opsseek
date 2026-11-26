@@ -196,7 +196,6 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
             scope_id: ids.platform,
             name: 'Default Diagnostic',
             identifier: 'default-diagnostic',
-            category: 'diagnosis',
             tags: [],
             maintainer: 'OpsSeek',
             status: 'active'
@@ -384,21 +383,25 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
       path.endsWith('/resource-role-bindings/')
     )
       return json([]);
-    if (path.endsWith('/inspection-policies') && request.method() === 'POST')
+    if (path.endsWith('/inspection-tasks') && request.method() === 'POST')
       return json(
         {
-          id: 'policy-1',
+          id: 'task-1',
           scope_id: ids.platform,
           name: 'Hourly health',
+		  description: '输出生产资源状态报告',
           cron: '0 * * * *',
           timezone: 'UTC',
           status: 'active',
           target_resource_ids: [],
+		  target_application_ids: [],
           target_labels: { env: 'prod' },
           expert_id: '',
+		  expert_group_id: '',
+		  skill_id: '',
+		  notification_mode: 'none',
           timeout: 120000000000,
           retries: 1,
-          max_concurrent: 2,
           max_tool_calls: 12,
           max_tokens: 20000
         },
@@ -418,9 +421,8 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
         201
       );
     if (
-      path.includes('/inspection-policies') ||
+      path.includes('/inspection-tasks') ||
       path.includes('/inspection-runs') ||
-      path.includes('/inspection-findings') ||
       path.includes('/notification-channels')
     )
       return json([]);
@@ -612,7 +614,7 @@ test.describe('T07 console', () => {
         contentType: 'application/json',
         body: JSON.stringify({
           status: 'ready',
-          service: 'opsseek-api',
+          service: 'opsseek-server',
           version: 'test',
           commit: 'test',
           build_time: '2026-01-01T00:00:00Z',
@@ -951,33 +953,48 @@ test.describe('T10 and T11 workbenches', () => {
   });
 });
 
-test.describe('T13 inspection console', () => {
-  test('creates a label policy and Webhook channel', async ({ page }) => {
+test.describe('I009 inspection console', () => {
+  test('saves a draft, edits it and debugs an independent form snapshot', async ({ page }) => {
+    await pageData(page);
+    let task: Record<string, unknown> | undefined;
+    let debugBody: Record<string, unknown> | undefined;
+    await page.route('**/api/v1/inspection-tasks**', async route => {
+      const request = route.request();
+      if (request.url().endsWith('/debug')) { debugBody = request.postDataJSON(); return route.fulfill({ json: { run_id: 'debug-run' }, status: 202 }); }
+      if (request.method() === 'GET') return route.fulfill({ json: task ? [task] : [] });
+      task = { ...request.postDataJSON(), id: 'task-draft' };
+      return route.fulfill({ json: task, status: 201 });
+    });
+    await page.goto('/'); await page.getByRole('button', { name: '巡检', exact: true }).click();
+    const form = page.locator('form').filter({ hasText: '标签选择器' });
+    await form.getByLabel('名称').fill('待配置巡检');
+    await form.getByLabel('Cron').fill('');
+    await form.getByRole('button', { name: '暂存草稿' }).click();
+    await expect(page.getByText('待配置巡检', { exact: true })).toBeVisible();
+    expect(task?.status).toBe('draft'); expect(task?.description).toBeUndefined();
+    await page.getByRole('button', { name: '编辑', exact: true }).click();
+    await form.getByRole('button', { name: '插入任务描述模板' }).click();
+    await form.getByLabel('标签选择器').fill('{"env":"prod"}');
+    await form.getByRole('button', { name: '所见即所得', exact: true }).click();
+    await expect(form.getByRole('textbox', { name: '任务描述（所见即所得）', exact: true })).toContainText('业务目标');
+    await form.getByRole('button', { name: 'Markdown', exact: true }).click();
+    await expect(form.getByLabel('任务描述', { exact: true })).toHaveValue(/业务目标/);
+    await form.getByRole('button', { name: '调试执行', exact: true }).click();
+    await expect.poll(() => debugBody?.description).toContain('通知条件');
+    expect(task?.status).toBe('draft'); expect(task?.description).toBeUndefined();
+    await form.getByRole('button', { name: '暂存草稿' }).click();
+    await expect.poll(() => task?.description).toContain('业务目标');
+  });
+  test('creates a task with label targets', async ({ page }) => {
     await pageData(page);
     await page.goto('/');
     await page.getByRole('button', { name: '巡检' }).click();
-    const policyForm = page.locator('form').filter({ hasText: '标签选择器' });
-    await policyForm.getByLabel('名称').fill('Hourly health');
-    await policyForm.getByLabel('时区').fill('UTC');
-    await policyForm
-      .getByLabel('标签选择器（JSON 对象）')
-      .fill('{"env":"prod"}');
-    const expertSelect = policyForm.getByLabel('解释 Expert（可选）');
-    await expect(
-      expertSelect.locator('option', { hasText: 'Default Diagnostic' })
-    ).toHaveCount(1);
-    await expertSelect.selectOption('expert-1');
-    await policyForm.getByRole('button', { name: '创建策略' }).click();
+    const taskForm = page.locator('form').filter({ hasText: '标签选择器' });
+    await taskForm.getByLabel('名称').fill('Hourly health');
+    await taskForm.getByLabel('时区').fill('UTC');
+    await taskForm.getByLabel('任务描述', { exact: true }).fill('输出生产资源状态报告');
+    await taskForm.getByLabel('标签选择器').fill('{"env":"prod"}');
+    await taskForm.getByRole('button', { name: '创建任务' }).click();
     await expect(page.getByText('Hourly health')).toBeVisible();
-
-    const channelForm = page
-      .locator('form')
-      .filter({ hasText: 'HTTPS Webhook' });
-    await channelForm.getByLabel('名称').fill('Incident webhook');
-    await channelForm
-      .getByLabel('HTTPS Webhook')
-      .fill('https://hooks.example.test/incident');
-    await channelForm.getByRole('button', { name: '添加渠道' }).click();
-    await expect(page.getByText('Incident webhook')).toBeVisible();
   });
 });

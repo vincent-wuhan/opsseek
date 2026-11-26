@@ -38,10 +38,10 @@ type patchSkillAPIStub struct {
 
 func (s *patchSkillAPIStub) Update(_ context.Context, id string, patch skill.SkillPatch) (skill.Skill, error) {
 	s.patch = patch
-	return skill.Skill{ID: id, ScopeID: "scope", Identifier: *patch.Identifier, Category: *patch.Category, Tags: *patch.Tags, Status: *patch.Status}, nil
+	return skill.Skill{ID: id, ScopeID: "scope", Identifier: *patch.Identifier, Tags: *patch.Tags, Status: *patch.Status}, nil
 }
 
-func (s *draftVersionAPIStub) UpdateDraftVersion(_ context.Context, _ string, input skill.CreateVersionInput) (skill.Version, error) {
+func (s *draftVersionAPIStub) UpdateVersion(_ context.Context, _ string, input skill.CreateVersionInput) (skill.Version, error) {
 	s.updated = input
 	return skill.Version{ID: input.VersionID, SkillID: input.SkillID, Status: "draft"}, nil
 }
@@ -192,7 +192,7 @@ func TestUpdateDraftSkillVersionPassesFilesAndMetadata(t *testing.T) {
 	route.URLParams.Add("versionID", "version")
 	request := httptest.NewRequest(http.MethodPut, "/skills/skill/versions/version", bytes.NewReader(body)).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, route))
 	response := httptest.NewRecorder()
-	aiHandler{skills: stub}.updateDraftVersion(response, request)
+	aiHandler{skills: stub}.updateVersion(response, request)
 	if response.Code != http.StatusOK || stub.updated.SkillID != "skill" || stub.updated.VersionID != "version" || stub.updated.SourceVersionID != "source" || stub.updated.ReleaseNote != "补充边界" || len(stub.updated.Files) != 1 {
 		t.Fatalf("status=%d updated=%#v body=%s", response.Code, stub.updated, response.Body)
 	}
@@ -200,13 +200,13 @@ func TestUpdateDraftSkillVersionPassesFilesAndMetadata(t *testing.T) {
 
 func TestUpdateSkillPassesPlatformMetadata(t *testing.T) {
 	stub := &patchSkillAPIStub{}
-	body := bytes.NewBufferString(`{"identifier":"demo-skill","category":"diagnosis","tags":["database"],"status":"active"}`)
+	body := bytes.NewBufferString(`{"identifier":"demo-skill","tags":["database"],"status":"active"}`)
 	route := chi.NewRouteContext()
 	route.URLParams.Add("skillID", "skill")
 	request := httptest.NewRequest(http.MethodPatch, "/skills/skill", body).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, route))
 	response := httptest.NewRecorder()
 	aiHandler{skills: stub}.updateSkill(response, request)
-	if response.Code != http.StatusOK || stub.patch.Identifier == nil || *stub.patch.Identifier != "demo-skill" || stub.patch.Category == nil || *stub.patch.Category != "diagnosis" || stub.patch.Tags == nil || len(*stub.patch.Tags) != 1 || stub.patch.Status == nil || *stub.patch.Status != "active" {
+	if response.Code != http.StatusOK || stub.patch.Identifier == nil || *stub.patch.Identifier != "demo-skill" || stub.patch.Tags == nil || len(*stub.patch.Tags) != 1 || stub.patch.Status == nil || *stub.patch.Status != "active" {
 		t.Fatalf("status=%d patch=%#v body=%s", response.Code, stub.patch, response.Body)
 	}
 }

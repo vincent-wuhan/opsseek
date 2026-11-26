@@ -23,10 +23,16 @@ func TestPostgreSQLAgentArgumentsUseResourceConnection(t *testing.T) {
 
 func TestAgentToolNamesMatchSupportedResourceToolkits(t *testing.T) {
 	for kind, names := range map[string][]string{
-		"PostgreSQL": {"postgresql_health", "postgresql_table_columns"},
-		"Kubernetes": {"kubernetes_cluster_info", "kubernetes_resource_search", "kubernetes_health"},
-		"Host":       {"host_process_listeners"},
-		"Docker":     {"docker_container_listeners"},
+		"PostgreSQL":   {"postgresql_health", "postgresql_table_columns"},
+		"Kubernetes":   {"kubernetes_cluster_info", "kubernetes_resource_search", "kubernetes_health"},
+		"Host":         {"host_process_listeners"},
+		"Docker":       {"docker_health", "docker_container_listeners"},
+		"Nacos":        {"nacos_health", "nacos_server_state"},
+		"TongRDS":      {"tongrds_health", "tongrds_query"},
+		"Tempo":        {"tempo_health"},
+		"Jaeger":       {"jaeger_health"},
+		"Skywalking":   {"skywalking_health"},
+		"Alertmanager": {"alertmanager_health"},
 	} {
 		for _, name := range names {
 			if _, ok := agentToolNames(kind)[name]; ok {
@@ -38,8 +44,8 @@ func TestAgentToolNamesMatchSupportedResourceToolkits(t *testing.T) {
 	if _, ok := agentToolNames("PostgreSQL")["drop_database"]; ok {
 		t.Fatal("Agent tool allowlist must reject tools outside the Direct toolkit")
 	}
-	if len(agentToolNames("TongRDS")) != 0 {
-		t.Fatal("resource kinds without a Direct toolkit must not expose arbitrary Agent tools")
+	if _, ok := agentToolNames("TongRDS")["redis_health"]; ok {
+		t.Fatal("TongRDS Agent tools must not expose Redis-named tools")
 	}
 }
 
@@ -229,6 +235,15 @@ func TestRedisAgentSchemaHidesConnectionFields(t *testing.T) {
 	}
 }
 
+func TestTongRDSAgentArgumentsUseResourceConnection(t *testing.T) {
+	p := mcpContextProvider{service: &Service{}}
+	r := engine.ContextResource{Kind: "TongRDS", Subtype: "agent", Config: map[string]any{"host": "configured-tongrds", "port": float64(6379), "database": float64(2), "timeout_seconds": float64(9)}}
+	got, err := p.agentArguments(context.Background(), r, map[string]any{"host": "model-tongrds", "database": 0})
+	if err != nil || got["host"] != "configured-tongrds" || got["database"] != float64(2) {
+		t.Fatalf("arguments=%#v err=%v", got, err)
+	}
+}
+
 func TestNacosAgentSchemaHidesConnectionFields(t *testing.T) {
 	raw := json.RawMessage(`{"type":"object","required":["host"],"properties":{"host":{"type":"string"},"password":{"type":"string"},"service_name":{"type":"string"}}}`)
 	var schema map[string]any
@@ -253,6 +268,32 @@ func TestRabbitMQAgentArgumentsUseResourceConnection(t *testing.T) {
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"url": "http://model:1"})
 	if err != nil || got["url"] != "http://configured:15672" {
 		t.Fatalf("arguments=%#v err=%v", got, err)
+	}
+}
+
+func TestNATSAgentArgumentsAndSchemaHideConnection(t *testing.T) {
+	p := mcpContextProvider{service: &Service{}}
+	r := engine.ContextResource{Kind: "NATS", Subtype: "agent", Config: map[string]any{"url": "nats://configured:4222", "monitoring_url": "http://configured:8222", "timeout_seconds": float64(10)}}
+	got, err := p.agentArguments(context.Background(), r, map[string]any{"url": "nats://model:4222", "stream": "EVENTS"})
+	if err != nil || got["url"] != "nats://configured:4222" || got["stream"] != "EVENTS" {
+		t.Fatalf("arguments=%#v err=%v", got, err)
+	}
+	raw := json.RawMessage(`{"type":"object","required":["url","token","stream","consumer"],"properties":{"url":{"type":"string"},"monitoring_url":{"type":"string"},"token":{"type":"string"},"stream":{"type":"string"},"consumer":{"type":"string"}}}`)
+	var schema map[string]any
+	if err := json.Unmarshal(natsAgentSchema(raw), &schema); err != nil {
+		t.Fatal(err)
+	}
+	props := schema["properties"].(map[string]any)
+	for _, key := range []string{"url", "monitoring_url", "token"} {
+		if _, ok := props[key]; ok {
+			t.Errorf("connection field %q exposed", key)
+		}
+	}
+	if _, ok := props["stream"]; !ok {
+		t.Fatal("stream operation argument removed")
+	}
+	if !reflect.DeepEqual(schema["required"], []any{"stream", "consumer"}) {
+		t.Fatalf("required=%#v; operation arguments must remain required", schema["required"])
 	}
 }
 

@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
-
 	"opsseek/backend/engine"
 	rt "opsseek/backend/tool/redis"
+	"strings"
 )
 
-func (s *Service) resolveRedisTools(ctx context.Context, item engine.ContextResource, add func(string, string, json.RawMessage, func(context.Context, map[string]any) (engine.ToolResult, error))) error {
+func (s *Service) resolveRedisTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
 	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
 		return fmt.Errorf("Redis agent resources must use the MCP provider")
 	}
@@ -18,8 +17,8 @@ func (s *Service) resolveRedisTools(ctx context.Context, item engine.ContextReso
 	if err != nil {
 		return err
 	}
-	register := func(name, desc string, fn func(context.Context, rt.ConnectionInput) (any, error)) {
-		add(name, desc, redisDirectSchema(), func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
+	register := func(name string, fn func(context.Context, rt.ConnectionInput) (any, error)) {
+		add(name, func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
 			out, e := fn(runCtx, connection)
 			if e != nil {
 				return engine.ToolResult{}, redisToolError(name, e)
@@ -30,23 +29,48 @@ func (s *Service) resolveRedisTools(ctx context.Context, item engine.ContextReso
 	for _, tool := range rt.ListTools() {
 		switch tool.Name {
 		case "redis_health":
-			register(tool.Name, tool.Description, func(c context.Context, i rt.ConnectionInput) (any, error) { return rt.Health(c, i) })
+			register(tool.Name, func(c context.Context, i rt.ConnectionInput) (any, error) {
+				return rt.Health(c, i)
+			})
 		case "redis_memory":
-			register(tool.Name, tool.Description, func(c context.Context, i rt.ConnectionInput) (any, error) { return rt.Memory(c, i) })
+			register(tool.Name, func(c context.Context, i rt.ConnectionInput) (any, error) {
+				return rt.Memory(c, i)
+			})
 		case "redis_clients":
-			register(tool.Name, tool.Description, func(c context.Context, i rt.ConnectionInput) (any, error) { return rt.Clients(c, i) })
+			register(tool.Name, func(c context.Context, i rt.ConnectionInput) (any, error) {
+				return rt.Clients(c, i)
+			})
 		case "redis_replication":
-			register(tool.Name, tool.Description, func(c context.Context, i rt.ConnectionInput) (any, error) { return rt.Replication(c, i) })
+			register(tool.Name, func(c context.Context, i rt.ConnectionInput) (any, error) {
+				return rt.Replication(c, i)
+			})
 		case "redis_slowlog":
-			register(tool.Name, tool.Description, func(c context.Context, i rt.ConnectionInput) (any, error) { return rt.Slowlog(c, i) })
+			register(tool.Name, func(c context.Context, i rt.ConnectionInput) (any, error) {
+				return rt.Slowlog(c, i)
+			})
 		case "redis_database_info":
-			register(tool.Name, tool.Description, func(c context.Context, i rt.ConnectionInput) (any, error) { return rt.DatabaseInfo(c, i) })
+			register(tool.Name, func(c context.Context, i rt.ConnectionInput) (any, error) {
+				return rt.DatabaseInfo(c, i)
+			})
+		case "redis_query":
+			add(tool.Name, func(c context.Context, args map[string]any) (engine.ToolResult, error) {
+				var input rt.QueryInput
+				raw, err := json.Marshal(args)
+				if err != nil {
+					return engine.ToolResult{}, err
+				}
+				if err := json.Unmarshal(raw, &input); err != nil {
+					return engine.ToolResult{}, err
+				}
+				out, err := rt.Query(c, connection, input)
+				if err != nil {
+					return engine.ToolResult{}, redisToolError(tool.Name, err)
+				}
+				return engine.ToolResult{Output: out, Untrusted: true}, nil
+			})
 		}
 	}
 	return nil
-}
-func redisDirectSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false}`)
 }
 func redisToolError(name string, err error) error {
 	if err == nil {

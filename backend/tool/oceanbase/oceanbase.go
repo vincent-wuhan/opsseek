@@ -75,20 +75,23 @@ type TableColumnsOutput struct {
 	Columns []ColumnInfo `json:"columns"`
 }
 type TableStructureOutput = relational.TableStructureOutput
+type ReadOnlyQueryInput = relational.ReadOnlyQueryInput
+type ReadOnlyQueryOutput = relational.ReadOnlyQueryOutput
 type ToolInfo struct{ Name, Description string }
 
 var tools = []ToolInfo{
-	{Name: "oceanbase_health", Description: "Check OceanBase connectivity and server health."},
-	{Name: "oceanbase_status", Description: "Read OceanBase server status counters."},
-	{Name: "oceanbase_performance", Description: "Read OceanBase performance counters and configuration."},
-	{Name: "oceanbase_database_info", Description: "Read OceanBase database identity and configuration."},
-	{Name: "oceanbase_tables", Description: "List OceanBase user tables with row counts and size."},
-	{Name: "oceanbase_table_columns", Description: "Read columns, types, defaults and comments for one table."},
-	{Name: "oceanbase_table_structure", Description: "Read indexes and constraints for one table."},
-	{Name: "oceanbase_slow_queries", Description: "Rank non-internal SQL Audit statements from the last 30 minutes by cumulative execution time; threshold is per SQL ID and availability depends on tenant mode, version and privileges."},
-	{Name: "oceanbase_active_queries", Description: "Read active sessions from the OceanBase tenant process list; availability depends on tenant mode, version and privileges."},
-	{Name: "oceanbase_lock_waits", Description: "Read OceanBase transaction lock waits and blocker sessions when supported by the tenant mode, version and privileges."},
-	{Name: "oceanbase_connection_stats", Description: "Read OceanBase tenant session counts; maximum connection capacity may not be exposed."},
+	{Name: "oceanbase_health", Description: "检查 OceanBase 的连接状态与服务健康状况。"},
+	{Name: "oceanbase_status", Description: "读取 OceanBase 服务状态计数器。"},
+	{Name: "oceanbase_performance", Description: "读取 OceanBase 性能计数器和配置。"},
+	{Name: "oceanbase_database_info", Description: "读取 OceanBase 数据库标识和配置。"},
+	{Name: "oceanbase_tables", Description: "列出 OceanBase 用户表及其行数和大小。"},
+	{Name: "oceanbase_table_columns", Description: "读取指定表的列、类型、默认值和注释。"},
+	{Name: "oceanbase_table_structure", Description: "读取指定表的索引和约束。"},
+	{Name: "oceanbase_query", Description: "执行一条有界只读 OceanBase SELECT/WITH 查询；MySQL 模式下也支持受限的 SHOW，并返回表格数据。"},
+	{Name: "oceanbase_slow_queries", Description: "按累计执行时间排列最近 30 分钟的非内部 SQL 审计语句；阈值按 SQL ID 统计，结果可用性取决于租户模式、版本和权限。"},
+	{Name: "oceanbase_active_queries", Description: "读取 OceanBase 租户进程列表中的活跃会话；结果可用性取决于租户模式、版本和权限。"},
+	{Name: "oceanbase_lock_waits", Description: "读取 OceanBase 事务锁等待和阻塞会话；仅在租户模式、版本和权限支持时可用。"},
+	{Name: "oceanbase_connection_stats", Description: "读取 OceanBase 租户会话数；服务可能不会公开最大连接容量。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
@@ -237,6 +240,30 @@ func mapRows(ctx context.Context, db *sql.DB, q string, args ...any) (map[string
 		}
 	}
 	return out, rows.Err()
+}
+
+func Query(ctx context.Context, in ConnectionInput, queryInput ReadOnlyQueryInput) (ReadOnlyQueryOutput, error) {
+	dialect := relational.MySQL
+	if strings.EqualFold(strings.TrimSpace(in.Mode), ModeOracle) {
+		dialect = relational.Oracle
+	}
+	query, maxRows, maxBytes, err := relational.NormalizeReadOnlyQuery(queryInput, dialect)
+	if err != nil {
+		return ReadOnlyQueryOutput{}, err
+	}
+	return withDB(ctx, in, func(ctx context.Context, db *sql.DB, _, _ string) (ReadOnlyQueryOutput, error) {
+		tx, err := relational.BeginReadOnlyTx(ctx, db, dialect)
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer tx.Rollback()
+		rows, err := tx.QueryContext(ctx, query)
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer rows.Close()
+		return relational.CollectQueryRows(rows, maxRows, maxBytes)
+	})
 }
 
 func Health(ctx context.Context, in ConnectionInput) (HealthOutput, error) {

@@ -42,7 +42,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	config.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		t.Fatalf("draft replaced published default: %+v %v", resolved, err)
 	}
 	editedDocument := []byte(strings.Replace(testSkillDocument, "Inspect evidence.", "Inspect updated evidence.", 1))
-	edited, err := service.UpdateDraftVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: "补充调查边界", Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
+	edited, err := service.UpdateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: "补充调查边界", Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
 	if err != nil || edited.ID != updated[0].ID || edited.ReleaseNote != "补充调查边界" {
 		t.Fatalf("edit draft: %+v %v", edited, err)
 	}
@@ -237,7 +237,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	config.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)

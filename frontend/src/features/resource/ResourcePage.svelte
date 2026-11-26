@@ -38,6 +38,8 @@
   import ElasticsearchReviewStep from './ElasticsearchReviewStep.svelte';
   import RabbitMQConnectionStep from './RabbitMQConnectionStep.svelte';
   import RabbitMQReviewStep from './RabbitMQReviewStep.svelte';
+  import NATSConnectionStep from './NATSConnectionStep.svelte';
+  import NATSReviewStep from './NATSReviewStep.svelte';
   import MinIOConnectionStep from './MinIOConnectionStep.svelte';
   import MinIOReviewStep from './MinIOReviewStep.svelte';
   import RepositoryConnectionStep from './RepositoryConnectionStep.svelte';
@@ -73,11 +75,14 @@
     testDraftOracle,
     testDraftOceanBase,
     testDraftRedis,
+    testDraftTongRDS,
     testDraftNacos,
     testDraftKafka,
     testDraftElasticsearch,
     testDraftRabbitMQ,
+    testDraftNATS,
     testDraftMinIO,
+    testDraftAgentResourceHealth,
     loadMCPSnapshots as loadMCPSnapshotsAction,
     createResourceRecord,
     updateResourceRecord
@@ -139,7 +144,7 @@
   } from '../../lib/api';
   import type { ApplicationResourceCreationRequest } from '../project/projectTypes';
 
-  type MCPServerReturnContext = {
+  type MCPReturnContext = {
     kind: 'Docker' | 'Kubernetes' | 'Host';
     category: string;
     subtype: string;
@@ -289,7 +294,7 @@
   let dockerCertBase64 = '';
   let dockerKeyBase64 = '';
   let dockerSkipTLSVerify = false;
-  let dockerMCPServerResourceId = '';
+  let dockerMCPResourceId = '';
   let dockerAgentConnectionOverride = false;
   let dockerConfigurationAttempted = false;
   let dockerCredentialLoading = false;
@@ -309,7 +314,7 @@
   let kubernetesKeyBase64 = '';
   let kubernetesKubeconfig = '';
   let kubernetesSkipTLSVerify = false;
-  let kubernetesMCPServerResourceId = '';
+  let kubernetesMCPResourceId = '';
   let kubernetesConnectionOverride = false;
   let kubernetesConfigurationAttempted = false;
   let kubernetesCredentialLoading = false;
@@ -325,7 +330,7 @@
   let hostPassphrase = '';
   let hostKnownHosts = '';
   let hostTimeoutSeconds = 30;
-  let hostMCPServerResourceId = '';
+  let hostMCPResourceId = '';
   let hostConnectionOverride = false;
   let hostConfigurationAttempted = false;
   let hostCredentialLoading = false;
@@ -338,7 +343,7 @@
   let postgresqlUsername = '';
   let postgresqlPassword = '';
   let postgresqlTimeoutSeconds = 10;
-  let postgresqlMCPServerResourceId = '';
+  let postgresqlMCPResourceId = '';
   let postgresqlConfigurationAttempted = false;
   let postgresqlDraftTest: any = null;
   let editingPostgreSQLResourceId = '';
@@ -349,7 +354,7 @@
   let mysqlUsername = '';
   let mysqlPassword = '';
   let mysqlTimeoutSeconds = 10;
-  let mysqlMCPServerResourceId = '';
+  let mysqlMCPResourceId = '';
   let mysqlConfigurationAttempted = false;
   let mysqlDraftTest: any = null;
   let editingMySQLResourceId = '';
@@ -362,7 +367,7 @@
   let oraclePassword = '';
   let oracleTimeoutSeconds = 10;
   let oracleTLS = false;
-  let oracleMCPServerResourceId = '';
+  let oracleMCPResourceId = '';
   let oracleConfigurationAttempted = false;
   let oracleDraftTest: any = null;
   let editingOracleResourceId = '';
@@ -375,7 +380,7 @@
   let oceanBaseUsername = '';
   let oceanBasePassword = '';
   let oceanBaseTimeoutSeconds = 10;
-  let oceanBaseMCPServerResourceId = '';
+  let oceanBaseMCPResourceId = '';
   let oceanBaseConfigurationAttempted = false;
   let oceanBaseDraftTest: any = null;
   let editingOceanBaseResourceId = '';
@@ -386,7 +391,7 @@
   let redisUsername = '';
   let redisPassword = '';
   let redisTimeoutSeconds = 10;
-  let redisMCPServerResourceId = '';
+  let redisMCPResourceId = '';
   let redisConfigurationAttempted = false;
   let redisDraftTest: any = null;
   let editingRedisResourceId = '';
@@ -399,7 +404,7 @@
   let nacosPassword = '';
   let nacosAccessToken = '';
   let nacosTimeoutSeconds = 10;
-  let nacosMCPServerResourceId = '';
+  let nacosMCPResourceId = '';
   let nacosConfigurationAttempted = false;
   let nacosDraftTest: any = null;
   let editingNacosResourceId = '';
@@ -410,7 +415,7 @@
   let kafkaUsername = '';
   let kafkaPassword = '';
   let kafkaTimeoutSeconds = 10;
-  let kafkaMCPServerResourceId = '';
+  let kafkaMCPResourceId = '';
   let kafkaConfigurationAttempted = false;
   let kafkaDraftTest: any = null;
   let editingKafkaResourceId = '';
@@ -420,7 +425,7 @@
   let elasticsearchPassword = '';
   let elasticsearchTLSInsecure = false;
   let elasticsearchTimeoutSeconds = 10;
-  let elasticsearchMCPServerResourceId = '';
+  let elasticsearchMCPResourceId = '';
   let elasticsearchConfigurationAttempted = false;
   let elasticsearchDraftTest: any = null;
   let editingElasticsearchResourceId = '';
@@ -430,10 +435,22 @@
   let rabbitMQPassword = '';
   let rabbitMQTimeoutSeconds = 10;
   let rabbitMQTLSInsecure = false;
-  let rabbitMQMCPServerResourceId = '';
+  let rabbitMQMCPResourceId = '';
   let rabbitMQConfigurationAttempted = false;
   let rabbitMQDraftTest: any = null;
   let editingRabbitMQResourceId = '';
+  let natsAccessMode: 'direct' | 'agent' = 'direct';
+  let natsURL = '';
+  let natsMonitoringURL = '';
+  let natsUsername = '';
+  let natsPassword = '';
+  let natsToken = '';
+  let natsTLSInsecure = false;
+  let natsTimeoutSeconds = 10;
+  let natsMCPResourceId = '';
+  let natsConfigurationAttempted = false;
+  let natsDraftTest: any = null;
+  let editingNATSResourceId = '';
   let minIOAccessMode: 'direct' | 'agent' = 'direct';
   let minIOEndpoint = '';
   let minIOAccessKey = '';
@@ -442,7 +459,7 @@
   let minIORegion = '';
   let minIOSecure = false;
   let minIOTimeoutSeconds = 10;
-  let minIOMCPServerResourceId = '';
+  let minIOMCPResourceId = '';
   let minIOConfigurationAttempted = false;
   let minIODraftTest: any = null;
   let editingMinIOResourceId = '';
@@ -487,7 +504,7 @@
   let selectedSchema: ResourceSchema | null = null;
   let createSchema: ResourceSchema | null = null;
   let resourceAddSubtypeOptions: string[] = [];
-  let mcpServerReturnContext: MCPServerReturnContext | null = null;
+  let mcpServerReturnContext: MCPReturnContext | null = null;
   let connectionCheck: ConnectionCheck | null = null;
   let relations: Relation[] = [];
   let topology: TopologyNode[] = [];
@@ -520,10 +537,10 @@
       ? selectedScopeId
       : '';
   }
-  $: dockerMCPServers = resources
-    .filter((resource) => resource.kind === 'MCPServer')
+  $: dockerMCPs = resources
+    .filter((resource) => resource.kind === 'MCP')
     .sort((left, right) => left.name.localeCompare(right.name));
-  $: kubernetesMCPServers = dockerMCPServers;
+  $: kubernetesMCPs = dockerMCPs;
   $: repositoryActiveResourceId =
     repositoryBundleUploadedResourceId || editingRepositoryResourceId;
   $: repositoryExistingResource =
@@ -543,7 +560,7 @@
   $: if (
     !resourceAddMenuOpen ||
     !(
-      (resourceKind === 'MCPServer' && resourceAddStep === 3) ||
+      (resourceKind === 'MCP' && resourceAddStep === 3) ||
       (resourceKind === 'Docker' && resourceAddStep === 3) ||
       (resourceKind === 'Kubernetes' && resourceAddStep === 3) ||
       (resourceKind === 'Host' && resourceAddStep === 3) ||
@@ -551,11 +568,12 @@
       (resourceKind === 'MySQL' && resourceAddStep === 3) ||
       (resourceKind === 'Oracle' && resourceAddStep === 3) ||
       (resourceKind === 'OceanBase' && resourceAddStep === 3) ||
-      (resourceKind === 'Redis' && resourceAddStep === 3) ||
+      (isRedisCompatibleKind() && resourceAddStep === 3) ||
       (resourceKind === 'Kafka' && resourceAddStep === 3) ||
       (resourceKind === 'Nacos' && resourceAddStep === 3) ||
       (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
       (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
+	  (resourceKind === 'NATS' && resourceAddStep === 3) ||
       (resourceKind === 'MinIO' && resourceAddStep === 3)
     )
   )
@@ -563,7 +581,7 @@
   $: if (
     resourceAddMenuOpen &&
     resourceKind !== 'MinIO' &&
-    ((resourceKind === 'MCPServer' && resourceAddStep === 3) ||
+    ((resourceKind === 'MCP' && resourceAddStep === 3) ||
       (resourceKind === 'Docker' && resourceAddStep === 3) ||
       (resourceKind === 'Kubernetes' && resourceAddStep === 3) ||
       (resourceKind === 'Host' && resourceAddStep === 3) ||
@@ -571,15 +589,16 @@
       (resourceKind === 'MySQL' && resourceAddStep === 3) ||
       (resourceKind === 'Oracle' && resourceAddStep === 3) ||
       (resourceKind === 'OceanBase' && resourceAddStep === 3) ||
-      (resourceKind === 'Redis' && resourceAddStep === 3) ||
+      (isRedisCompatibleKind() && resourceAddStep === 3) ||
       (resourceKind === 'Kafka' && resourceAddStep === 3) ||
       (resourceKind === 'Nacos' && resourceAddStep === 3) ||
       (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
       (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
+	  (resourceKind === 'NATS' && resourceAddStep === 3) ||
       (resourceKind === 'MinIO' && resourceAddStep === 3))
   ) {
     const key = `${resourceKind}:${resourceAddStep}:${
-      resourceKind === 'MCPServer'
+      resourceKind === 'MCP'
         ? mcpDraftSignature()
         : resourceKind === 'Docker'
           ? JSON.stringify(dockerDraft())
@@ -598,7 +617,7 @@
                       username: mysqlUsername,
                       password: mysqlPassword,
                       timeoutSeconds: mysqlTimeoutSeconds,
-                      mcpServerResourceId: mysqlMCPServerResourceId
+                      mcpServerResourceId: mysqlMCPResourceId
                     })
                   : resourceKind === 'Oracle'
                     ? JSON.stringify({
@@ -611,11 +630,11 @@
                         password: oraclePassword,
                         timeoutSeconds: oracleTimeoutSeconds,
                         tls: oracleTLS,
-                        mcpServerResourceId: oracleMCPServerResourceId
+                        mcpServerResourceId: oracleMCPResourceId
                       })
                     : resourceKind === 'OceanBase'
                       ? JSON.stringify(oceanBaseDraft())
-                      : resourceKind === 'Redis'
+                      : isRedisCompatibleKind()
                         ? JSON.stringify(redisDraft())
                         : resourceKind === 'Kafka'
                           ? JSON.stringify({
@@ -626,7 +645,7 @@
                               username: kafkaUsername,
                               password: kafkaPassword,
                               timeoutSeconds: kafkaTimeoutSeconds,
-                              mcpServerResourceId: kafkaMCPServerResourceId
+                              mcpServerResourceId: kafkaMCPResourceId
                             })
                           : resourceKind === 'Elasticsearch'
                             ? JSON.stringify({
@@ -637,7 +656,7 @@
                                 tlsInsecure: elasticsearchTLSInsecure,
                                 timeoutSeconds: elasticsearchTimeoutSeconds,
                                 mcpServerResourceId:
-                                  elasticsearchMCPServerResourceId
+                                  elasticsearchMCPResourceId
                               })
                             : resourceKind === 'RabbitMQ'
                               ? JSON.stringify({
@@ -648,13 +667,25 @@
                                   timeoutSeconds: rabbitMQTimeoutSeconds,
                                   tlsInsecure: rabbitMQTLSInsecure,
                                   mcpServerResourceId:
-                                    rabbitMQMCPServerResourceId
+                                    rabbitMQMCPResourceId
                                 })
+								: resourceKind === 'NATS'
+								  ? JSON.stringify({
+								      accessMode: natsAccessMode,
+								      url: natsURL,
+								      monitoringURL: natsMonitoringURL,
+								      username: natsUsername,
+								      password: natsPassword,
+								      token: natsToken,
+								      tlsInsecure: natsTLSInsecure,
+								      timeoutSeconds: natsTimeoutSeconds,
+								      mcpServerResourceId: natsMCPResourceId
+								    })
                               : JSON.stringify(nacosDraft())
     }`;
     if (autoSummaryTestKey !== key) {
       autoSummaryTestKey = key;
-      void (resourceKind === 'MCPServer'
+      void (resourceKind === 'MCP'
         ? testMCPDraftConnection()
         : resourceKind === 'Docker'
           ? testDockerDraftConnection()
@@ -670,7 +701,7 @@
                     ? testOracleDraftConnection()
                     : resourceKind === 'OceanBase'
                       ? testOceanBaseDraftConnection()
-                      : resourceKind === 'Redis'
+                      : isRedisCompatibleKind()
                         ? testRedisDraftConnection()
                         : resourceKind === 'Kafka'
                           ? testKafkaDraftConnection()
@@ -678,6 +709,8 @@
                             ? testElasticsearchDraftConnection()
                             : resourceKind === 'RabbitMQ'
                               ? testRabbitMQDraftConnection()
+								: resourceKind === 'NATS'
+								  ? testNATSDraftConnection()
                               : testNacosDraftConnection());
     }
   }
@@ -793,7 +826,7 @@
     const id = resource.agent_ref;
     if (!id) return '';
     const server = resources.find((item) => item.id === id);
-    return server ? resourceEndpointFor(server) : '关联 MCPServer';
+    return server ? resourceEndpointFor(server) : '关联 MCP';
   }
 
   function resourceSchemaForSelection(category: string, subtype: string) {
@@ -846,7 +879,7 @@
     dockerSkipTLSVerify =
       config.skip_tls_verify === true ||
       String(config.skip_tls_verify ?? '').toLowerCase() === 'true';
-    dockerMCPServerResourceId = String(resource.agent_ref ?? '');
+    dockerMCPResourceId = String(resource.agent_ref ?? '');
     dockerAgentConnectionOverride = Boolean(config.host);
     dockerCABase64 = '';
     dockerCertBase64 = '';
@@ -872,7 +905,7 @@
     kubernetesCertBase64 = '';
     kubernetesKeyBase64 = '';
     kubernetesSkipTLSVerify = config.skip_tls_verify === true;
-    kubernetesMCPServerResourceId = String(resource.agent_ref ?? '');
+    kubernetesMCPResourceId = String(resource.agent_ref ?? '');
     kubernetesKubeconfig = '';
     kubernetesToken = '';
     kubernetesConnectionOverride =
@@ -898,7 +931,7 @@
     hostAuthMethod =
       String(config.auth_method ?? 'password') === 'key' ? 'key' : 'password';
     hostTimeoutSeconds = Number(config.timeout_seconds ?? 30);
-    hostMCPServerResourceId = String(resource.agent_ref ?? '');
+    hostMCPResourceId = String(resource.agent_ref ?? '');
     hostConnectionOverride =
       Object.keys(config).length > 0 || Boolean(resource.credential_configured);
     hostPassword = '';
@@ -923,7 +956,7 @@
     );
     editResourceSensitiveValues = {};
     genericTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 60);
-    if (resource.kind === 'MCPServer') {
+    if (resource.kind === 'MCP') {
       const config = resource.config ?? {};
       mcpTransport = mcpTransportForSubtype(
         resource.subtype || String(config.subtype ?? '')
@@ -957,8 +990,8 @@
     selectedScopeId = resource.scope_id;
     resourceCreateScopeId = resource.scope_id;
     selectedResourceId = resource.id;
-    resourceKind = 'MCPServer';
-    resourceAddCategory = 'MCPServer';
+    resourceKind = 'MCP';
+    resourceAddCategory = 'MCP';
     resourceAddSubtype = resourceSubtypeFor(resource);
     editingResourceId = resource.id;
     editingDockerResourceId = '';
@@ -1066,7 +1099,7 @@
     oracleSID = String(resource.config?.sid ?? '');
     oracleTLS = Boolean(resource.config?.tls);
     oracleTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    oracleMCPServerResourceId = resource.agent_ref ?? '';
+    oracleMCPResourceId = resource.agent_ref ?? '';
     oracleUsername = '';
     oraclePassword = '';
     resourceAddStep = 1;
@@ -1106,7 +1139,7 @@
     oceanBaseDatabase = String(resource.config?.database ?? '');
     oceanBaseServiceName = String(resource.config?.service_name ?? '');
     oceanBaseTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    oceanBaseMCPServerResourceId = resource.agent_ref ?? '';
+    oceanBaseMCPResourceId = resource.agent_ref ?? '';
     oceanBaseUsername = '';
     oceanBasePassword = '';
     resourceAddStep = 1;
@@ -1151,15 +1184,19 @@
       openRabbitMQWorkflowForEdit(resource);
       return;
     }
+    if (resource.kind === 'NATS') {
+      openNATSWorkflowForEdit(resource);
+      return;
+    }
     if (resource.kind === 'MinIO') {
       openMinIOWorkflowForEdit(resource);
       return;
     }
-    if (resource.kind === 'Redis') {
+    if (isRedisCompatibleKind(resource.kind)) {
       openRedisWorkflowForEdit(resource);
       return;
     }
-    if (resource.kind === 'MCPServer') {
+    if (resource.kind === 'MCP') {
       openMCPWorkflowForEdit(resource);
       return;
     }
@@ -1224,7 +1261,7 @@
     resourceEditorOpen = false;
   }
 
-  function captureMCPServerReturnContext(): MCPServerReturnContext | null {
+  function captureMCPReturnContext(): MCPReturnContext | null {
     if (
       resourceKind !== 'Docker' &&
       resourceKind !== 'Kubernetes' &&
@@ -1247,7 +1284,7 @@
         certBase64: dockerCertBase64,
         keyBase64: dockerKeyBase64,
         skipTLSVerify: dockerSkipTLSVerify,
-        mcpServerResourceId: dockerMCPServerResourceId,
+        mcpServerResourceId: dockerMCPResourceId,
         connectionOverride: dockerAgentConnectionOverride
       },
       kubernetes: {
@@ -1259,7 +1296,7 @@
         keyBase64: kubernetesKeyBase64,
         kubeconfig: kubernetesKubeconfig,
         skipTLSVerify: kubernetesSkipTLSVerify,
-        mcpServerResourceId: kubernetesMCPServerResourceId,
+        mcpServerResourceId: kubernetesMCPResourceId,
         connectionOverride: kubernetesConnectionOverride
       },
       host: {
@@ -1273,19 +1310,19 @@
         passphrase: hostPassphrase,
         knownHosts: hostKnownHosts,
         timeoutSeconds: hostTimeoutSeconds,
-        mcpServerResourceId: hostMCPServerResourceId,
+        mcpServerResourceId: hostMCPResourceId,
         connectionOverride: hostConnectionOverride
       }
     };
   }
 
-  function openMCPServerWorkflowFromConnection() {
-    const context = captureMCPServerReturnContext();
+  function openMCPWorkflowFromConnection() {
+    const context = captureMCPReturnContext();
     if (!context) return;
     mcpServerReturnContext = context;
     chooseResourceAddSubtype(
-      'MCPServer',
-      resourceCategoryOptions.MCPServer?.[0] ?? 'StreamHTTP'
+      'MCP',
+      resourceCategoryOptions.MCP?.[0] ?? 'StreamHTTP'
     );
     resourceName = '';
     resourceLabels = '';
@@ -1309,7 +1346,7 @@
     resourceAddMenuOpen = true;
   }
 
-  function restoreMCPServerReturnContext(serverId?: string) {
+  function restoreMCPReturnContext(serverId?: string) {
     const context = mcpServerReturnContext;
     if (!context) return;
     mcpServerReturnContext = null;
@@ -1333,7 +1370,7 @@
       dockerCertBase64 = context.docker.certBase64;
       dockerKeyBase64 = context.docker.keyBase64;
       dockerSkipTLSVerify = context.docker.skipTLSVerify;
-      dockerMCPServerResourceId =
+      dockerMCPResourceId =
         serverId || context.docker.mcpServerResourceId;
       dockerAgentConnectionOverride = context.docker.connectionOverride;
       dockerConfigurationAttempted = false;
@@ -1349,7 +1386,7 @@
       kubernetesKeyBase64 = context.kubernetes.keyBase64;
       kubernetesKubeconfig = context.kubernetes.kubeconfig;
       kubernetesSkipTLSVerify = context.kubernetes.skipTLSVerify;
-      kubernetesMCPServerResourceId =
+      kubernetesMCPResourceId =
         serverId || context.kubernetes.mcpServerResourceId;
       kubernetesConnectionOverride = context.kubernetes.connectionOverride;
       kubernetesConfigurationAttempted = false;
@@ -1367,7 +1404,7 @@
       hostPassphrase = context.host.passphrase;
       hostKnownHosts = context.host.knownHosts;
       hostTimeoutSeconds = context.host.timeoutSeconds;
-      hostMCPServerResourceId = serverId || context.host.mcpServerResourceId;
+      hostMCPResourceId = serverId || context.host.mcpServerResourceId;
       hostConnectionOverride = context.host.connectionOverride;
       hostConfigurationAttempted = false;
       hostCredentialLoading = false;
@@ -1383,8 +1420,8 @@
   }
 
   function cancelResourceWorkflow() {
-    if (mcpServerReturnContext && resourceKind === 'MCPServer') {
-      restoreMCPServerReturnContext();
+    if (mcpServerReturnContext && resourceKind === 'MCP') {
+      restoreMCPReturnContext();
       return;
     }
     mcpServerReturnContext = null;
@@ -1408,6 +1445,7 @@
     editingKafkaResourceId = '';
     editingElasticsearchResourceId = '';
     editingRabbitMQResourceId = '';
+    editingNATSResourceId = '';
     editingMinIOResourceId = '';
     editingRepositoryResourceId = '';
   }
@@ -1427,6 +1465,7 @@
       editingKafkaResourceId ||
       editingElasticsearchResourceId ||
       editingRabbitMQResourceId ||
+      editingNATSResourceId ||
       editingMinIOResourceId ||
       editingRepositoryResourceId
     );
@@ -1434,7 +1473,7 @@
 
   function resourceWorkflowNeedsReview() {
     return [
-      'MCPServer',
+      'MCP',
       'Docker',
       'Kubernetes',
       'Host',
@@ -1447,6 +1486,7 @@
       'Kafka',
       'Elasticsearch',
       'RabbitMQ',
+      'NATS',
       'MinIO',
       'Repository'
     ].includes(resourceKind);
@@ -1459,7 +1499,7 @@
     }
     if (resourceAddStep === 2) {
       switch (resourceKind) {
-        case 'MCPServer':
+        case 'MCP':
           onContinueMcpWorkflow();
           return;
         case 'Docker':
@@ -1488,6 +1528,7 @@
           continueOceanBaseAdd();
           return;
         case 'Redis':
+        case 'TongRDS':
           continueRedisAdd();
           return;
         case 'Nacos':
@@ -1502,6 +1543,9 @@
         case 'RabbitMQ':
           continueRabbitMQAdd();
           return;
+        case 'NATS':
+          continueNATSAdd();
+          return;
         case 'MinIO':
           continueMinIOAdd();
           return;
@@ -1514,7 +1558,7 @@
       }
     }
     switch (resourceKind) {
-      case 'MCPServer':
+      case 'MCP':
         void (editingResourceId ? updateMCPFromWorkflow() : createResource());
         return;
       case 'Docker':
@@ -1545,6 +1589,7 @@
         void runResourceAction(saveOceanBaseWorkflow);
         return;
       case 'Redis':
+      case 'TongRDS':
         void runResourceAction(saveRedisWorkflow);
         return;
       case 'Nacos':
@@ -1558,6 +1603,9 @@
         return;
       case 'RabbitMQ':
         void runResourceAction(saveRabbitMQWorkflow);
+        return;
+      case 'NATS':
+        void runResourceAction(saveNATSWorkflow);
         return;
       case 'MinIO':
         void runResourceAction(saveMinIOWorkflow);
@@ -1577,14 +1625,14 @@
   }
 
   function selectResourceAddCategory(category: string) {
-    if (mcpServerReturnContext && category !== 'MCPServer')
+    if (mcpServerReturnContext && category !== 'MCP')
       mcpServerReturnContext = null;
     resourceAddCategory = category;
     resourceAddSubtype = '';
     const firstSubtype = resourceCategoryOptions[category]?.[0] ?? '';
     resourceAddSubtypeOptions = resourceCategoryOptions[category] ?? [];
     resourceKind = resourceKindForSelection(category, firstSubtype);
-    if (resourceKind === 'MCPServer')
+    if (resourceKind === 'MCP')
       mcpTransport = mcpTransportForSubtype(firstSubtype);
     resourceAddStep = 1;
     autoSummaryTestKey = '';
@@ -1612,6 +1660,7 @@
       resetKafkaDraft();
       resetElasticsearchDraft();
       resetRabbitMQDraft();
+      resetNATSDraft();
       resetMinIODraft();
       resetRepositoryDraft();
       resourceName = '';
@@ -1635,14 +1684,14 @@
     subtype: string,
     resetDraft = true
   ) {
-    if (mcpServerReturnContext && category !== 'MCPServer')
+    if (mcpServerReturnContext && category !== 'MCP')
       mcpServerReturnContext = null;
     const schema = resourceSchemaForSelection(category, subtype);
     resourceAddCategory = category;
     resourceAddSubtype = subtype;
     resourceAddSubtypeOptions = resourceCategoryOptions[category] ?? [];
     resourceKind = schema?.kind ?? '';
-    if (resourceKind === 'MCPServer')
+    if (resourceKind === 'MCP')
       mcpTransport = mcpTransportForSubtype(subtype);
     resourceCategory = category;
     resourceSubtype = subtype;
@@ -1657,6 +1706,7 @@
       resetKafkaDraft();
       resetElasticsearchDraft();
       resetRabbitMQDraft();
+      resetNATSDraft();
       resetMinIODraft();
     }
     if (resourceKind === 'Docker') {
@@ -1687,6 +1737,9 @@
         subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
     if (resourceKind === 'RabbitMQ')
       rabbitMQAccessMode =
+        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
+    if (resourceKind === 'NATS')
+      natsAccessMode =
         subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
     if (resourceKind === 'MinIO')
       minIOAccessMode =
@@ -1724,7 +1777,7 @@
     dockerCertBase64 = '';
     dockerKeyBase64 = '';
     dockerSkipTLSVerify = false;
-    dockerMCPServerResourceId = '';
+    dockerMCPResourceId = '';
     dockerAgentConnectionOverride = false;
     dockerConfigurationAttempted = false;
     dockerCredentialLoading = false;
@@ -1742,7 +1795,7 @@
     kubernetesKeyBase64 = '';
     kubernetesKubeconfig = '';
     kubernetesSkipTLSVerify = false;
-    kubernetesMCPServerResourceId = '';
+    kubernetesMCPResourceId = '';
     kubernetesConnectionOverride = false;
     kubernetesConfigurationAttempted = false;
     kubernetesCredentialLoading = false;
@@ -1762,7 +1815,7 @@
     hostPassphrase = '';
     hostKnownHosts = '';
     hostTimeoutSeconds = 30;
-    hostMCPServerResourceId = '';
+    hostMCPResourceId = '';
     hostConnectionOverride = false;
     hostConfigurationAttempted = false;
     hostCredentialLoading = false;
@@ -1778,7 +1831,7 @@
     postgresqlUsername = '';
     postgresqlPassword = '';
     postgresqlTimeoutSeconds = 10;
-    postgresqlMCPServerResourceId = '';
+    postgresqlMCPResourceId = '';
     postgresqlConfigurationAttempted = false;
     postgresqlDraftTest = null;
     editingPostgreSQLResourceId = '';
@@ -1791,7 +1844,7 @@
     mysqlUsername = '';
     mysqlPassword = '';
     mysqlTimeoutSeconds = 10;
-    mysqlMCPServerResourceId = '';
+    mysqlMCPResourceId = '';
     mysqlConfigurationAttempted = false;
     mysqlDraftTest = null;
     editingMySQLResourceId = '';
@@ -1806,7 +1859,7 @@
     oraclePassword = '';
     oracleTimeoutSeconds = 10;
     oracleTLS = false;
-    oracleMCPServerResourceId = '';
+    oracleMCPResourceId = '';
     oracleConfigurationAttempted = false;
     oracleDraftTest = null;
     editingOracleResourceId = '';
@@ -1821,7 +1874,7 @@
     oceanBaseUsername = '';
     oceanBasePassword = '';
     oceanBaseTimeoutSeconds = 10;
-    oceanBaseMCPServerResourceId = '';
+    oceanBaseMCPResourceId = '';
     oceanBaseConfigurationAttempted = false;
     oceanBaseDraftTest = null;
     editingOceanBaseResourceId = '';
@@ -1834,7 +1887,7 @@
     redisUsername = '';
     redisPassword = '';
     redisTimeoutSeconds = 10;
-    redisMCPServerResourceId = '';
+    redisMCPResourceId = '';
     redisConfigurationAttempted = false;
     redisDraftTest = null;
     editingRedisResourceId = '';
@@ -1849,7 +1902,7 @@
     nacosPassword = '';
     nacosAccessToken = '';
     nacosTimeoutSeconds = 10;
-    nacosMCPServerResourceId = '';
+    nacosMCPResourceId = '';
     nacosConfigurationAttempted = false;
     nacosDraftTest = null;
     editingNacosResourceId = '';
@@ -1862,7 +1915,7 @@
     kafkaUsername = '';
     kafkaPassword = '';
     kafkaTimeoutSeconds = 10;
-    kafkaMCPServerResourceId = '';
+    kafkaMCPResourceId = '';
     kafkaConfigurationAttempted = false;
     kafkaDraftTest = null;
     editingKafkaResourceId = '';
@@ -1874,7 +1927,7 @@
     elasticsearchPassword = '';
     elasticsearchTLSInsecure = false;
     elasticsearchTimeoutSeconds = 10;
-    elasticsearchMCPServerResourceId = '';
+    elasticsearchMCPResourceId = '';
     elasticsearchConfigurationAttempted = false;
     elasticsearchDraftTest = null;
     editingElasticsearchResourceId = '';
@@ -1886,10 +1939,24 @@
     rabbitMQPassword = '';
     rabbitMQTimeoutSeconds = 10;
     rabbitMQTLSInsecure = false;
-    rabbitMQMCPServerResourceId = '';
+    rabbitMQMCPResourceId = '';
     rabbitMQConfigurationAttempted = false;
     rabbitMQDraftTest = null;
     editingRabbitMQResourceId = '';
+  }
+  function resetNATSDraft() {
+    natsAccessMode = 'direct';
+    natsURL = '';
+    natsMonitoringURL = '';
+    natsUsername = '';
+    natsPassword = '';
+    natsToken = '';
+    natsTLSInsecure = false;
+    natsTimeoutSeconds = 10;
+    natsMCPResourceId = '';
+    natsConfigurationAttempted = false;
+    natsDraftTest = null;
+    editingNATSResourceId = '';
   }
   function resetMinIODraft() {
     minIOAccessMode = 'direct';
@@ -1900,7 +1967,7 @@
     minIORegion = '';
     minIOSecure = false;
     minIOTimeoutSeconds = 10;
-    minIOMCPServerResourceId = '';
+    minIOMCPResourceId = '';
     minIOConfigurationAttempted = false;
     minIODraftTest = null;
     editingMinIOResourceId = '';
@@ -2093,7 +2160,7 @@
       certBase64: tlsSupported ? dockerCertBase64 : '',
       keyBase64: tlsSupported ? dockerKeyBase64 : '',
       skipTLSVerify: tlsSupported && dockerSkipTLSVerify,
-      mcpServerResourceId: dockerMCPServerResourceId,
+      mcpServerResourceId: dockerMCPResourceId,
       connectionOverride: dockerAgentConnectionOverride
     } as const;
   }
@@ -2132,7 +2199,7 @@
       passphrase: hostPassphrase,
       knownHosts: hostKnownHosts,
       timeoutSeconds: hostTimeoutSeconds,
-      mcpServerResourceId: hostMCPServerResourceId,
+      mcpServerResourceId: hostMCPResourceId,
       connectionOverride: hostConnectionOverride,
       credentialConfigured: Boolean(existing?.credential_configured && String(existing.config?.auth_method ?? 'password') === hostAuthMethod)
     } as const;
@@ -2146,7 +2213,7 @@
       username: postgresqlUsername,
       password: postgresqlPassword,
       timeoutSeconds: postgresqlTimeoutSeconds,
-      mcpServerResourceId: postgresqlMCPServerResourceId
+      mcpServerResourceId: postgresqlMCPResourceId
     };
   }
   function hasSavedResourceCredential(resourceId: string) {
@@ -2166,19 +2233,70 @@
       error: check.status === 'succeeded' ? '' : check.message
     };
   }
+  async function testAgentDraftConnection(
+    kind: string,
+    mcpResourceId: string,
+    fallback: string,
+    config: Record<string, unknown> = {},
+    credential: Record<string, unknown> = {}
+  ) {
+    try {
+      const result = await testDraftAgentResourceHealth(
+        kind,
+        mcpResourceId,
+        config,
+        credential,
+        agentHealthDraftResourceID(kind)
+      );
+      return {
+        status: result.status,
+        message: result.message,
+        latency: result.latency_ms,
+        error: result.status === 'succeeded' ? '' : result.message
+      };
+    } catch (error) {
+      return { error: describeError(error, fallback) };
+    }
+  }
+  function agentTargetConfig(
+    configured: boolean,
+    config: Record<string, unknown>
+  ) {
+    return configured ? config : {};
+  }
+  function agentHealthDraftResourceID(kind: string) {
+    switch (kind) {
+      case 'Host': return editingHostResourceId;
+      case 'Docker': return editingDockerResourceId;
+      case 'Kubernetes': return editingKubernetesResourceId;
+      case 'PostgreSQL': return editingPostgreSQLResourceId;
+      case 'MySQL': return editingMySQLResourceId;
+      case 'Oracle': return editingOracleResourceId;
+      case 'OceanBase': return editingOceanBaseResourceId;
+      case 'Redis':
+      case 'TongRDS': return editingRedisResourceId;
+      case 'Nacos': return editingNacosResourceId;
+      case 'Kafka': return editingKafkaResourceId;
+      case 'Elasticsearch': return editingElasticsearchResourceId;
+      case 'RabbitMQ': return editingRabbitMQResourceId;
+      case 'NATS': return editingNATSResourceId;
+      case 'MinIO': return editingMinIOResourceId;
+      default: return '';
+    }
+  }
   function postgresqlConfigurationComplete() {
-    return postgresqlAccessMode === 'agent'
-      ? Boolean(postgresqlMCPServerResourceId)
-      : Boolean(
-          postgresqlHost.trim() &&
-          postgresqlDatabase.trim() &&
-          databaseCredentialComplete(
-            postgresqlUsername,
-            postgresqlPassword,
-            hasSavedResourceCredential(editingPostgreSQLResourceId),
-            Boolean(editingPostgreSQLResourceId)
-          )
-        );
+	if (postgresqlAccessMode === 'agent' && !postgresqlMCPResourceId) return false;
+	if (postgresqlAccessMode === 'agent' && !postgresqlHost.trim()) return true;
+    return Boolean(
+      postgresqlHost.trim() &&
+        postgresqlDatabase.trim() &&
+        databaseCredentialComplete(
+          postgresqlUsername,
+          postgresqlPassword,
+          hasSavedResourceCredential(editingPostgreSQLResourceId),
+          Boolean(editingPostgreSQLResourceId)
+        )
+    );
   }
   function resetPostgreSQLDraftTest() {
     postgresqlDraftTest = null;
@@ -2186,11 +2304,13 @@
   async function testPostgreSQLDraftConnection() {
     postgresqlDraftTest = { busy: true };
     if (postgresqlAccessMode === 'agent') {
-      postgresqlDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      postgresqlDraftTest = await testAgentDraftConnection(
+        'PostgreSQL',
+        postgresqlMCPResourceId,
+        'PostgreSQL 连接测试失败',
+        agentTargetConfig(Boolean(postgresqlHost.trim()), { host: postgresqlHost.trim(), port: Number(postgresqlPort), database: postgresqlDatabase.trim(), timeout_seconds: Number(postgresqlTimeoutSeconds) }),
+        { username: postgresqlUsername.trim(), password: postgresqlPassword }
+      );
       return;
     }
     try {
@@ -2225,18 +2345,18 @@
     }
   }
   function mysqlConfigurationComplete() {
-    return mysqlAccessMode === 'agent'
-      ? Boolean(mysqlMCPServerResourceId)
-      : Boolean(
-          mysqlHost.trim() &&
-          mysqlDatabase.trim() &&
-          databaseCredentialComplete(
-            mysqlUsername,
-            mysqlPassword,
-            hasSavedResourceCredential(editingMySQLResourceId),
-            Boolean(editingMySQLResourceId)
-          )
-        );
+	if (mysqlAccessMode === 'agent' && !mysqlMCPResourceId) return false;
+	if (mysqlAccessMode === 'agent' && !mysqlHost.trim()) return true;
+    return Boolean(
+      mysqlHost.trim() &&
+        mysqlDatabase.trim() &&
+        databaseCredentialComplete(
+          mysqlUsername,
+          mysqlPassword,
+          hasSavedResourceCredential(editingMySQLResourceId),
+          Boolean(editingMySQLResourceId)
+        )
+    );
   }
   function resetMySQLDraftTest() {
     mysqlDraftTest = null;
@@ -2244,11 +2364,13 @@
   async function testMySQLDraftConnection() {
     mysqlDraftTest = { busy: true };
     if (mysqlAccessMode === 'agent') {
-      mysqlDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      mysqlDraftTest = await testAgentDraftConnection(
+        'MySQL',
+        mysqlMCPResourceId,
+        'MySQL 连接测试失败',
+        agentTargetConfig(Boolean(mysqlHost.trim()), { host: mysqlHost.trim(), port: Number(mysqlPort), database: mysqlDatabase.trim(), timeout_seconds: Number(mysqlTimeoutSeconds) }),
+        { username: mysqlUsername.trim(), password: mysqlPassword }
+      );
       return;
     }
     try {
@@ -2279,19 +2401,19 @@
     }
   }
   function oracleConfigurationComplete() {
-    return oracleAccessMode === 'agent'
-      ? Boolean(oracleMCPServerResourceId)
-      : Boolean(
-          oracleHost.trim() &&
-          (oracleServiceName.trim() || oracleSID.trim()) &&
-          !(oracleServiceName.trim() && oracleSID.trim()) &&
-          databaseCredentialComplete(
-            oracleUsername,
-            oraclePassword,
-            hasSavedResourceCredential(editingOracleResourceId),
-            Boolean(editingOracleResourceId)
-          )
-        );
+	if (oracleAccessMode === 'agent' && !oracleMCPResourceId) return false;
+	if (oracleAccessMode === 'agent' && !oracleHost.trim()) return true;
+    return Boolean(
+      oracleHost.trim() &&
+        (oracleServiceName.trim() || oracleSID.trim()) &&
+        !(oracleServiceName.trim() && oracleSID.trim()) &&
+        databaseCredentialComplete(
+          oracleUsername,
+          oraclePassword,
+          hasSavedResourceCredential(editingOracleResourceId),
+          Boolean(editingOracleResourceId)
+        )
+    );
   }
   function resetOracleDraftTest() {
     oracleDraftTest = null;
@@ -2299,11 +2421,13 @@
   async function testOracleDraftConnection() {
     oracleDraftTest = { busy: true };
     if (oracleAccessMode === 'agent') {
-      oracleDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      oracleDraftTest = await testAgentDraftConnection(
+        'Oracle',
+        oracleMCPResourceId,
+        'Oracle 连接测试失败',
+        agentTargetConfig(Boolean(oracleHost.trim()), { host: oracleHost.trim(), port: Number(oraclePort), service_name: oracleServiceName.trim(), sid: oracleSID.trim(), tls: oracleTLS, timeout_seconds: Number(oracleTimeoutSeconds) }),
+        { username: oracleUsername.trim(), password: oraclePassword }
+      );
       return;
     }
     try {
@@ -2353,22 +2477,22 @@
       username: oceanBaseUsername,
       password: oceanBasePassword,
       timeoutSeconds: oceanBaseTimeoutSeconds,
-      mcpServerResourceId: oceanBaseMCPServerResourceId
+      mcpServerResourceId: oceanBaseMCPResourceId
     };
   }
   function oceanBaseConfigurationComplete() {
-    return oceanBaseAccessMode === 'agent'
-      ? Boolean(oceanBaseMCPServerResourceId)
-      : Boolean(
-          oceanBaseHost.trim() &&
-          databaseCredentialComplete(
-            oceanBaseUsername,
-            oceanBasePassword,
-            hasSavedResourceCredential(editingOceanBaseResourceId),
-            Boolean(editingOceanBaseResourceId)
-          ) &&
-          (oceanBaseMode !== 'mysql' || oceanBaseDatabase.trim())
-        );
+	if (oceanBaseAccessMode === 'agent' && !oceanBaseMCPResourceId) return false;
+	if (oceanBaseAccessMode === 'agent' && !oceanBaseHost.trim()) return true;
+    return Boolean(
+      oceanBaseHost.trim() &&
+        databaseCredentialComplete(
+          oceanBaseUsername,
+          oceanBasePassword,
+          hasSavedResourceCredential(editingOceanBaseResourceId),
+          Boolean(editingOceanBaseResourceId)
+        ) &&
+        (oceanBaseMode !== 'mysql' || oceanBaseDatabase.trim())
+    );
   }
   function resetOceanBaseDraftTest() {
     oceanBaseDraftTest = null;
@@ -2376,11 +2500,13 @@
   async function testOceanBaseDraftConnection() {
     oceanBaseDraftTest = { busy: true };
     if (oceanBaseAccessMode === 'agent') {
-      oceanBaseDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      oceanBaseDraftTest = await testAgentDraftConnection(
+        'OceanBase',
+        oceanBaseMCPResourceId,
+        'OceanBase 连接测试失败',
+        agentTargetConfig(Boolean(oceanBaseHost.trim()), { host: oceanBaseHost.trim(), port: Number(oceanBasePort), mode: oceanBaseMode, database: oceanBaseDatabase.trim(), service_name: oceanBaseServiceName.trim(), timeout_seconds: Number(oceanBaseTimeoutSeconds) }),
+        { username: oceanBaseUsername.trim(), password: oceanBasePassword }
+      );
       return;
     }
     try {
@@ -2432,29 +2558,40 @@
       username: redisUsername,
       password: redisPassword,
       timeoutSeconds: redisTimeoutSeconds,
-      mcpServerResourceId: redisMCPServerResourceId
+      mcpServerResourceId: redisMCPResourceId
     };
+  }
+  function isRedisCompatibleKind(kind = resourceKind) {
+    return kind === 'Redis' || kind === 'TongRDS';
+  }
+  function redisCompatibleResourceLabel() {
+    return resourceKind === 'TongRDS' ? 'TongRDS' : 'Redis';
   }
   function resetRedisDraftTest() {
     redisDraftTest = null;
   }
   function redisConfigurationComplete() {
-    return redisAccessMode === 'agent'
-      ? Boolean(redisMCPServerResourceId)
-      : Boolean(redisHost.trim());
+	if (redisAccessMode === 'agent' && !redisMCPResourceId) return false;
+	if (redisAccessMode === 'agent' && !redisHost.trim()) return true;
+    return Boolean(
+      redisHost.trim()
+    );
   }
   async function testRedisDraftConnection() {
     redisDraftTest = { busy: true };
     if (redisAccessMode === 'agent') {
-      redisDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      redisDraftTest = await testAgentDraftConnection(
+        resourceKind,
+        redisMCPResourceId,
+        `${redisCompatibleResourceLabel()} 连接测试失败`,
+        agentTargetConfig(Boolean(redisHost.trim()), { host: redisHost.trim(), port: Number(redisPort), database: Number(redisDatabase), timeout_seconds: Number(redisTimeoutSeconds) }),
+        { username: redisUsername.trim(), password: redisPassword }
+      );
       return;
     }
     try {
-      const result = await testDraftRedis({
+      const test = resourceKind === 'TongRDS' ? testDraftTongRDS : testDraftRedis;
+      const result = await test({
         host: redisHost.trim(),
         port: Number(redisPort),
         database: Number(redisDatabase),
@@ -2469,7 +2606,9 @@
         error: result.status === 'succeeded' ? '' : result.message
       };
     } catch (error) {
-      redisDraftTest = { error: describeError(error, 'Redis 连接测试失败') };
+      redisDraftTest = {
+        error: describeError(error, `${redisCompatibleResourceLabel()} 连接测试失败`)
+      };
     }
   }
   function nacosDraft() {
@@ -2483,13 +2622,15 @@
       password: nacosPassword,
       accessToken: nacosAccessToken,
       timeoutSeconds: nacosTimeoutSeconds,
-      mcpServerResourceId: nacosMCPServerResourceId
+      mcpServerResourceId: nacosMCPResourceId
     };
   }
   function nacosConfigurationComplete() {
-    return nacosAccessMode === 'agent'
-      ? Boolean(nacosMCPServerResourceId)
-      : Boolean(nacosHost.trim());
+	if (nacosAccessMode === 'agent' && !nacosMCPResourceId) return false;
+	if (nacosAccessMode === 'agent' && !nacosHost.trim()) return true;
+    return Boolean(
+      nacosHost.trim()
+    );
   }
   function repositoryConfigurationComplete() {
     return resourceAddSubtype === 'Git'
@@ -2628,11 +2769,13 @@
   async function testNacosDraftConnection() {
     nacosDraftTest = { busy: true };
     if (nacosAccessMode === 'agent') {
-      nacosDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      nacosDraftTest = await testAgentDraftConnection(
+        'Nacos',
+        nacosMCPResourceId,
+        'Nacos 连接测试失败',
+        agentTargetConfig(Boolean(nacosHost.trim()), { host: nacosHost.trim(), port: Number(nacosPort), scheme: nacosScheme, context_path: nacosContextPath, timeout_seconds: Number(nacosTimeoutSeconds) }),
+        { username: nacosUsername.trim(), password: nacosPassword, access_token: nacosAccessToken }
+      );
       return;
     }
     try {
@@ -2657,14 +2800,14 @@
     }
   }
   function kafkaConfigurationComplete() {
-    return kafkaAccessMode === 'agent'
-      ? Boolean(kafkaMCPServerResourceId)
-      : Boolean(
-          kafkaBrokers
-            .split(/[\n,]+/)
-            .map((v) => v.trim())
-            .filter(Boolean).length
-        );
+	if (kafkaAccessMode === 'agent' && !kafkaMCPResourceId) return false;
+	if (kafkaAccessMode === 'agent' && !kafkaBrokers.trim()) return true;
+    return Boolean(
+      kafkaBrokers
+          .split(/[\n,]+/)
+          .map((v) => v.trim())
+          .filter(Boolean).length
+    );
   }
   function resetKafkaDraftTest() {
     kafkaDraftTest = null;
@@ -2672,11 +2815,13 @@
   async function testKafkaDraftConnection() {
     kafkaDraftTest = { busy: true };
     if (kafkaAccessMode === 'agent') {
-      kafkaDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      kafkaDraftTest = await testAgentDraftConnection(
+        'Kafka',
+        kafkaMCPResourceId,
+        'Kafka 连接测试失败',
+        agentTargetConfig(Boolean(kafkaBrokers.trim()), { brokers: kafkaBrokers.split(/[\n,]+/).map((value) => value.trim()).filter(Boolean), tls: kafkaTLS, tls_server_name: kafkaTLSServerName.trim(), timeout_seconds: Number(kafkaTimeoutSeconds) }),
+        { username: kafkaUsername.trim(), password: kafkaPassword }
+      );
       return;
     }
     try {
@@ -2702,19 +2847,32 @@
     }
   }
   function elasticsearchConfigurationComplete() {
-    return elasticsearchAccessMode === 'agent'
-      ? Boolean(elasticsearchMCPServerResourceId)
-      : Boolean(elasticsearchURL.trim());
+	if (elasticsearchAccessMode === 'agent' && !elasticsearchMCPResourceId) return false;
+	if (elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim()) return true;
+    return Boolean(
+      elasticsearchURL.trim()
+    );
   }
   function rabbitMQConfigurationComplete() {
-    return rabbitMQAccessMode === 'agent'
-      ? Boolean(rabbitMQMCPServerResourceId)
-      : Boolean(rabbitMQURL.trim());
+	if (rabbitMQAccessMode === 'agent' && !rabbitMQMCPResourceId) return false;
+	if (rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim()) return true;
+    return Boolean(
+      rabbitMQURL.trim()
+    );
+  }
+  function natsConfigurationComplete() {
+	if (natsAccessMode === 'agent' && !natsMCPResourceId) return false;
+	if (natsAccessMode === 'agent' && !natsURL.trim()) return true;
+    return Boolean(
+      natsURL.trim()
+    );
   }
   function minIOConfigurationComplete() {
-    return minIOAccessMode === 'agent'
-      ? Boolean(minIOMCPServerResourceId)
-      : Boolean(minIOEndpoint.trim());
+	if (minIOAccessMode === 'agent' && !minIOMCPResourceId) return false;
+	if (minIOAccessMode === 'agent' && !minIOEndpoint.trim()) return true;
+    return Boolean(
+      minIOEndpoint.trim()
+    );
   }
   function resetElasticsearchDraftTest() {
     elasticsearchDraftTest = null;
@@ -2722,11 +2880,13 @@
   async function testElasticsearchDraftConnection() {
     elasticsearchDraftTest = { busy: true };
     if (elasticsearchAccessMode === 'agent') {
-      elasticsearchDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      elasticsearchDraftTest = await testAgentDraftConnection(
+        'Elasticsearch',
+        elasticsearchMCPResourceId,
+        'Elasticsearch 连接测试失败',
+        agentTargetConfig(Boolean(elasticsearchURL.trim()), { url: elasticsearchURL.trim(), tls_insecure: elasticsearchTLSInsecure, timeout_seconds: Number(elasticsearchTimeoutSeconds) }),
+        { username: elasticsearchUsername.trim(), password: elasticsearchPassword }
+      );
       return;
     }
     try {
@@ -2755,11 +2915,13 @@
   async function testRabbitMQDraftConnection() {
     rabbitMQDraftTest = { busy: true };
     if (rabbitMQAccessMode === 'agent') {
-      rabbitMQDraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      rabbitMQDraftTest = await testAgentDraftConnection(
+        'RabbitMQ',
+        rabbitMQMCPResourceId,
+        'RabbitMQ 连接测试失败',
+        agentTargetConfig(Boolean(rabbitMQURL.trim()), { url: rabbitMQURL.trim(), tls_insecure: rabbitMQTLSInsecure, timeout_seconds: Number(rabbitMQTimeoutSeconds) }),
+        { username: rabbitMQUsername.trim(), password: rabbitMQPassword }
+      );
       return;
     }
     try {
@@ -2782,17 +2944,49 @@
       };
     }
   }
+  function resetNATSDraftTest() {
+    natsDraftTest = null;
+  }
+  async function testNATSDraftConnection() {
+    natsDraftTest = { busy: true };
+    if (natsAccessMode === 'agent') {
+      natsDraftTest = await testAgentDraftConnection(
+        'NATS',
+        natsMCPResourceId,
+        'NATS 连接测试失败',
+        agentTargetConfig(Boolean(natsURL.trim()), { url: natsURL.trim(), monitoring_url: natsMonitoringURL.trim(), tls_insecure: natsTLSInsecure, timeout_seconds: Number(natsTimeoutSeconds) }),
+        { username: natsUsername.trim(), password: natsPassword, token: natsToken }
+      );
+      return;
+    }
+    try {
+      const result = await testDraftNATS({
+        url: natsURL.trim(),
+        monitoring_url: natsMonitoringURL.trim(),
+        username: natsUsername.trim(),
+        password: natsPassword,
+        token: natsToken,
+        tls_insecure: natsTLSInsecure,
+        timeout_seconds: Number(natsTimeoutSeconds)
+      });
+      natsDraftTest = { status: result.status, message: result.message, latency: result.latency_ms, error: result.status === 'succeeded' ? '' : result.message };
+    } catch (error) {
+      natsDraftTest = { error: describeError(error, 'NATS 连接测试失败') };
+    }
+  }
   function resetMinIODraftTest() {
     minIODraftTest = null;
   }
   async function testMinIODraftConnection() {
     minIODraftTest = { busy: true };
     if (minIOAccessMode === 'agent') {
-      minIODraftTest = {
-        status: 'succeeded',
-        message: '由 MCPServer 提供连接',
-        latency: 0
-      };
+      minIODraftTest = await testAgentDraftConnection(
+        'MinIO',
+        minIOMCPResourceId,
+        'MinIO 连接测试失败',
+        agentTargetConfig(Boolean(minIOEndpoint.trim()), { endpoint: minIOEndpoint.trim(), region: minIORegion.trim(), secure: minIOSecure, timeout_seconds: Number(minIOTimeoutSeconds) }),
+        { access_key: minIOAccessKey.trim(), secret_key: minIOSecretKey, session_token: minIOSessionToken }
+      );
       return;
     }
     try {
@@ -2843,7 +3037,7 @@
     );
     elasticsearchUsername = '';
     elasticsearchPassword = '';
-    elasticsearchMCPServerResourceId = resource.agent_ref ?? '';
+    elasticsearchMCPResourceId = resource.agent_ref ?? '';
     resourceAddStep = 1;
     resourceAddMenuOpen = true;
     resourceEditorOpen = false;
@@ -2872,9 +3066,39 @@
     rabbitMQURL = String(resource.config?.url ?? '');
     rabbitMQTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
     rabbitMQTLSInsecure = Boolean(resource.config?.tls_insecure);
-    rabbitMQMCPServerResourceId = resource.agent_ref ?? '';
+    rabbitMQMCPResourceId = resource.agent_ref ?? '';
     rabbitMQUsername = '';
     rabbitMQPassword = '';
+    resourceAddStep = 1;
+    resourceAddMenuOpen = true;
+    resourceEditorOpen = false;
+  }
+  function openNATSWorkflowForEdit(resource: Resource) {
+    onSelectResourceScope(resource.scope_id);
+    selectedScopeId = resource.scope_id;
+    resourceCreateScopeId = resource.scope_id;
+    selectedResourceId = resource.id;
+    resourceKind = 'NATS';
+    resourceAddCategory = 'NATS';
+    resourceAddSubtype = resourceSubtypeFor(resource);
+    editingNATSResourceId = resource.id;
+    editingResourceId = '';
+    editingDockerResourceId = '';
+    editingKubernetesResourceId = '';
+    editingHostResourceId = '';
+    resourceName = resource.name;
+    resourceLabels = Object.entries(resource.labels ?? {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join(', ');
+    natsAccessMode = String(resource.subtype ?? '').toLowerCase() === 'agent' ? 'agent' : 'direct';
+    natsURL = String(resource.config?.url ?? '');
+    natsMonitoringURL = String(resource.config?.monitoring_url ?? '');
+    natsTLSInsecure = Boolean(resource.config?.tls_insecure);
+    natsTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
+    natsMCPResourceId = resource.agent_ref ?? '';
+    natsUsername = '';
+    natsPassword = '';
+    natsToken = '';
     resourceAddStep = 1;
     resourceAddMenuOpen = true;
     resourceEditorOpen = false;
@@ -2904,7 +3128,7 @@
     minIORegion = String(resource.config?.region ?? '');
     minIOSecure = Boolean(resource.config?.secure);
     minIOTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    minIOMCPServerResourceId = resource.agent_ref ?? '';
+    minIOMCPResourceId = resource.agent_ref ?? '';
     minIOAccessKey = '';
     minIOSecretKey = '';
     minIOSessionToken = '';
@@ -2940,7 +3164,7 @@
     kafkaTLSServerName = String(resource.config?.tls_server_name ?? '');
     kafkaUsername = '';
     kafkaPassword = '';
-    kafkaMCPServerResourceId = resource.agent_ref ?? '';
+    kafkaMCPResourceId = resource.agent_ref ?? '';
     resourceAddStep = 1;
     resourceAddMenuOpen = true;
     resourceEditorOpen = false;
@@ -2959,7 +3183,7 @@
     postgresqlDatabase = String(resource.config?.database ?? '');
     postgresqlUsername = '';
     postgresqlPassword = '';
-    postgresqlMCPServerResourceId = resource.agent_ref ?? '';
+    postgresqlMCPResourceId = resource.agent_ref ?? '';
   }
   function openMySQLWorkflowForEdit(resource: Resource) {
     onSelectResourceScope(resource.scope_id);
@@ -2987,7 +3211,7 @@
     mysqlDatabase = String(resource.config?.database ?? '');
     mysqlUsername = '';
     mysqlPassword = '';
-    mysqlMCPServerResourceId = resource.agent_ref ?? '';
+    mysqlMCPResourceId = resource.agent_ref ?? '';
     resourceAddStep = 1;
     resourceAddMenuOpen = true;
     resourceEditorOpen = false;
@@ -3015,8 +3239,8 @@
     selectedScopeId = resource.scope_id;
     resourceCreateScopeId = resource.scope_id;
     selectedResourceId = resource.id;
-    resourceKind = 'Redis';
-    resourceAddCategory = 'Redis';
+    resourceKind = resource.kind;
+    resourceAddCategory = resource.kind;
     resourceAddSubtype = resourceSubtypeFor(resource);
     editingRedisResourceId = resource.id;
     editingResourceId = '';
@@ -3032,7 +3256,7 @@
     redisDatabase = Number(resource.config?.database ?? 0);
     redisUsername = '';
     redisPassword = '';
-    redisMCPServerResourceId = resource.agent_ref ?? '';
+    redisMCPResourceId = resource.agent_ref ?? '';
     resourceAddStep = 1;
     resourceAddMenuOpen = true;
     resourceEditorOpen = false;
@@ -3061,7 +3285,7 @@
     nacosUsername = '';
     nacosPassword = '';
     nacosAccessToken = '';
-    nacosMCPServerResourceId = resource.agent_ref ?? '';
+    nacosMCPResourceId = resource.agent_ref ?? '';
     resourceAddStep = 1;
     resourceAddMenuOpen = true;
     resourceEditorOpen = false;
@@ -3069,8 +3293,8 @@
   function hostConfigurationIssues() {
     const issues: string[] = [];
     if (hostCredentialLoading) issues.push('正在读取 Host 凭据');
-    if (hostAccessMode === 'agent' && !hostMCPServerResourceId)
-      issues.push('关联 MCPServer');
+    if (hostAccessMode === 'agent' && !hostMCPResourceId)
+      issues.push('关联 MCP');
     if (hostAccessMode === 'agent' && !hostConnectionOverride) return issues;
     if (hostHost.trim() && !hostUsername.trim()) issues.push('SSH 用户');
     if (
@@ -3104,9 +3328,9 @@
   async function saveHostCredential(existing: Resource) {
     return hostSecret(hostCredentialForSave(hostDraft()));
   }
-  function hostMCPServerName() {
+  function hostMCPName() {
     return (
-      resources.find((resource) => resource.id === hostMCPServerResourceId)
+      resources.find((resource) => resource.id === hostMCPResourceId)
         ?.name ?? ''
     );
   }
@@ -3121,25 +3345,15 @@
         throw new Error(
           `请检查：${hostConfigurationIssues().join('、') || 'Host 配置'}。`
         );
-      if (hostAccessMode === 'agent' && !hostConnectionOverride) {
-        const server = resources.find(
-          (resource) => resource.id === hostMCPServerResourceId
+      if (hostAccessMode === 'agent') {
+		const draft = hostDraft();
+        hostDraftTest = await testAgentDraftConnection(
+          'Host',
+          hostMCPResourceId,
+          'Host 连接测试失败',
+		  hostConfigForSave(draft),
+		  hostCredentialForSave(draft)
         );
-        if (!server) throw new Error('未找到关联的 MCPServer。');
-        const snapshot = await api.discoverMCP(server.id);
-        hostDraftTest = {
-          status: snapshot.status,
-          message:
-            snapshot.error_message ||
-            (snapshot.status === 'succeeded'
-              ? `MCPServer 连接正常，发现 ${snapshot.tools?.length ?? 0} 个工具`
-              : 'MCPServer 连接失败'),
-          latency: snapshot.latency_ms,
-          error:
-            snapshot.status === 'succeeded'
-              ? ''
-              : snapshot.error_message || 'MCPServer 连接失败'
-        };
         return;
       }
       const credential = hostCredentialForSave(hostDraft());
@@ -3168,17 +3382,17 @@
   }
   function kubernetesConfigurationIssues() {
     if (kubernetesCredentialLoading) return ['正在读取 Kubernetes 凭据'];
-    if (kubernetesIsAgent() && !kubernetesMCPServerResourceId.trim())
-      return ['关联 MCPServer'];
+    if (kubernetesIsAgent() && !kubernetesMCPResourceId.trim())
+      return ['关联 MCP'];
     if (
       kubernetesIsAgent() &&
-      !kubernetesMCPServers.some(
+      !kubernetesMCPs.some(
         (server) =>
-          server.id === kubernetesMCPServerResourceId &&
-          server.kind === 'MCPServer'
+          server.id === kubernetesMCPResourceId &&
+          server.kind === 'MCP'
       )
     )
-      return ['活动的 MCPServer'];
+      return ['活动的 MCP'];
     if (kubernetesIsAgent() && !kubernetesConnectionOverride) return [];
     if (
       kubernetesConnectionMode === 'kubeconfig' &&
@@ -3213,25 +3427,14 @@
       if (!kubernetesConfigurationComplete()) {
         throw new Error('请检查 Kubernetes 配置。');
       }
-      if (draft.isAgent && !draft.connectionOverride) {
-        const server = resources.find(
-          (resource) => resource.id === kubernetesMCPServerResourceId
+      if (draft.isAgent) {
+        kubernetesDraftTest = await testAgentDraftConnection(
+          'Kubernetes',
+          kubernetesMCPResourceId,
+          'Kubernetes 连接测试失败',
+		  kubernetesConfigForSave(draft),
+		  kubernetesCredentialForSave(draft)
         );
-        if (!server) throw new Error('未找到关联的 MCPServer。');
-        const snapshot = await api.discoverMCP(server.id);
-        kubernetesDraftTest = {
-          status: snapshot.status,
-          message:
-            snapshot.error_message ||
-            (snapshot.status === 'succeeded'
-              ? `MCPServer 连接正常，发现 ${snapshot.tools?.length ?? 0} 个工具`
-              : 'MCPServer 连接失败'),
-          latency: snapshot.latency_ms,
-          error:
-            snapshot.status === 'succeeded'
-              ? ''
-              : snapshot.error_message || 'MCPServer 连接失败'
-        };
         return;
       }
       const result = await api.testDraftKubernetes({
@@ -3263,9 +3466,9 @@
     if (!dockerConnectionConfigurationValid(dockerDraft())) return false;
     if (dockerAccessMode === 'agent' && !dockerAgentConnectionOverride) {
       const server = resources.find(
-        (resource) => resource.id === dockerMCPServerResourceId
+        (resource) => resource.id === dockerMCPResourceId
       );
-      return Boolean(server && server.kind === 'MCPServer');
+      return Boolean(server && server.kind === 'MCP');
     }
     return true;
   }
@@ -3274,15 +3477,15 @@
     const issues: string[] = [];
     if (dockerCredentialLoading) issues.push('正在读取 TLS 凭据');
     if (dockerAccessMode === 'agent' && !dockerAgentConnectionOverride) {
-      if (!dockerMCPServerResourceId) issues.push('关联 MCPServer');
+      if (!dockerMCPResourceId) issues.push('关联 MCP');
       else if (
-        !dockerMCPServers.some(
+        !dockerMCPs.some(
           (server) =>
-            server.id === dockerMCPServerResourceId &&
-            server.kind === 'MCPServer'
+            server.id === dockerMCPResourceId &&
+            server.kind === 'MCP'
         )
       )
-        issues.push('活动的 MCPServer');
+        issues.push('活动的 MCP');
       return issues;
     }
     if (!dockerHost.trim() || !dockerHostValidForDraft())
@@ -3321,15 +3524,15 @@
       dockerKeyBase64 = '';
       dockerSkipTLSVerify = false;
     } else {
-      dockerMCPServerResourceId = '';
+      dockerMCPResourceId = '';
     }
     dockerConfigurationAttempted = false;
     dockerDraftTest = null;
   }
 
-  function dockerMCPServerName() {
+  function dockerMCPName() {
     return (
-      resources.find((resource) => resource.id === dockerMCPServerResourceId)
+      resources.find((resource) => resource.id === dockerMCPResourceId)
         ?.name ?? ''
     );
   }
@@ -3349,26 +3552,15 @@
           `请检查：${dockerConfigurationIssues().join('、') || 'Docker 配置'}。`
         );
       }
-      if (dockerAccessMode === 'agent' && !dockerAgentConnectionOverride) {
-        const server = resources.find(
-          (resource) => resource.id === dockerMCPServerResourceId
+      if (dockerAccessMode === 'agent') {
+		const draft = dockerDraft();
+        dockerDraftTest = await testAgentDraftConnection(
+          'Docker',
+          dockerMCPResourceId,
+          'Docker 连接测试失败',
+		  dockerConfigForSave(draft),
+		  dockerCredentialForSave(draft)
         );
-        if (!server) throw new Error('未找到关联的 MCPServer。');
-        const snapshot = await api.discoverMCP(server.id);
-        dockerDraftTest = {
-          status: snapshot.status,
-          message:
-            snapshot.error_message ||
-            (snapshot.status === 'succeeded'
-              ? `MCPServer 连接正常，发现 ${snapshot.tools?.length ?? 0} 个工具`
-              : 'MCPServer 连接失败'),
-          latency: snapshot.latency_ms,
-          toolCount: snapshot.tools?.length ?? 0,
-          error:
-            snapshot.status === 'succeeded'
-              ? ''
-              : snapshot.error_message || 'MCPServer 连接失败'
-        };
         return;
       }
       const credential = dockerCredentialForSave(dockerDraft());
@@ -3464,6 +3656,13 @@
     autoSummaryTestKey = '';
     resourceAddStep = 3;
   }
+  function continueNATSAdd() {
+    natsConfigurationAttempted = true;
+    if (!natsConfigurationComplete()) return;
+    natsConfigurationAttempted = false;
+    autoSummaryTestKey = '';
+    resourceAddStep = 3;
+  }
   function continueMinIOAdd() {
     minIOConfigurationAttempted = true;
     if (!minIOConfigurationComplete()) return;
@@ -3481,7 +3680,7 @@
 
   async function updateSelectedResource() {
     if (!selectedResource) return;
-    if (selectedResource.kind === 'MCPServer') {
+    if (selectedResource.kind === 'MCP') {
       await updateMCPFromWorkflow();
       return;
     }
@@ -3526,7 +3725,7 @@
   }
 
   async function createResource() {
-    if (resourceKind === 'MCPServer') {
+    if (resourceKind === 'MCP') {
       await createSpecialResource();
       return;
     }
@@ -3558,7 +3757,7 @@
       await runResourceAction(saveOceanBaseWorkflow);
       return;
     }
-    if (resourceKind === 'Redis') {
+    if (isRedisCompatibleKind()) {
       await runResourceAction(saveRedisWorkflow);
       return;
     }
@@ -3653,7 +3852,7 @@
         scope_id: resourceCreateScopeId,
         kind: 'Kubernetes',
         subtype: draft.isAgent ? 'Agent' : 'Direct',
-        agent_ref: draft.isAgent ? kubernetesMCPServerResourceId : undefined,
+        agent_ref: draft.isAgent ? kubernetesMCPResourceId : undefined,
         name: resourceName.trim(),
         labels: parseLabels(resourceLabels),
         config: kubernetesConfigForSave(draft),
@@ -3783,15 +3982,15 @@
   async function createSpecialResource() {
     await runResourceAction(async () => {
       const returnToConnection =
-        resourceKind === 'MCPServer' && mcpServerReturnContext !== null;
+        resourceKind === 'MCP' && mcpServerReturnContext !== null;
       if (!resourceAddCategory || !resourceAddSubtype || !resourceName.trim()) {
         throw new Error('请先完成基础配置中的资源类型、资源子类型和资源名称。');
       }
-      if (resourceKind === 'MCPServer' && !mcpConfigurationValid()) {
+      if (resourceKind === 'MCP' && !mcpConfigurationValid()) {
         throw new Error('请填写有效的 MCP Server 地址和配置。');
       }
       const config =
-        resourceKind === 'MCPServer'
+        resourceKind === 'MCP'
           ? mcpConfigForSave()
           : buildSchemaConfig(
               createSchema,
@@ -3799,12 +3998,12 @@
               resourceConfig
             );
       if (
-        resourceKind !== 'MCPServer' &&
+        resourceKind !== 'MCP' &&
         resourceSupportsEndpointTimeout(resourceKind)
       )
         config.timeout_seconds = genericTimeoutSeconds;
       const credentialDraft =
-        resourceKind === 'MCPServer'
+        resourceKind === 'MCP'
           ? await createMCPCredential()
           : await createResourceCredential(
               createSchema,
@@ -3826,8 +4025,8 @@
       if (returnToConnection) {
         await loadMCPSnapshots(created.id);
         await loadResourceDetails(created.id);
-        restoreMCPServerReturnContext(created.id);
-        onNotice(`MCPServer“${created.name}”已创建，已返回原资源配置`);
+        restoreMCPReturnContext(created.id);
+        onNotice(`MCP“${created.name}”已创建，已返回原资源配置`);
         return;
       }
       resourceName = '';
@@ -3857,7 +4056,7 @@
       const updated = await updateWorkflowResourceRecord(server.id, {
         name: resourceName.trim(),
         subtype: resourceSubtypeFor({
-          kind: 'MCPServer',
+          kind: 'MCP',
           subtype: resourceAddSubtype,
           config
         }),
@@ -3872,7 +4071,7 @@
       editingResourceId = '';
       resourceAddMenuOpen = false;
       resourceAddStep = 1;
-      onNotice(`MCPServer“${updated.name}”已更新`);
+      onNotice(`MCP“${updated.name}”已更新`);
       await loadResourceDetails(updated.id);
     });
   }
@@ -3932,7 +4131,7 @@
       const updated = await updateWorkflowResourceRecord(resource.id, {
         name: resourceName.trim(),
         subtype: draft.isAgent ? 'Agent' : 'Direct',
-        agent_ref: draft.isAgent ? kubernetesMCPServerResourceId : null,
+        agent_ref: draft.isAgent ? kubernetesMCPResourceId : null,
         labels: parseLabels(resourceLabels),
         config: kubernetesConfigForSave(draft),
         credential: credentialDraft
@@ -3996,34 +4195,23 @@
       (r) => r.id === editingPostgreSQLResourceId
     );
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      postgresqlAccessMode === 'direct' &&
-      postgresqlUsername.trim() &&
-      postgresqlPassword
-    ) {
+    if (postgresqlUsername.trim() && postgresqlPassword) {
       const secret = JSON.stringify({
         username: postgresqlUsername.trim(),
         password: postgresqlPassword
       });
       credentialDraft = stageCredential('PostgreSQL 数据库凭据', secret);
     }
-    if (postgresqlAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: postgresqlAccessMode === 'agent' ? 'Agent' : 'Direct',
       agent_ref:
-        postgresqlAccessMode === 'agent' ? postgresqlMCPServerResourceId : null,
+        postgresqlAccessMode === 'agent' ? postgresqlMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        postgresqlAccessMode === 'agent'
-          ? {}
-          : {
-              host: postgresqlHost.trim(),
-              port: Number(postgresqlPort),
-              database: postgresqlDatabase.trim(),
-              timeout_seconds: Number(postgresqlTimeoutSeconds)
-            }
+      config: postgresqlAccessMode === 'agent' && !postgresqlHost.trim() ? {} : {
+        host: postgresqlHost.trim(), port: Number(postgresqlPort), database: postgresqlDatabase.trim(), timeout_seconds: Number(postgresqlTimeoutSeconds)
+      }
     };
     if (!existing) {
       const created = await createResourceRecord({
@@ -4056,36 +4244,23 @@
     }
     const existing = resources.find((r) => r.id === editingOracleResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      oracleAccessMode === 'direct' &&
-      oracleUsername.trim() &&
-      oraclePassword
-    ) {
+    if (oracleUsername.trim() && oraclePassword) {
       const secret = JSON.stringify({
         username: oracleUsername.trim(),
         password: oraclePassword
       });
       credentialDraft = stageCredential('Oracle 数据库凭据', secret);
     }
-    if (oracleAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: oracleAccessMode === 'agent' ? 'Agent' : 'Direct',
       agent_ref:
-        oracleAccessMode === 'agent' ? oracleMCPServerResourceId : null,
+        oracleAccessMode === 'agent' ? oracleMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        oracleAccessMode === 'agent'
-          ? {}
-          : {
-              host: oracleHost.trim(),
-              port: Number(oraclePort),
-              service_name: oracleServiceName.trim(),
-              sid: oracleSID.trim(),
-              tls: oracleTLS,
-              timeout_seconds: Number(oracleTimeoutSeconds)
-            }
+      config: oracleAccessMode === 'agent' && !oracleHost.trim() ? {} : {
+        host: oracleHost.trim(), port: Number(oraclePort), service_name: oracleServiceName.trim(), sid: oracleSID.trim(), tls: oracleTLS, timeout_seconds: Number(oracleTimeoutSeconds)
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4118,11 +4293,7 @@
     }
     const existing = resources.find((r) => r.id === editingOceanBaseResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      oceanBaseAccessMode === 'direct' &&
-      oceanBaseUsername.trim() &&
-      oceanBasePassword
-    ) {
+    if (oceanBaseUsername.trim() && oceanBasePassword) {
       credentialDraft = stageCredential(
         'OceanBase 数据库凭据',
         JSON.stringify({
@@ -4131,25 +4302,16 @@
         })
       );
     }
-    if (oceanBaseAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: oceanBaseAccessMode === 'agent' ? 'Agent' : 'Direct',
       agent_ref:
-        oceanBaseAccessMode === 'agent' ? oceanBaseMCPServerResourceId : null,
+        oceanBaseAccessMode === 'agent' ? oceanBaseMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        oceanBaseAccessMode === 'agent'
-          ? {}
-          : {
-              host: oceanBaseHost.trim(),
-              port: Number(oceanBasePort),
-              mode: oceanBaseMode,
-              database: oceanBaseDatabase.trim(),
-              service_name: oceanBaseServiceName.trim(),
-              timeout_seconds: Number(oceanBaseTimeoutSeconds)
-            }
+      config: oceanBaseAccessMode === 'agent' && !oceanBaseHost.trim() ? {} : {
+        host: oceanBaseHost.trim(), port: Number(oceanBasePort), mode: oceanBaseMode, database: oceanBaseDatabase.trim(), service_name: oceanBaseServiceName.trim(), timeout_seconds: Number(oceanBaseTimeoutSeconds)
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4182,29 +4344,22 @@
     }
     const existing = resources.find((r) => r.id === editingMySQLResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (mysqlAccessMode === 'direct' && mysqlUsername.trim() && mysqlPassword) {
+    if (mysqlUsername.trim() && mysqlPassword) {
       const secret = JSON.stringify({
         username: mysqlUsername.trim(),
         password: mysqlPassword
       });
       credentialDraft = stageCredential('MySQL 数据库凭据', secret);
     }
-    if (mysqlAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: mysqlAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: mysqlAccessMode === 'agent' ? mysqlMCPServerResourceId : null,
+      agent_ref: mysqlAccessMode === 'agent' ? mysqlMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        mysqlAccessMode === 'agent'
-          ? {}
-          : {
-              host: mysqlHost.trim(),
-              port: Number(mysqlPort),
-              database: mysqlDatabase.trim(),
-              timeout_seconds: Number(mysqlTimeoutSeconds)
-            }
+      config: mysqlAccessMode === 'agent' && !mysqlHost.trim() ? {} : {
+        host: mysqlHost.trim(), port: Number(mysqlPort), database: mysqlDatabase.trim(), timeout_seconds: Number(mysqlTimeoutSeconds)
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4237,17 +4392,13 @@
     }
     const existing = resources.find((r) => r.id === editingKafkaResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      kafkaAccessMode === 'direct' &&
-      (kafkaUsername.trim() || kafkaPassword)
-    ) {
+    if (kafkaUsername.trim() || kafkaPassword) {
       const secret = JSON.stringify({
         username: kafkaUsername.trim(),
         password: kafkaPassword
       });
       credentialDraft = stageCredential('Kafka 凭据', secret);
     }
-    if (kafkaAccessMode === 'agent') credentialDraft = null;
     const brokers = kafkaBrokers
       .split(/[\n,]+/)
       .map((v) => v.trim())
@@ -4255,18 +4406,12 @@
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: kafkaAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: kafkaAccessMode === 'agent' ? kafkaMCPServerResourceId : null,
+      agent_ref: kafkaAccessMode === 'agent' ? kafkaMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        kafkaAccessMode === 'agent'
-          ? {}
-          : {
-              brokers,
-              tls: kafkaTLS,
-              tls_server_name: kafkaTLSServerName.trim(),
-              timeout_seconds: Number(kafkaTimeoutSeconds)
-            }
+      config: kafkaAccessMode === 'agent' && brokers.length === 0 ? {} : {
+        brokers, tls: kafkaTLS, tls_server_name: kafkaTLSServerName.trim(), timeout_seconds: Number(kafkaTimeoutSeconds)
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4301,34 +4446,25 @@
       (r) => r.id === editingElasticsearchResourceId
     );
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      elasticsearchAccessMode === 'direct' &&
-      (elasticsearchUsername.trim() || elasticsearchPassword)
-    ) {
+    if (elasticsearchUsername.trim() || elasticsearchPassword) {
       const secret = JSON.stringify({
         username: elasticsearchUsername.trim(),
         password: elasticsearchPassword
       });
       credentialDraft = stageCredential('Elasticsearch API 凭据', secret);
     }
-    if (elasticsearchAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: elasticsearchAccessMode === 'agent' ? 'Agent' : 'Direct',
       agent_ref:
         elasticsearchAccessMode === 'agent'
-          ? elasticsearchMCPServerResourceId
+          ? elasticsearchMCPResourceId
           : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        elasticsearchAccessMode === 'agent'
-          ? {}
-          : {
-              url: elasticsearchURL.trim(),
-              tls_insecure: elasticsearchTLSInsecure,
-              timeout_seconds: Number(elasticsearchTimeoutSeconds)
-            }
+      config: elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim() ? {} : {
+        url: elasticsearchURL.trim(), tls_insecure: elasticsearchTLSInsecure, timeout_seconds: Number(elasticsearchTimeoutSeconds)
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4361,32 +4497,23 @@
     }
     const existing = resources.find((r) => r.id === editingRabbitMQResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      rabbitMQAccessMode === 'direct' &&
-      (rabbitMQUsername.trim() || rabbitMQPassword)
-    ) {
+    if (rabbitMQUsername.trim() || rabbitMQPassword) {
       const secret = JSON.stringify({
         username: rabbitMQUsername.trim(),
         password: rabbitMQPassword
       });
       credentialDraft = stageCredential('RabbitMQ Management API 凭据', secret);
     }
-    if (rabbitMQAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: rabbitMQAccessMode === 'agent' ? 'Agent' : 'Direct',
       agent_ref:
-        rabbitMQAccessMode === 'agent' ? rabbitMQMCPServerResourceId : null,
+        rabbitMQAccessMode === 'agent' ? rabbitMQMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        rabbitMQAccessMode === 'agent'
-          ? {}
-          : {
-              url: rabbitMQURL.trim(),
-              timeout_seconds: Number(rabbitMQTimeoutSeconds),
-              tls_insecure: rabbitMQTLSInsecure
-            }
+      config: rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim() ? {} : {
+        url: rabbitMQURL.trim(), timeout_seconds: Number(rabbitMQTimeoutSeconds), tls_insecure: rabbitMQTLSInsecure
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4412,6 +4539,41 @@
     editingRabbitMQResourceId = '';
     resourceAddStep = 1;
   }
+  async function saveNATSWorkflow() {
+    if (!natsConfigurationComplete()) {
+      natsConfigurationAttempted = true;
+      throw new Error('请检查 NATS 配置。');
+    }
+    const existing = resources.find((resource) => resource.id === editingNATSResourceId);
+    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
+    if (natsUsername.trim() || natsPassword || natsToken) {
+      credentialDraft = stageCredential('NATS 凭据', JSON.stringify({ username: natsUsername.trim(), password: natsPassword, token: natsToken }));
+    }
+    const body: Record<string, unknown> = {
+      name: resourceName.trim(),
+      subtype: natsAccessMode === 'agent' ? 'Agent' : 'Direct',
+      agent_ref: natsAccessMode === 'agent' ? natsMCPResourceId : null,
+      labels: parseLabels(resourceLabels),
+      credential: credentialDraft,
+      config: natsAccessMode === 'agent' && !natsURL.trim() ? {} : {
+        url: natsURL.trim(), monitoring_url: natsMonitoringURL.trim(), tls_insecure: natsTLSInsecure, timeout_seconds: Number(natsTimeoutSeconds)
+      }
+    };
+    if (!existing) {
+      const created = await createResourceRecord({ scope_id: selectedScopeId, kind: 'NATS', subtype: body.subtype as string, agent_ref: body.agent_ref as string | null, credential: credentialDraft, name: body.name as string, labels: body.labels as Record<string, string>, config: body.config as Record<string, unknown> });
+      resources = [created, ...resources];
+      selectedResourceId = created.id;
+      onNotice(`NATS 资源“${created.name}”已创建`);
+    } else {
+      const updated = await updateWorkflowResourceRecord(existing.id, body);
+      resources = resources.map((resource) => (resource.id === updated.id ? updated : resource));
+      selectedResourceId = updated.id;
+      onNotice(`NATS 资源“${updated.name}”已更新`);
+    }
+    resourceAddMenuOpen = false;
+    editingNATSResourceId = '';
+    resourceAddStep = 1;
+  }
   async function saveMinIOWorkflow() {
     if (!minIOConfigurationComplete()) {
       minIOConfigurationAttempted = true;
@@ -4419,10 +4581,7 @@
     }
     const existing = resources.find((r) => r.id === editingMinIOResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      minIOAccessMode === 'direct' &&
-      (minIOAccessKey.trim() || minIOSecretKey || minIOSessionToken)
-    ) {
+    if (minIOAccessKey.trim() || minIOSecretKey || minIOSessionToken) {
       const secret = JSON.stringify({
         access_key: minIOAccessKey.trim(),
         secret_key: minIOSecretKey,
@@ -4430,22 +4589,15 @@
       });
       credentialDraft = stageCredential('MinIO S3 凭据', secret);
     }
-    if (minIOAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: minIOAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: minIOAccessMode === 'agent' ? minIOMCPServerResourceId : null,
+      agent_ref: minIOAccessMode === 'agent' ? minIOMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        minIOAccessMode === 'agent'
-          ? {}
-          : {
-              endpoint: minIOEndpoint.trim(),
-              region: minIORegion.trim(),
-              secure: minIOSecure,
-              timeout_seconds: Number(minIOTimeoutSeconds)
-            }
+      config: minIOAccessMode === 'agent' && !minIOEndpoint.trim() ? {} : {
+        endpoint: minIOEndpoint.trim(), region: minIORegion.trim(), secure: minIOSecure, timeout_seconds: Number(minIOTimeoutSeconds)
+      }
     };
     if (!existing) {
       const created = await createResourceRecord({
@@ -4474,38 +4626,34 @@
   async function saveRedisWorkflow() {
     if (!redisConfigurationComplete()) {
       redisConfigurationAttempted = true;
-      throw new Error('请检查 Redis 配置。');
+      throw new Error(`请检查 ${redisCompatibleResourceLabel()} 配置。`);
     }
     const existing = resources.find((r) => r.id === editingRedisResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (redisAccessMode === 'direct' && redisPassword.trim()) {
+    if (redisPassword.trim()) {
       const secret = JSON.stringify({
         username: redisUsername.trim(),
         password: redisPassword
       });
-      credentialDraft = stageCredential('Redis 数据库凭据', secret);
+      credentialDraft = stageCredential(
+        `${redisCompatibleResourceLabel()} 数据库凭据`,
+        secret
+      );
     }
-    if (redisAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: redisAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: redisAccessMode === 'agent' ? redisMCPServerResourceId : null,
+      agent_ref: redisAccessMode === 'agent' ? redisMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        redisAccessMode === 'agent'
-          ? {}
-          : {
-              host: redisHost.trim(),
-              port: Number(redisPort),
-              database: Number(redisDatabase),
-              timeout_seconds: Number(redisTimeoutSeconds)
-            }
+      config: redisAccessMode === 'agent' && !redisHost.trim() ? {} : {
+        host: redisHost.trim(), port: Number(redisPort), database: Number(redisDatabase), timeout_seconds: Number(redisTimeoutSeconds)
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
         scope_id: selectedScopeId,
-        kind: 'Redis',
+        kind: resourceKind,
         subtype: body.subtype as string,
         agent_ref: body.agent_ref as string | null,
         credential: credentialDraft,
@@ -4515,12 +4663,12 @@
       });
       resources = [c, ...resources];
       selectedResourceId = c.id;
-      onNotice(`Redis 资源“${c.name}”已创建`);
+      onNotice(`${redisCompatibleResourceLabel()} 资源“${c.name}”已创建`);
     } else {
       const u = await updateWorkflowResourceRecord(existing.id, body);
       resources = resources.map((r) => (r.id === u.id ? u : r));
       selectedResourceId = u.id;
-      onNotice(`Redis 资源“${u.name}”已更新`);
+      onNotice(`${redisCompatibleResourceLabel()} 资源“${u.name}”已更新`);
     }
     resourceAddMenuOpen = false;
     editingRedisResourceId = '';
@@ -4533,10 +4681,7 @@
     }
     const existing = resources.find((r) => r.id === editingNacosResourceId);
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (
-      nacosAccessMode === 'direct' &&
-      (nacosUsername.trim() || nacosPassword || nacosAccessToken)
-    ) {
+    if (nacosUsername.trim() || nacosPassword || nacosAccessToken) {
       const secret = JSON.stringify({
         username: nacosUsername.trim(),
         password: nacosPassword,
@@ -4544,23 +4689,15 @@
       });
       credentialDraft = stageCredential('Nacos API 凭据', secret);
     }
-    if (nacosAccessMode === 'agent') credentialDraft = null;
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: nacosAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: nacosAccessMode === 'agent' ? nacosMCPServerResourceId : null,
+      agent_ref: nacosAccessMode === 'agent' ? nacosMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config:
-        nacosAccessMode === 'agent'
-          ? {}
-          : {
-              host: nacosHost.trim(),
-              port: Number(nacosPort),
-              scheme: nacosScheme,
-              context_path: nacosContextPath,
-              timeout_seconds: Number(nacosTimeoutSeconds)
-            }
+      config: nacosAccessMode === 'agent' && !nacosHost.trim() ? {} : {
+        host: nacosHost.trim(), port: Number(nacosPort), scheme: nacosScheme, context_path: nacosContextPath, timeout_seconds: Number(nacosTimeoutSeconds)
+      }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -5310,6 +5447,7 @@
           editingKafka={Boolean(editingKafkaResourceId)}
           editingElasticsearch={Boolean(editingElasticsearchResourceId)}
           editingRabbitMQ={Boolean(editingRabbitMQResourceId)}
+          editingNATS={Boolean(editingNATSResourceId)}
           editingMinIO={Boolean(editingMinIOResourceId)}
           editingRepository={Boolean(editingRepositoryResourceId)}
           basicConfigurationComplete={resourceBasicConfigurationComplete()}
@@ -5326,6 +5464,7 @@
           kafkaConfigurationComplete={kafkaConfigurationComplete()}
           elasticsearchConfigurationComplete={elasticsearchConfigurationComplete()}
           rabbitMQConfigurationComplete={rabbitMQConfigurationComplete()}
+          natsConfigurationComplete={natsConfigurationComplete()}
           minIOConfigurationComplete={minIOConfigurationComplete()}
           repositoryConfigurationComplete={repositoryConfigurationComplete()}
           {busy}
@@ -5370,6 +5509,7 @@
           onContinueKafka={continueKafkaAdd}
           onContinueElasticsearch={continueElasticsearchAdd}
           onContinueRabbitMQ={continueRabbitMQAdd}
+          onContinueNATS={continueNATSAdd}
           onContinueMinIO={continueMinIOAdd}
           onContinueRepository={() => void continueRepositoryWorkflow()}
           onSubmitMcp={() =>
@@ -5400,6 +5540,7 @@
           onSubmitElasticsearch={() =>
             void runResourceAction(saveElasticsearchWorkflow)}
           onSubmitRabbitMQ={() => void runResourceAction(saveRabbitMQWorkflow)}
+          onSubmitNATS={() => void runResourceAction(saveNATSWorkflow)}
           onSubmitMinIO={() => void runResourceAction(saveMinIOWorkflow)}
           onSubmitRepository={() =>
             void runResourceAction(saveRepositoryWorkflow)}
@@ -5452,7 +5593,7 @@
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
-                if (resourceKind === 'Redis')
+                if (isRedisCompatibleKind())
                   redisAccessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
@@ -5485,7 +5626,7 @@
               }}
               onSelectScope={(scopeId) => (resourceCreateScopeId = scopeId)}
             />
-          {:else if resourceKind === 'MCPServer' && resourceAddStep === 2}
+          {:else if resourceKind === 'MCP' && resourceAddStep === 2}
             <form
               id="resource-create-form"
               class="stack-form resource-create-form"
@@ -5506,7 +5647,7 @@
                 headersError={mcpHeadersError()}
               />
             </form>
-          {:else if resourceKind === 'MCPServer' && resourceAddStep === 3}
+          {:else if resourceKind === 'MCP' && resourceAddStep === 3}
             <McpReviewStep
               transport={mcpTransport}
               url={mcpURL}
@@ -5532,14 +5673,14 @@
               bind:keyBase64={dockerKeyBase64}
               bind:skipTLSVerify={dockerSkipTLSVerify}
               bind:connectionOverride={dockerAgentConnectionOverride}
-              bind:mcpServerResourceId={dockerMCPServerResourceId}
-              mcpServers={dockerMCPServers}
-              allowAddMCPServer={!editingDockerResourceId}
+              bind:mcpServerResourceId={dockerMCPResourceId}
+              mcpServers={dockerMCPs}
+              allowAddMCP={!editingDockerResourceId}
               configurationAttempted={dockerConfigurationAttempted}
               credentialLoading={dockerCredentialLoading}
               credentialConfigured={Boolean(resources.find((item) => item.id === editingDockerResourceId)?.credential_configured)}
               onConfigurationChange={resetDockerDraftTest}
-              onAddMCPServer={openMCPServerWorkflowFromConnection}
+              onAddMCP={openMCPWorkflowFromConnection}
             />
           {:else if resourceKind === 'Docker' && resourceAddStep === 3}
             <DockerReviewStep
@@ -5547,7 +5688,7 @@
               connectionOverride={dockerAgentConnectionOverride}
               host={dockerHost}
               skipTLSVerify={dockerSkipTLSVerify}
-              mcpServerName={dockerMCPServerName()}
+              mcpServerName={dockerMCPName()}
               credentialConfigured={Boolean(
                 dockerCABase64.trim() ||
                 dockerCertBase64.trim() ||
@@ -5578,14 +5719,14 @@
               bind:keyBase64={kubernetesKeyBase64}
               bind:kubeconfig={kubernetesKubeconfig}
               bind:skipTLSVerify={kubernetesSkipTLSVerify}
-              bind:mcpServerResourceId={kubernetesMCPServerResourceId}
-              mcpServers={kubernetesMCPServers}
-              allowAddMCPServer={!editingKubernetesResourceId}
+              bind:mcpServerResourceId={kubernetesMCPResourceId}
+              mcpServers={kubernetesMCPs}
+              allowAddMCP={!editingKubernetesResourceId}
               configurationAttempted={kubernetesConfigurationAttempted}
               credentialLoading={kubernetesCredentialLoading}
               credentialConfigured={Boolean(resources.find((item) => item.id === editingKubernetesResourceId)?.credential_configured)}
               onConfigurationChange={() => (kubernetesDraftTest = null)}
-              onAddMCPServer={openMCPServerWorkflowFromConnection}
+              onAddMCP={openMCPWorkflowFromConnection}
             />
           {:else if resourceKind === 'Kubernetes' && resourceAddStep === 3}
             <KubernetesReviewStep
@@ -5595,7 +5736,7 @@
               connectionMode={kubernetesConnectionMode}
               server={kubernetesServer}
               mcpServerName={resources.find(
-                (r) => r.id === kubernetesMCPServerResourceId
+                (r) => r.id === kubernetesMCPResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
                 kubernetesKubeconfig.trim() ||
@@ -5628,15 +5769,15 @@
               bind:passphrase={hostPassphrase}
               bind:knownHosts={hostKnownHosts}
               bind:timeoutSeconds={hostTimeoutSeconds}
-              bind:mcpServerResourceId={hostMCPServerResourceId}
+              bind:mcpServerResourceId={hostMCPResourceId}
               bind:connectionOverride={hostConnectionOverride}
-              mcpServers={dockerMCPServers}
-              allowAddMCPServer={!editingHostResourceId}
+              mcpServers={dockerMCPs}
+              allowAddMCP={!editingHostResourceId}
               configurationAttempted={hostConfigurationAttempted}
               credentialLoading={hostCredentialLoading}
               credentialConfigured={Boolean(resources.find((item) => item.id === editingHostResourceId)?.credential_configured)}
               onConfigurationChange={resetHostDraftTest}
-              onAddMCPServer={openMCPServerWorkflowFromConnection}
+              onAddMCP={openMCPWorkflowFromConnection}
             />
           {:else if resourceKind === 'Host' && resourceAddStep === 3}
             <HostReviewStep
@@ -5650,7 +5791,7 @@
                 hostPrivateKey.trim() ||
                 hostKnownHosts.trim()
               )}
-              mcpServerName={hostMCPServerName()}
+              mcpServerName={hostMCPName()}
               scopeSummary={activeScopeSummary()}
               labelsConfigured={Boolean(resourceLabels.trim())}
               testBusy={hostDraftTestBusy}
@@ -5672,8 +5813,8 @@
               bind:username={postgresqlUsername}
               bind:password={postgresqlPassword}
               bind:timeoutSeconds={postgresqlTimeoutSeconds}
-              bind:mcpServerResourceId={postgresqlMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={postgresqlMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={postgresqlConfigurationAttempted}
               editing={Boolean(editingPostgreSQLResourceId)}
               credentialConfigured={hasSavedResourceCredential(
@@ -5688,7 +5829,7 @@
               host={postgresqlHost}
               database={postgresqlDatabase}
               mcpServerName={resources.find(
-                (r) => r.id === postgresqlMCPServerResourceId
+                (r) => r.id === postgresqlMCPResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
                 postgresqlUsername.trim() && postgresqlPassword
@@ -5709,8 +5850,8 @@
               bind:username={mysqlUsername}
               bind:password={mysqlPassword}
               bind:timeoutSeconds={mysqlTimeoutSeconds}
-              bind:mcpServerResourceId={mysqlMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={mysqlMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={mysqlConfigurationAttempted}
               editing={Boolean(editingMySQLResourceId)}
               credentialConfigured={hasSavedResourceCredential(
@@ -5725,7 +5866,7 @@
               host={mysqlHost}
               database={mysqlDatabase}
               mcpServerName={resources.find(
-                (r) => r.id === mysqlMCPServerResourceId
+                (r) => r.id === mysqlMCPResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
                 mysqlUsername.trim() && mysqlPassword
@@ -5748,8 +5889,8 @@
               bind:password={oraclePassword}
               bind:timeoutSeconds={oracleTimeoutSeconds}
               bind:tls={oracleTLS}
-              bind:mcpServerResourceId={oracleMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={oracleMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={oracleConfigurationAttempted}
               editing={Boolean(editingOracleResourceId)}
               credentialConfigured={hasSavedResourceCredential(
@@ -5765,7 +5906,7 @@
               serviceName={oracleServiceName}
               sid={oracleSID}
               mcpServerName={resources.find(
-                (r) => r.id === oracleMCPServerResourceId
+                (r) => r.id === oracleMCPResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
                 oracleUsername.trim() && oraclePassword
@@ -5788,8 +5929,8 @@
               bind:username={oceanBaseUsername}
               bind:password={oceanBasePassword}
               bind:timeoutSeconds={oceanBaseTimeoutSeconds}
-              bind:mcpServerResourceId={oceanBaseMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={oceanBaseMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={oceanBaseConfigurationAttempted}
               editing={Boolean(editingOceanBaseResourceId)}
               credentialConfigured={hasSavedResourceCredential(
@@ -5806,7 +5947,7 @@
               database={oceanBaseDatabase}
               serviceName={oceanBaseServiceName}
               mcpServerName={resources.find(
-                (r) => r.id === oceanBaseMCPServerResourceId
+                (r) => r.id === oceanBaseMCPResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
                 oceanBaseUsername.trim() && oceanBasePassword
@@ -5818,7 +5959,7 @@
               testLatency={Number(oceanBaseDraftTest?.latency ?? 0)}
               onSubmit={() => void runResourceAction(saveOceanBaseWorkflow)}
             />
-          {:else if resourceKind === 'Redis' && resourceAddStep === 2}
+          {:else if isRedisCompatibleKind() && resourceAddStep === 2}
             <RedisConnectionStep
               accessMode={redisAccessMode}
               bind:host={redisHost}
@@ -5827,23 +5968,25 @@
               bind:username={redisUsername}
               bind:password={redisPassword}
               bind:timeoutSeconds={redisTimeoutSeconds}
-              bind:mcpServerResourceId={redisMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={redisMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={redisConfigurationAttempted}
+              resourceLabel={redisCompatibleResourceLabel()}
               onConfigurationChange={resetRedisDraftTest}
             />
-          {:else if resourceKind === 'Redis' && resourceAddStep === 3}
+          {:else if isRedisCompatibleKind() && resourceAddStep === 3}
             <RedisReviewStep
               {resourceName}
               accessMode={redisAccessMode}
               host={redisHost}
               database={redisDatabase}
               mcpServerName={resources.find(
-                (r) => r.id === redisMCPServerResourceId
+                (r) => r.id === redisMCPResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
                 redisUsername.trim() && redisPassword.trim()
               )}
+              resourceLabel={redisCompatibleResourceLabel()}
               testBusy={Boolean(redisDraftTest?.busy)}
               testStatus={redisDraftTest?.status ?? ''}
               testMessage={redisDraftTest?.message ?? ''}
@@ -5862,8 +6005,8 @@
               bind:password={nacosPassword}
               bind:accessToken={nacosAccessToken}
               bind:timeoutSeconds={nacosTimeoutSeconds}
-              bind:mcpServerResourceId={nacosMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={nacosMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={nacosConfigurationAttempted}
               onConfigurationChange={resetNacosDraftTest}
             />
@@ -5874,7 +6017,7 @@
               host={nacosHost}
               port={nacosPort}
               mcpServerName={resources.find(
-                (r) => r.id === nacosMCPServerResourceId
+                (r) => r.id === nacosMCPResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
                 nacosUsername.trim() || nacosPassword || nacosAccessToken
@@ -5895,8 +6038,8 @@
               bind:username={kafkaUsername}
               bind:password={kafkaPassword}
               bind:timeoutSeconds={kafkaTimeoutSeconds}
-              bind:mcpServerResourceId={kafkaMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={kafkaMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={kafkaConfigurationAttempted}
               onConfigurationChange={resetKafkaDraftTest}
             />
@@ -5906,7 +6049,7 @@
               accessMode={kafkaAccessMode}
               brokers={kafkaBrokers}
               mcpServerName={resources.find(
-                (r) => r.id === kafkaMCPServerResourceId
+                (r) => r.id === kafkaMCPResourceId
               )?.name ?? ''}
               testBusy={Boolean(kafkaDraftTest?.busy)}
               testStatus={kafkaDraftTest?.status ?? ''}
@@ -5922,8 +6065,8 @@
               bind:password={elasticsearchPassword}
               bind:tlsInsecure={elasticsearchTLSInsecure}
               bind:timeoutSeconds={elasticsearchTimeoutSeconds}
-              bind:mcpServerResourceId={elasticsearchMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={elasticsearchMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={elasticsearchConfigurationAttempted}
               onConfigurationChange={resetElasticsearchDraftTest}
             />
@@ -5933,7 +6076,7 @@
               accessMode={elasticsearchAccessMode}
               url={elasticsearchURL}
               mcpServerName={resources.find(
-                (r) => r.id === elasticsearchMCPServerResourceId
+                (r) => r.id === elasticsearchMCPResourceId
               )?.name ?? ''}
               testBusy={Boolean(elasticsearchDraftTest?.busy)}
               testStatus={elasticsearchDraftTest?.status ?? ''}
@@ -5949,8 +6092,8 @@
               bind:password={rabbitMQPassword}
               bind:timeoutSeconds={rabbitMQTimeoutSeconds}
               bind:tlsInsecure={rabbitMQTLSInsecure}
-              bind:mcpServerResourceId={rabbitMQMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={rabbitMQMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={rabbitMQConfigurationAttempted}
               onConfigurationChange={resetRabbitMQDraftTest}
             />
@@ -5960,13 +6103,40 @@
               accessMode={rabbitMQAccessMode}
               url={rabbitMQURL}
               mcpServerName={resources.find(
-                (r) => r.id === rabbitMQMCPServerResourceId
+                (r) => r.id === rabbitMQMCPResourceId
               )?.name ?? ''}
               testBusy={Boolean(rabbitMQDraftTest?.busy)}
               testStatus={rabbitMQDraftTest?.status ?? ''}
               testMessage={rabbitMQDraftTest?.message ?? ''}
               testError={rabbitMQDraftTest?.error ?? ''}
               testLatency={Number(rabbitMQDraftTest?.latency ?? 0)}
+            />
+          {:else if resourceKind === 'NATS' && resourceAddStep === 2}
+            <NATSConnectionStep
+              accessMode={natsAccessMode}
+              bind:url={natsURL}
+              bind:monitoringURL={natsMonitoringURL}
+              bind:username={natsUsername}
+              bind:password={natsPassword}
+              bind:token={natsToken}
+              bind:tlsInsecure={natsTLSInsecure}
+              bind:timeoutSeconds={natsTimeoutSeconds}
+              bind:mcpServerResourceId={natsMCPResourceId}
+              mcpServers={dockerMCPs}
+              configurationAttempted={natsConfigurationAttempted}
+              onConfigurationChange={resetNATSDraftTest}
+            />
+          {:else if resourceKind === 'NATS' && resourceAddStep === 3}
+            <NATSReviewStep
+              {resourceName}
+              accessMode={natsAccessMode}
+              url={natsURL}
+              mcpServerName={resources.find((resource) => resource.id === natsMCPResourceId)?.name ?? ''}
+              testBusy={Boolean(natsDraftTest?.busy)}
+              testStatus={natsDraftTest?.status ?? ''}
+              testMessage={natsDraftTest?.message ?? ''}
+              testError={natsDraftTest?.error ?? ''}
+              testLatency={Number(natsDraftTest?.latency ?? 0)}
             />
           {:else if resourceKind === 'MinIO' && resourceAddStep === 2}
             <MinIOConnectionStep
@@ -5978,8 +6148,8 @@
               bind:region={minIORegion}
               bind:secure={minIOSecure}
               bind:timeoutSeconds={minIOTimeoutSeconds}
-              bind:mcpServerResourceId={minIOMCPServerResourceId}
-              mcpServers={dockerMCPServers}
+              bind:mcpServerResourceId={minIOMCPResourceId}
+              mcpServers={dockerMCPs}
               configurationAttempted={minIOConfigurationAttempted}
               onConfigurationChange={resetMinIODraftTest}
             />
@@ -5989,7 +6159,7 @@
               accessMode={minIOAccessMode}
               endpoint={minIOEndpoint}
               mcpServerName={resources.find(
-                (r) => r.id === minIOMCPServerResourceId
+                (r) => r.id === minIOMCPResourceId
               )?.name ?? ''}
               testBusy={Boolean(minIODraftTest?.busy)}
               testStatus={minIODraftTest?.status ?? ''}
@@ -6138,7 +6308,7 @@
                 ? (repositoryDraftTest?.latency ?? 0)
                 : (repositoryConnectionCheck?.latency_ms ?? 0)}
             />
-          {:else if selectedResource?.kind === 'MCPServer'}
+          {:else if selectedResource?.kind === 'MCP'}
             <div class="mcp-resource-form editor-mcp-form">
               <div class="form-row">
                 <FormField label="资源名称" required

@@ -50,12 +50,23 @@ func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	if err != nil {
 		return fmt.Errorf("encode Engine event payload: %w", err)
 	}
-	_, err = s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err = recordCapabilityUse(ctx, tx, event); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
 		INSERT INTO engine_execution_events (execution_id, sequence, type, status, occurred_at, payload)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (execution_id, sequence) DO UPDATE SET type = EXCLUDED.type, status = EXCLUDED.status, occurred_at = EXCLUDED.occurred_at, payload = EXCLUDED.payload`,
 		event.ExecutionID, event.Sequence, event.Type, event.Status, event.Timestamp, payload)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *PostgresStore) ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]Event, error) {

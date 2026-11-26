@@ -82,20 +82,23 @@ type TableColumnsOutput struct {
 	Columns []ColumnInfo `json:"columns"`
 }
 type TableStructureOutput = relational.TableStructureOutput
+type ReadOnlyQueryInput = relational.ReadOnlyQueryInput
+type ReadOnlyQueryOutput = relational.ReadOnlyQueryOutput
 type ToolInfo struct{ Name, Description string }
 
 var tools = []ToolInfo{
-	{Name: "oracle_health", Description: "Check Oracle connectivity and instance health."},
-	{Name: "oracle_status", Description: "Read Oracle instance and session status."},
-	{Name: "oracle_performance", Description: "Read Oracle performance counters and configuration parameters."},
-	{Name: "oracle_database_info", Description: "Read Oracle database identity, role, mode and character set."},
-	{Name: "oracle_tables", Description: "List user tables with statistics, tablespace and segment size."},
-	{Name: "oracle_table_columns", Description: "Read columns, types, defaults and comments for one user table."},
-	{Name: "oracle_table_structure", Description: "Read constraints and indexes for one user table."},
-	{Name: "oracle_slow_queries", Description: "Rank Oracle SQL cursors by cumulative execution time."},
-	{Name: "oracle_active_queries", Description: "Read bounded details about active Oracle user sessions and SQL."},
-	{Name: "oracle_lock_waits", Description: "Read Oracle sessions waiting on blocking sessions."},
-	{Name: "oracle_connection_stats", Description: "Read Oracle user-session counts and process utilization."},
+	{Name: "oracle_health", Description: "检查 Oracle 的连接状态与实例健康状况。"},
+	{Name: "oracle_status", Description: "读取 Oracle 实例和会话状态。"},
+	{Name: "oracle_performance", Description: "读取 Oracle 性能计数器和配置参数。"},
+	{Name: "oracle_database_info", Description: "读取 Oracle 数据库标识、角色、运行模式和字符集。"},
+	{Name: "oracle_tables", Description: "列出用户表及其统计、表空间和段大小。"},
+	{Name: "oracle_table_columns", Description: "读取指定用户表的列、类型、默认值和注释。"},
+	{Name: "oracle_table_structure", Description: "读取指定用户表的约束和索引。"},
+	{Name: "oracle_query", Description: "执行一条有界只读 Oracle SELECT 或 WITH 查询，并返回表格数据。"},
+	{Name: "oracle_slow_queries", Description: "按累计执行时间排列 Oracle SQL 游标。"},
+	{Name: "oracle_active_queries", Description: "读取有界的 Oracle 用户会话和 SQL 活跃查询详情。"},
+	{Name: "oracle_lock_waits", Description: "读取正在等待阻塞会话的 Oracle 会话。"},
+	{Name: "oracle_connection_stats", Description: "读取 Oracle 用户会话数量和进程使用率。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
@@ -192,6 +195,26 @@ func queryMap(ctx context.Context, db *sql.DB, query string) (map[string]any, er
 		}
 	}
 	return out, rows.Err()
+}
+
+func Query(ctx context.Context, in ConnectionInput, queryInput ReadOnlyQueryInput) (ReadOnlyQueryOutput, error) {
+	query, maxRows, maxBytes, err := relational.NormalizeReadOnlyQuery(queryInput, relational.Oracle)
+	if err != nil {
+		return ReadOnlyQueryOutput{}, err
+	}
+	return withDB(ctx, in, func(ctx context.Context, db *sql.DB) (ReadOnlyQueryOutput, error) {
+		tx, err := relational.BeginReadOnlyTx(ctx, db, relational.Oracle)
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer tx.Rollback()
+		rows, err := tx.QueryContext(ctx, query)
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer rows.Close()
+		return relational.CollectQueryRows(rows, maxRows, maxBytes)
+	})
 }
 
 func Health(ctx context.Context, in ConnectionInput) (HealthOutput, error) {

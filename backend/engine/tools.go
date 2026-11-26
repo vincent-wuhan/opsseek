@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	resourcetool "opsseek/backend/tool"
 )
 
 var (
@@ -19,21 +21,15 @@ var (
 	ErrToolLimited  = errors.New("Engine tool response exceeds the configured limit")
 )
 
-type ToolDefinition struct {
-	Name         string          `json:"name"`
-	Description  string          `json:"description,omitempty"`
-	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
-	Source       string          `json:"source,omitempty"`
-	ResourceID   string          `json:"resource_id,omitempty"`
-	ResourceName string          `json:"-"`
-	ReadOnly     bool            `json:"read_only"`
-}
+type ToolDefinition = resourcetool.Definition
 
 type ToolResult struct {
 	Scope     map[string]any `json:"scope,omitempty"`
 	Output    any            `json:"output,omitempty"`
 	Untrusted bool           `json:"untrusted"`
 	Truncated bool           `json:"truncated,omitempty"`
+	// Server-owned scope facts, never populated from model arguments or tool output text.
+	SkillContext *SkillSelectionContext `json:"-"`
 }
 
 type Tool interface {

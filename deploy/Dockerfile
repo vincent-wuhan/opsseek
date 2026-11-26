@@ -13,24 +13,23 @@ ARG BUILD_TIME=unknown
 LABEL org.opencontainers.image.version=${VERSION} \
       org.opencontainers.image.revision=${COMMIT} \
       org.opencontainers.image.created=${BUILD_TIME}
+HEALTHCHECK --interval=15s --timeout=3s --start-period=60s --retries=3 CMD health_base=${OPSK_BASE_PATH:-/opsseek}; wget -q -O /dev/null "http://127.0.0.1:${OPSK_LISTEN_PORT:-8080}${health_base%/}/health/ready" || exit 1
 
-FROM runtime-base AS api
+FROM runtime-base AS server
 EXPOSE 8080
-COPY backend/bin/opsseek-api /app/opsseek-api
-ENTRYPOINT ["/app/opsseek-api"]
+COPY backend/bin/opsseek-server /app/opsseek-server
+ENTRYPOINT ["/app/opsseek-server"]
 
 FROM runtime-base AS app
 EXPOSE 8080
 COPY backend/bin/opsseek-app /app/opsseek-app
 ENTRYPOINT ["/app/opsseek-app"]
 
-FROM runtime-base AS worker
-COPY backend/bin/opsseek-worker /app/opsseek-worker
-ENTRYPOINT ["/app/opsseek-worker"]
+FROM server AS worker
+ENV OPSK_SERVICE_ROLES=worker
 
-FROM runtime-base AS scheduler
-COPY backend/bin/opsseek-scheduler /app/opsseek-scheduler
-ENTRYPOINT ["/app/opsseek-scheduler"]
+FROM server AS scheduler
+ENV OPSK_SERVICE_ROLES=scheduler
 
 FROM nginx:stable-alpine-slim AS frontend
 COPY frontend/dist/ /usr/share/nginx/html/
@@ -39,16 +38,25 @@ EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]
 
 FROM runtime-base AS docker-mcp
+HEALTHCHECK NONE
 EXPOSE 8811
 COPY backend/bin/opsseek-docker-mcp /app/opsseek-docker-mcp
 ENTRYPOINT ["/app/opsseek-docker-mcp"]
 
 FROM runtime-base AS host-mcp
+HEALTHCHECK NONE
 EXPOSE 8813
 COPY backend/bin/opsseek-host-mcp-agent /app/opsseek-host-mcp-agent
 ENTRYPOINT ["/app/opsseek-host-mcp-agent"]
 
 FROM runtime-base AS kubernetes-mcp
+HEALTHCHECK NONE
 EXPOSE 8812
 COPY backend/bin/opsseek-kubernetes-mcp /app/opsseek-kubernetes-mcp
 ENTRYPOINT ["/app/opsseek-kubernetes-mcp"]
+
+FROM runtime-base AS nats-mcp
+HEALTHCHECK NONE
+EXPOSE 8819
+COPY backend/bin/opsseek-nats-mcp /app/opsseek-nats-mcp
+ENTRYPOINT ["/app/opsseek-nats-mcp"]

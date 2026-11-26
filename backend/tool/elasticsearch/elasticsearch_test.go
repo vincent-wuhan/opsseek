@@ -2,6 +2,7 @@ package elasticsearch
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,5 +40,49 @@ func TestClientUsesReadOnlyElasticsearchAPIs(t *testing.T) {
 func TestConnectionRequiresHTTPEndpoint(t *testing.T) {
 	if _, err := New(ConnectionInput{URL: "tcp://search:9200"}); err == nil {
 		t.Fatal("New() accepted non-HTTP URL")
+	}
+}
+
+func TestQueryUsesBoundedReadOnlySearch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.RequestURI() != "/orders/_search" {
+			t.Fatalf("request = %s %s", r.Method, r.URL.RequestURI())
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["size"] != float64(2) || body["track_total_hits"] != false {
+			t.Fatalf("unexpected request body: %#v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"took":3,"hits":{"total":{"value":2,"relation":"eq"},"hits":[{"_id":"1","_source":{"state":"new"}},{"_id":"2","_source":{"state":"paid"}}]}}`))
+	}))
+	defer server.Close()
+	c, err := New(ConnectionInput{URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Query(context.Background(), QueryInput{Index: "orders", Query: map[string]any{"term": map[string]any{"state": "new"}}, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Documents) != 1 || !out.Truncated || out.TookMS != 3 {
+		t.Fatalf("query output = %#v", out)
+	}
+}
+
+func TestQueryRejectsUnsafeOrBroadInput(t *testing.T) {
+	c, err := New(ConnectionInput{URL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []QueryInput{
+		{Index: "orders-*", Query: map[string]any{"match_all": map[string]any{}}},
+		{Index: "orders", Query: map[string]any{"script": map[string]any{"script": "true"}}},
+	} {
+		if _, err := c.Query(context.Background(), input); err == nil {
+			t.Fatalf("unsafe input accepted: %#v", input)
+		}
 	}
 }

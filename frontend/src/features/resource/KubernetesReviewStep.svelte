@@ -52,7 +52,7 @@
       >{isAgent ? 'Agent · MCP 代理' : 'Direct · 直接连接'}</strong
     ><small
       >{isAgent
-        ? `${mcpServerName || '未选择 MCPServer'}${connectionOverride ? ' · 自定义 Kubernetes 连接' : ''}`
+        ? `${mcpServerName || '未选择 MCP'}${connectionOverride ? ' · 自定义 Kubernetes 连接' : ''}`
         : '后端直接连接 Kubernetes API'}</small
     >
   </div>
@@ -62,19 +62,19 @@
         ? connectionMode === 'kubeconfig'
           ? 'Kubeconfig'
           : 'Endpoint'
-        : '由 MCPServer 管理'}</strong
+        : '由 MCP 管理'}</strong
     ><small
       >{!isAgent || connectionOverride
         ? connectionMode === 'endpoint'
           ? server || '未设置 API Server'
           : 'API Server 由 kubeconfig 提供，资源密文以 Base64 加密保存'
-        : '使用关联 MCPServer 的 Kubernetes 工具'}</small
+        : '使用关联 MCP 的 Kubernetes 工具'}</small
     >
   </div>
   <div>
     <span>连接凭据</span><strong
       >{isAgent && !connectionOverride
-        ? '由 MCPServer 管理'
+        ? '由 MCP 管理'
         : credentialConfigured
           ? '已配置'
           : '使用环境或默认配置'}</strong

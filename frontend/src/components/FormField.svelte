@@ -74,7 +74,7 @@
     content: '';
   }
   .form-field.invalid { z-index: 3; }
-  .form-field.invalid :global(:is(input, select, textarea, .dropdown-select-trigger, .grouped-select-trigger)) {
+  .form-field.invalid :global(:is(input, select, textarea, .dropdown-select-trigger, .grouped-select-trigger, .visual-editor)) {
     border-color: var(--theme-danger);
     box-shadow: 0 0 0 1px var(--theme-danger);
   }

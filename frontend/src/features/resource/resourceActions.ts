@@ -107,7 +107,7 @@ export async function testResourceConnector(
   resource: Resource,
   scopeId: string
 ): Promise<{ check: ConnectionCheck; snapshot?: MCPSnapshot }> {
-  if (resource.kind === 'MCPServer') {
+  if (resource.kind === 'MCP') {
     const snapshot = await api.discoverMCP(resource.id);
     return {
       snapshot,
@@ -123,27 +123,6 @@ export async function testResourceConnector(
         latency_ms: snapshot.latency_ms ?? 0,
         capabilities: [],
         checked_at: new Date().toISOString()
-      }
-    };
-  }
-
-  if (String(resource.subtype ?? '').toLowerCase() === 'agent') {
-    if (!resource.agent_ref) throw new Error('Agent 资源未关联 MCPServer。');
-    const snapshot = await api.discoverMCP(resource.agent_ref);
-    return {
-      snapshot,
-      check: {
-        id: `mcp-agent-${resource.id}`,
-        resource_id: resource.id,
-        status: snapshot.status === 'succeeded' ? 'succeeded' : 'failed',
-        message:
-          snapshot.error_message ||
-          (snapshot.status === 'succeeded'
-            ? 'MCPServer 连接正常'
-            : 'MCPServer 连接失败'),
-        latency_ms: snapshot.latency_ms ?? 0,
-        capabilities: [],
-        checked_at: snapshot.created_at || new Date().toISOString()
       }
     };
   }
@@ -219,6 +198,18 @@ export function testDraftRabbitMQ(body: {
 }) {
   return api.testDraftRabbitMQ(body);
 }
+
+export function testDraftNATS(body: {
+  url: string;
+  monitoring_url?: string;
+  username?: string;
+  password?: string;
+  token?: string;
+  timeout_seconds?: number;
+  tls_insecure?: boolean;
+}) {
+  return api.testDraftNATS(body);
+}
 export function testDraftMinIO(body: {
   endpoint: string;
   access_key?: string;
@@ -259,6 +250,17 @@ export function testDraftRedis(body: {
 }) {
   return api.testDraftRedis(body);
 }
+
+export function testDraftTongRDS(body: {
+  host: string;
+  port: number;
+  database: number;
+  username: string;
+  password: string;
+  timeout_seconds?: number;
+}) {
+  return api.testDraftTongRDS(body);
+}
 export function testDraftNacos(body: {
   host: string;
   port: number;
@@ -274,6 +276,26 @@ export function testDraftNacos(body: {
 
 export function loadMCPSnapshots(resourceId: string) {
   return api.mcpSnapshots(resourceId);
+}
+
+export function discoverMCPServer(resourceId: string) {
+  return api.discoverMCP(resourceId);
+}
+
+export function testDraftAgentResourceHealth(
+  kind: string,
+  mcpResourceId: string,
+  config: Record<string, unknown> = {},
+  credential: Record<string, unknown> = {},
+  resourceId = ''
+) {
+	return api.testDraftAgentResourceHealth({
+		kind,
+		mcp_resource_id: mcpResourceId,
+		resource_id: resourceId || undefined,
+		config,
+		credential
+	});
 }
 
 export function createResourceRecord(body: Record<string, unknown>) {

@@ -113,6 +113,7 @@ func (r *Registry) Invoke(ctx context.Context, name string, invocation Invocatio
 
 func normalizeDefinition(definition Definition) Definition {
 	definition.Name = strings.TrimSpace(definition.Name)
+	definition.ShortDescription = strings.TrimSpace(definition.ShortDescription)
 	definition.Description = strings.TrimSpace(definition.Description)
 	definition.InputSchema = cloneSchema(definition.InputSchema)
 	return definition

@@ -841,3 +841,11 @@ select option:checked {
   color: var(--theme-icon-fg);
   background: var(--theme-bg-selected);
 }
+
+.page-loading {
+  display: grid;
+  min-height: 12rem;
+  place-items: center;
+  color: var(--theme-fg-muted);
+  font-size: 0.875rem;
+}

@@ -23,25 +23,17 @@
     value: server.id,
     label: server.name
   }));
+  let showTargetConfiguration = false;
 </script>
 
 {#if accessMode === 'agent'}
-  <FormField
-    label="关联 MCPServer"
-    required
-    asLabel={false}
-    invalid={configurationAttempted && !mcpServerResourceId}
-    ><DropdownSelect
-      bind:value={mcpServerResourceId}
-      options={mcpServerOptions}
-      placeholder="请选择活动的 MCPServer"
-      ariaLabel="关联 MCPServer"
-      invalid={configurationAttempted && !mcpServerResourceId}
-      on:change={onConfigurationChange}
-    /></FormField
-  >
-{:else}
-  <div class="docker-form-grid">
+  <div class="docker-agent-connection-row">
+    <FormField label="关联 MCP" required asLabel={false} invalid={configurationAttempted && !mcpServerResourceId}><DropdownSelect bind:value={mcpServerResourceId} options={mcpServerOptions} placeholder="请选择活动的 MCP" ariaLabel="关联 MCP" invalid={configurationAttempted && !mcpServerResourceId} on:change={onConfigurationChange} /></FormField>
+    <button class="agent-advanced-link" type="button" on:click={() => (showTargetConfiguration = !showTargetConfiguration)}>{showTargetConfiguration ? '收起高级选项' : '高级选项'}</button>
+  </div>
+{/if}
+{#if accessMode !== 'agent' || showTargetConfiguration}
+<div class="docker-form-grid">
     <FormField
       label="Broker 地址"
       required

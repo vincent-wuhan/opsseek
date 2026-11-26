@@ -28,7 +28,7 @@
     type Project,
     type ProjectTopology,
     type ProjectWorkspace,
-    type InspectionPolicy,
+    type InspectionTask,
     type InspectionRun,
     type Resource,
     type Team,
@@ -112,7 +112,7 @@
 
   let workspace: ProjectWorkspace | null = null;
   let projectTopology: ProjectTopology | null = null;
-  let inspectionPolicies: InspectionPolicy[] = [];
+  let inspectionTasks: InspectionTask[] = [];
   let inspectionRuns: InspectionRun[] = [];
   let inspectionLoading = false;
   let inspectionReadFailed = false;
@@ -368,12 +368,12 @@
   $: {
     const latest = new globalThis.Map<string, InspectionRun>();
     for (const run of inspectionRuns) {
-      const current = latest.get(run.policy_id);
+      const current = latest.get(run.task_id);
       if (
         !current ||
         Date.parse(run.window_start) > Date.parse(current.window_start)
       )
-        latest.set(run.policy_id, run);
+      latest.set(run.task_id, run);
     }
     latestInspectionRuns = latest;
   }
@@ -447,7 +447,7 @@
     workspace = null;
     projectTopology = null;
     workspaceProjectId = '';
-    inspectionPolicies = [];
+    inspectionTasks = [];
     inspectionRuns = [];
     inspectionLoading = false;
     inspectionReadFailed = false;
@@ -694,7 +694,7 @@
   async function loadWorkspace(id: string) {
     loadingWorkspace = true;
     loadingTopology = true;
-    inspectionPolicies = [];
+    inspectionTasks = [];
     inspectionRuns = [];
     inspectionLoading = true;
     inspectionReadFailed = false;
@@ -709,11 +709,11 @@
       workspaceProjectId = id;
       const scopeId = selectedProject?.scope.id ?? selectedScopeId;
       const inspectionResults = await Promise.allSettled([
-        api.inspectionPolicies(scopeId),
+        api.inspectionTasks(scopeId),
         api.inspectionRuns(scopeId)
       ]);
       if (selectedProjectId !== id) return;
-      inspectionPolicies =
+      inspectionTasks =
         inspectionResults[0].status === 'fulfilled'
           ? inspectionResults[0].value
           : [];
@@ -2149,12 +2149,12 @@
             {:else if inspectionReadFailed}
               <div class="detail-empty">巡检任务暂不可用</div>
             {:else}
-              {#each inspectionPolicies as policy (policy.id)}
-                {@const latestRun = latestInspectionRuns.get(policy.id)}
+              {#each inspectionTasks as task (task.id)}
+                {@const latestRun = latestInspectionRuns.get(task.id)}
                 <article class="inspection-map-row">
                   <div>
-                    <strong>{policy.name}</strong>
-                    <small class="inspection-map-frequency">频率：{policy.cron} · {policy.timezone}</small>
+                    <strong>{task.name}</strong>
+                    <small class="inspection-map-frequency">频率：{task.cron} · {task.timezone}</small>
                     <small class="inspection-map-execution">
                       {#if latestRun}
                         最近执行：{inspectionRunLabel(latestRun.status)} · {inspectionRunTime(latestRun.window_start)}
@@ -2163,8 +2163,8 @@
                       {/if}
                     </small>
                   </div>
-                  <span class:disabled={policy.status !== 'active'} class="inspection-policy-status">
-                    {policy.status === 'active' ? '启用' : '已停用'}
+                  <span class:disabled={task.status !== 'active'} class="inspection-task-status">
+                    {task.status === 'active' ? '启用' : '已停用'}
                   </span>
                 </article>
               {:else}

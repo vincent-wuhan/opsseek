@@ -35,12 +35,12 @@ type ObjectInfo struct {
 }
 
 var tools = []ToolInfo{
-	{"minio_health", "Check MinIO connectivity and return a bounded bucket summary."},
-	{"minio_buckets", "List MinIO buckets visible to the configured credentials."},
-	{"minio_bucket_objects", "List a bounded set of objects in a MinIO bucket."},
-	{"minio_object_stat", "Read metadata for one MinIO object."},
-	{"minio_bucket_versioning", "Read versioning configuration for one bucket."},
-	{"minio_bucket_lifecycle", "Read lifecycle configuration for one bucket."},
+	{"minio_health", "检查 MinIO 的连接状态并返回有界的存储桶汇总。"},
+	{"minio_buckets", "列出当前凭据可见的 MinIO 存储桶。"},
+	{"minio_bucket_objects", "列出 MinIO 存储桶中的有界对象集合。"},
+	{"minio_object_stat", "读取一个 MinIO 对象的元数据。"},
+	{"minio_bucket_versioning", "读取指定存储桶的版本控制配置。"},
+	{"minio_bucket_lifecycle", "读取指定存储桶的生命周期配置。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }

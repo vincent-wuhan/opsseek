@@ -111,6 +111,9 @@ func (s *Service) prepareCreateInput(ctx context.Context, input CreateInput, req
 	if err := validateConfig(input.Config, schema); err != nil {
 		return CreateInput{}, err
 	}
+	if err := validateAccessConfig(input.Kind, accessMode, input.Config); err != nil {
+		return CreateInput{}, err
+	}
 	if input.Kind == "Provider" {
 		if err := validateProviderConfig(input.Config); err != nil {
 			return CreateInput{}, err
@@ -290,8 +293,15 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	if err != nil {
 		return Resource{}, UpdateInput{}, err
 	}
+	effectiveConfig := current.Config
+	if input.Config != nil {
+		effectiveConfig = *input.Config
+	}
+	if err := validateAccessConfig(current.Kind, accessMode, effectiveConfig); err != nil {
+		return Resource{}, UpdateInput{}, err
+	}
 	if current.Kind == "Docker" && accessMode == AccessModeAgent {
-		// Agent resources use the linked MCPServer transport and must never
+		// Agent resources use the linked MCP transport and must never
 		// retain Direct TLS credentials.
 		input.ClearCredential = true
 	}
@@ -308,6 +318,20 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	return current, input, nil
 }
 
+func validateAccessConfig(kind, accessMode string, config map[string]any) error {
+	if accessMode != AccessModeDirect {
+		return nil
+	}
+	if kind != "NATS" && kind != "Tempo" && kind != "Jaeger" && kind != "Skywalking" && kind != "Alertmanager" {
+		return nil
+	}
+	url, _ := config["url"].(string)
+	if strings.TrimSpace(url) == "" {
+		return invalid(fmt.Sprintf("%s Direct resources require config.url", kind))
+	}
+	return nil
+}
+
 func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, subtype string, agentRef *string) (string, *string, error) {
 	mode, err := normalizeAccessMode(kind, subtype)
 	if err != nil {
@@ -318,7 +342,7 @@ func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, subtype
 	}
 	if mode == AccessModeDirect {
 		if agentRef != nil && strings.TrimSpace(*agentRef) != "" {
-			return "", nil, invalid("direct resources must not reference an MCPServer")
+			return "", nil, invalid("direct resources must not reference an MCP")
 		}
 		return mode, nil, nil
 	}
@@ -327,14 +351,14 @@ func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, subtype
 	}
 	linkedID := strings.TrimSpace(*agentRef)
 	if linkedID == resourceID {
-		return "", nil, invalid("resource cannot reference itself as an MCPServer")
+		return "", nil, invalid("resource cannot reference itself as an MCP")
 	}
 	linked, err := s.store.Get(ctx, linkedID)
 	if err != nil {
 		return "", nil, err
 	}
-	if linked.Kind != "MCPServer" {
-		return "", nil, invalid("agent_ref must reference an MCPServer resource")
+	if linked.Kind != "MCP" {
+		return "", nil, invalid("agent_ref must reference an MCP resource")
 	}
 	if !allowsResource(ctx, linked.ScopeID, linked.ID) {
 		return "", nil, authorization.ErrForbidden
@@ -625,7 +649,7 @@ func validateResourceInput(scopeID, kind, name string) error {
 
 var directAgentKinds = map[string]struct{}{
 	"Host": {}, "Docker": {}, "Kubernetes": {}, "Nacos": {}, "Redis": {}, "MongoDB": {}, "TongRDS": {},
-	"Kafka": {}, "RabbitMQ": {}, "Elasticsearch": {}, "OceanBase": {},
+	"Kafka": {}, "RabbitMQ": {}, "NATS": {}, "Elasticsearch": {}, "OceanBase": {},
 	"Oracle": {}, "MySQL": {}, "PostgreSQL": {}, "Prometheus": {}, "Loki": {},
 	"Tempo": {}, "Jaeger": {}, "Skywalking": {}, "Alertmanager": {},
 	"MinIO": {},

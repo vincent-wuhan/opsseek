@@ -21,15 +21,18 @@
   export let onConfigurationChange: () => void = () => {};
   $: credentialInvalid = configurationAttempted && Boolean(username.trim()) !== Boolean(password);
   $: mcpServerOptions = mcpServers.map((server) => ({ value: server.id, label: server.name }));
+  let showTargetConfiguration = false;
 </script>
 
 {#if accessMode === 'agent'}
-  <FormField label="关联 MCPServer" required asLabel={false} invalid={configurationAttempted && !mcpServerResourceId}>
-    <DropdownSelect bind:value={mcpServerResourceId} options={mcpServerOptions} placeholder="请选择活动的 MCPServer" ariaLabel="关联 MCPServer" invalid={configurationAttempted && !mcpServerResourceId} on:change={onConfigurationChange} />
-  </FormField>
-  <p class="docker-field-help">MongoDB Agent 通过关联 MCPServer 提供只读诊断工具。</p>
-{:else}
-  <div class="docker-form-grid">
+  <div class="docker-agent-connection-row">
+    <FormField label="关联 MCP" required asLabel={false} invalid={configurationAttempted && !mcpServerResourceId}><DropdownSelect bind:value={mcpServerResourceId} options={mcpServerOptions} placeholder="请选择活动的 MCP" ariaLabel="关联 MCP" invalid={configurationAttempted && !mcpServerResourceId} on:change={onConfigurationChange} /></FormField>
+    <button class="agent-advanced-link" type="button" on:click={() => (showTargetConfiguration = !showTargetConfiguration)}>{showTargetConfiguration ? '收起高级选项' : '高级选项'}</button>
+  </div>
+  <p class="docker-field-help">MongoDB Agent 通过关联 MCP 提供只读诊断工具。</p>
+{/if}
+{#if accessMode !== 'agent' || showTargetConfiguration}
+<div class="docker-form-grid">
     <FormField label="数据库主机" required invalid={configurationAttempted && !host.trim()}>
       <TextInput bind:value={host} required invalid={configurationAttempted && !host.trim()} on:input={onConfigurationChange} placeholder="例如 mongodb.example.com" />
     </FormField>

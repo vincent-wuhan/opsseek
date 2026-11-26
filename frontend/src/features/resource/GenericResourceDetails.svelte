@@ -22,7 +22,7 @@
   <div>
     <span>资源地址</span><strong
       >{isAgent
-        ? mcpServerEndpoint || '关联 MCPServer'
+        ? mcpServerEndpoint || '关联 MCP'
         : resourceEndpointFor(resource)}</strong
     >
   </div>

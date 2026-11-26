@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func (s *Service) resolveRabbitMQTools(ctx context.Context, item engine.ContextResource, add func(string, string, json.RawMessage, func(context.Context, map[string]any) (engine.ToolResult, error))) error {
+func (s *Service) resolveRabbitMQTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
 	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
 		return fmt.Errorf("RabbitMQ agent resources must use the MCP provider")
 	}
@@ -27,7 +27,7 @@ func (s *Service) resolveRabbitMQTools(ctx context.Context, item engine.ContextR
 	}
 	for _, t := range rmq.ListTools() {
 		name := t.Name
-		add(name, t.Description, rmqSchema(), func(c context.Context, _ map[string]any) (engine.ToolResult, error) {
+		add(name, func(c context.Context, _ map[string]any) (engine.ToolResult, error) {
 			var out any
 			var e error
 			switch name {
@@ -57,7 +57,4 @@ func (s *Service) resolveRabbitMQTools(ctx context.Context, item engine.ContextR
 		})
 	}
 	return nil
-}
-func rmqSchema() json.RawMessage {
-	return json.RawMessage("{\"type\":\"object\",\"additionalProperties\":false}")
 }

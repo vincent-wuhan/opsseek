@@ -25,7 +25,7 @@
     Artifact: Package,
     Repository: FolderGit2,
     Nacos: Network,
-    MCPServer: Waypoints
+    MCP: Waypoints
   }[resource.kind];
 </script>
 

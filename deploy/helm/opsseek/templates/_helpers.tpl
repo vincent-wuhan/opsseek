@@ -12,8 +12,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- define "opsseek.image" -}}
 {{- $root := .root | default . -}}
-{{- $component := .component | default "api" -}}
-{{- if eq $component "api" }}{{- $component = "app" }}{{- end -}}
+{{- $component := "app" -}}
 {{- if $root.Values.image.digest -}}
 {{ printf "%s-%s@%s" $root.Values.image.repository $component $root.Values.image.digest }}
 {{- else -}}
@@ -55,4 +54,15 @@ capabilities:
   value: {{ .Values.storageS3Provider | quote }}
 - name: OPSK_OTEL_ENDPOINT
   value: {{ .Values.otelExporterEndpoint | quote }}
+- name: OPSK_MQ_BACKEND
+  value: {{ .Values.messageQueue.backend | quote }}
+{{- if eq .Values.messageQueue.backend "nats" }}
+{{- if and (not .Values.nats.enabled) (not .Values.nats.url) }}
+{{- fail "nats.enabled must be true or nats.url must be set when messageQueue.backend=nats" }}
+{{- end }}
+- name: OPSK_NATS_URL
+  value: {{ default (printf "nats://%s-nats:4222" (include "opsseek.fullname" .)) .Values.nats.url | quote }}
+- name: OPSK_NATS_PREFIX
+  value: {{ default (include "opsseek.fullname" .) .Values.nats.prefix | quote }}
+{{- end }}
 {{- end }}

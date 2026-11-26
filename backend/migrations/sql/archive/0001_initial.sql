@@ -685,7 +685,7 @@ SELECT kind, 1, '{"$schema":"https://json-schema.org/draft/2020-12/schema","type
   FROM unnest(ARRAY[
       'KubernetesCluster', 'Namespace', 'Node', 'Workload', 'Pod', 'Service', 'Ingress',
       'BusinessApplication', 'Endpoint', 'CronApplication', 'PostgreSQL', 'Redis', 'Kafka',
-      'Elasticsearch', 'GenericMiddleware', 'LLMProvider', 'Model', 'MCPServer', 'Skill',
+      'Elasticsearch', 'GenericMiddleware', 'LLMProvider', 'Model', 'MCP', 'Skill',
       'Prometheus', 'Loki', 'Tempo', 'Jaeger', 'Elastic', 'Datadog', 'GenericAPI',
       'NotificationChannel', 'Runbook', 'ArtifactStore'
   ]) AS kinds(kind)
@@ -724,7 +724,7 @@ UPDATE resource_schemas
     ('Elasticsearch', 'Elasticsearch', 'Elasticsearch 搜索服务连接配置。', 'search'),
     ('GenericMiddleware', '通用中间件', '无法归入具体类型的中间件或平台服务。', 'middleware'),
     ('LLMProvider', '大模型服务', 'OpenAI 兼容或其他大模型服务提供方。', 'llm'),
-    ('MCPServer', 'MCP 服务', '提供受控工具能力的 MCP 服务。', 'mcp'),
+    ('MCP', 'MCP 服务', '提供受控工具能力的 MCP 服务。', 'mcp'),
     ('Skill', '诊断技能', '可被受控 Runner 调用的诊断技能。', 'skill'),
     ('Prometheus', 'Prometheus', 'Prometheus 指标服务连接配置。', 'metrics'),
     ('Loki', 'Loki', 'Loki 日志服务连接配置。', 'logs'),
@@ -1172,7 +1172,7 @@ VALUES
 ('Skill', 2,
  '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"summary":{"title":"用途说明","type":"string"},"owner":{"title":"维护者","type":"string"}}}'::jsonb,
  '诊断技能', '声明式、版本化并由受控 ADK Runner 执行的技能。', 'skill'),
-('MCPServer', 2,
+('MCP', 2,
  '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["transport"],"properties":{"transport":{"title":"传输方式","type":"string","enum":["stdio","streamable_http"]},"url":{"title":"服务 URL","type":"string"},"command":{"title":"启动命令","type":"string"}}}'::jsonb,
  'MCP 服务', '提供受控工具能力的 MCP 服务；运行时接入在 T14 实施。', 'mcp')
 ON CONFLICT (kind, version) DO NOTHING;
@@ -1597,7 +1597,7 @@ ON CONFLICT DO NOTHING;
 -- >>> 0017_mcp_server_schema.sql
 INSERT INTO resource_schemas (kind, version, schema, display_name, description, icon)
 VALUES
-('MCPServer', 3,
+('MCP', 3,
  '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["transport","url","tool_allowlist"],"properties":{"transport":{"title":"传输方式","type":"string","enum":["streamable_http"]},"url":{"title":"服务 URL","type":"string","format":"uri","description":"仅允许 HTTPS 公网地址。"},"tool_allowlist":{"title":"允许的工具","type":"array","minItems":1,"items":{"type":"string"}},"timeout_seconds":{"title":"连接和调用超时（秒）","type":"integer","minimum":1,"maximum":60},"max_response_bytes":{"title":"最大响应字节数","type":"integer","minimum":1,"maximum":1048576}}}'::jsonb,
  'MCP 服务', '仅通过 HTTPS Streamable HTTP 接入；所有工具、响应和描述均为不可信外部内容。', 'mcp')
 ON CONFLICT (kind, version) DO NOTHING;

@@ -68,20 +68,23 @@ type TableStructureOutput = relational.TableStructureOutput
 type DatabaseInfoOutput struct {
 	Values map[string]any `json:"values"`
 }
+type ReadOnlyQueryInput = relational.ReadOnlyQueryInput
+type ReadOnlyQueryOutput = relational.ReadOnlyQueryOutput
 type ToolInfo struct{ Name, Description string }
 
 var tools = []ToolInfo{
-	{Name: "mysql_health", Description: "Check MySQL connectivity and server health."},
-	{Name: "mysql_status", Description: "Read MySQL server status counters."},
-	{Name: "mysql_performance", Description: "Read MySQL performance counters and configuration parameters."},
-	{Name: "mysql_tables", Description: "List user tables with row counts, size and metadata."},
-	{Name: "mysql_table_columns", Description: "Read columns, types, defaults and comments for one user table."},
-	{Name: "mysql_table_structure", Description: "Read the CREATE TABLE definition and indexes for one user table."},
-	{Name: "mysql_database_info", Description: "Read MySQL database identity and general information."},
-	{Name: "mysql_slow_queries", Description: "Rank normalized MySQL statements by execution cost."},
-	{Name: "mysql_active_queries", Description: "Read bounded details about active MySQL statements."},
-	{Name: "mysql_lock_waits", Description: "Read waiting and blocking MySQL transactions."},
-	{Name: "mysql_connection_stats", Description: "Read MySQL connection counts and utilization."},
+	{Name: "mysql_health", Description: "检查 MySQL 的连接状态与服务健康状况。"},
+	{Name: "mysql_status", Description: "读取 MySQL 服务状态计数器。"},
+	{Name: "mysql_performance", Description: "读取 MySQL 性能计数器和配置参数。"},
+	{Name: "mysql_tables", Description: "列出用户表及其行数、大小和元数据。"},
+	{Name: "mysql_table_columns", Description: "读取指定用户表的列、类型、默认值和注释。"},
+	{Name: "mysql_table_structure", Description: "读取指定用户表的建表定义和索引。"},
+	{Name: "mysql_database_info", Description: "读取 MySQL 数据库标识和基本信息。"},
+	{Name: "mysql_query", Description: "执行一条有界只读 MySQL SELECT/WITH 查询或受支持的元数据 SHOW，并返回表格数据。"},
+	{Name: "mysql_slow_queries", Description: "按执行开销排列归一化后的 MySQL 语句。"},
+	{Name: "mysql_active_queries", Description: "读取有界的 MySQL 活跃语句详情。"},
+	{Name: "mysql_lock_waits", Description: "读取正在等待的 MySQL 事务及其阻塞事务。"},
+	{Name: "mysql_connection_stats", Description: "读取 MySQL 连接数量及使用率。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
@@ -161,6 +164,27 @@ func queryMap(ctx context.Context, db *sql.DB, query string) (map[string]any, er
 	}
 	return out, rows.Err()
 }
+
+func Query(ctx context.Context, in ConnectionInput, queryInput ReadOnlyQueryInput) (ReadOnlyQueryOutput, error) {
+	query, maxRows, maxBytes, err := relational.NormalizeReadOnlyQuery(queryInput, relational.MySQL)
+	if err != nil {
+		return ReadOnlyQueryOutput{}, err
+	}
+	return withDB(ctx, in, func(ctx context.Context, db *sql.DB) (ReadOnlyQueryOutput, error) {
+		tx, err := relational.BeginReadOnlyTx(ctx, db, relational.MySQL)
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer tx.Rollback()
+		rows, err := tx.QueryContext(ctx, query)
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer rows.Close()
+		return relational.CollectQueryRows(rows, maxRows, maxBytes)
+	})
+}
+
 func Health(ctx context.Context, in ConnectionInput) (HealthOutput, error) {
 	started := time.Now()
 	return withDB(ctx, in, func(ctx context.Context, db *sql.DB) (HealthOutput, error) {

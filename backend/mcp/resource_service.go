@@ -16,7 +16,9 @@ import (
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
 	"opsseek/backend/resource"
+	"opsseek/backend/toolcatalog"
 )
 
 var ErrInvalid = errors.New("invalid MCP server configuration")
@@ -30,6 +32,17 @@ type Service struct {
 	resources        ResourceReader
 	store            SnapshotStore
 	enhancedSecurity bool
+}
+
+// DraftAgentHealthInput is an in-memory Agent resource target used only while
+// validating a resource form. Config and Secret follow the same connection
+// contract as a saved Agent resource, but are never persisted or logged.
+type DraftAgentHealthInput struct {
+	Kind          string
+	MCPResourceID string
+	ResourceID    string
+	Config        map[string]any
+	Secret        map[string]any
 }
 
 // DraftConfig is used by the creation wizard to verify an MCP endpoint before
@@ -164,6 +177,88 @@ func (s *Service) Call(ctx context.Context, resourceID, name string, arguments m
 	return s.callConfigured(ctx, server, config, name, arguments)
 }
 
+// TestAgentHealth verifies the MCP association behind a saved Agent resource:
+// discovery must succeed, the resource-specific health tool must be exposed,
+// and the tool itself must complete successfully.
+func (s *Service) TestAgentHealth(ctx context.Context, item resource.Resource) error {
+	if !strings.EqualFold(strings.TrimSpace(item.Subtype), resource.AccessModeAgent) || item.AgentRef == nil || strings.TrimSpace(*item.AgentRef) == "" {
+		return errors.New("Agent resource requires an MCP association")
+	}
+	contextResource := engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Subtype: item.Subtype, AgentRef: item.AgentRef, Config: item.Config}
+	arguments, err := (mcpContextProvider{service: s}).agentArguments(ctx, contextResource, map[string]any{})
+	if err != nil {
+		return fmt.Errorf("prepare Agent health check: %w", err)
+	}
+	return s.testAgentHealth(ctx, item.Kind, strings.TrimSpace(*item.AgentRef), arguments)
+}
+
+// TestDraftAgentHealth performs the same MCP verification before an Agent
+// resource is persisted. The resource target stays transient, but follows the
+// exact config and credential injection path used by saved Agent resources.
+func (s *Service) TestDraftAgentHealth(ctx context.Context, input DraftAgentHealthInput) (int64, error) {
+	started := time.Now()
+	contextResource := engine.ContextResource{
+		Kind:    input.Kind,
+		Subtype: resource.AccessModeAgent,
+		Config:  input.Config,
+	}
+	if resourceID := strings.TrimSpace(input.ResourceID); resourceID != "" {
+		item, err := s.resources.Get(ctx, resourceID)
+		if err != nil {
+			return time.Since(started).Milliseconds(), err
+		}
+		if !strings.EqualFold(item.Kind, input.Kind) {
+			return time.Since(started).Milliseconds(), errors.New("draft resource kind does not match Agent health-check kind")
+		}
+		if item.AgentRef == nil || !strings.EqualFold(strings.TrimSpace(*item.AgentRef), strings.TrimSpace(input.MCPResourceID)) {
+			return time.Since(started).Milliseconds(), errors.New("draft resource MCP association does not match saved Agent resource")
+		}
+		contextResource.ID = item.ID
+		contextResource.ScopeID = item.ScopeID
+	}
+	provider := mcpContextProvider{service: s}
+	var arguments map[string]any
+	var err error
+	if len(input.Secret) == 0 && contextResource.ID != "" {
+		arguments, err = provider.agentArguments(ctx, contextResource, map[string]any{})
+	} else {
+		arguments, err = provider.agentArgumentsWithSecret(contextResource, map[string]any{}, input.Secret)
+	}
+	if err == nil {
+		err = s.testAgentHealth(ctx, input.Kind, input.MCPResourceID, arguments)
+	}
+	return time.Since(started).Milliseconds(), err
+}
+
+func (s *Service) testAgentHealth(ctx context.Context, kind, mcpResourceID string, arguments map[string]any) error {
+	healthTool, ok := toolcatalog.HealthToolName(kind)
+	if !ok {
+		return fmt.Errorf("%s does not expose a health-check tool", strings.TrimSpace(kind))
+	}
+	allowed := agentToolNames(kind)
+	if _, ok := allowed[healthTool]; !ok {
+		return fmt.Errorf("%s Agent tools do not allow health-check tool %q", strings.TrimSpace(kind), healthTool)
+	}
+	mcpResourceID = strings.TrimSpace(mcpResourceID)
+	if mcpResourceID == "" {
+		return errors.New("Agent resource requires an MCP association")
+	}
+	snapshot, err := s.Discover(ctx, mcpResourceID)
+	if err != nil {
+		return fmt.Errorf("discover associated MCP tools: %w", err)
+	}
+	for _, tool := range snapshot.Tools {
+		if tool.Name == healthTool {
+			_, err = s.Call(ctx, mcpResourceID, healthTool, arguments)
+			if err != nil {
+				return fmt.Errorf("call health-check tool %q: %w", healthTool, err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("associated MCP does not expose health-check tool %q for %s", healthTool, strings.TrimSpace(kind))
+}
+
 func (s *Service) callConfigured(ctx context.Context, server resource.Resource, config Config, name string, arguments map[string]any) (json.RawMessage, error) {
 	name = strings.TrimSpace(name)
 	if !matchesTool(name, config.ToolAllowlist) {
@@ -205,6 +300,9 @@ func (s *Service) callConfigured(ctx context.Context, server resource.Resource, 
 	if err != nil {
 		return nil, err
 	}
+	if err := toolCallError(result); err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return nil, err
@@ -224,7 +322,7 @@ func (s *Service) server(ctx context.Context, resourceID string) (resource.Resou
 	if err != nil {
 		return resource.Resource{}, Config{}, err
 	}
-	if server.Kind != "MCPServer" || !allows(ctx, server.ScopeID, server.ID) {
+	if server.Kind != "MCP" || !allows(ctx, server.ScopeID, server.ID) {
 		return resource.Resource{}, Config{}, authorization.ErrForbidden
 	}
 	config, err := configFromWithSecurity(server.Config, s.enhancedSecurity)

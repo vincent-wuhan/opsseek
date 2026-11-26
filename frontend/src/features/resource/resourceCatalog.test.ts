@@ -60,6 +60,12 @@ describe('resource catalog types and tags', () => {
     expect(resourceCatalogTagsFor('TongHttpServer')).toEqual(['前端代理']);
     expect(resourceCatalogTagsFor('RabbitMQ')).toEqual(['消息队列']);
     expect(resourceCatalogTagsFor('Kafka')).toEqual(['消息队列']);
+    expect(resourceCatalogTagsFor('NATS')).toEqual(['消息队列']);
+    expect(resourceDomainFor('NATS')).toBe('微服务');
+    expect(resourceCategoryOptions.NATS).toEqual(['Direct', 'Agent']);
+    expect(resourceEndpointFor({ kind: 'NATS', config: { url: 'nats://nats:4222' } })).toBe(
+      'nats://nats:4222'
+    );
     for (const kind of ['PostgreSQL', 'MySQL', 'Oracle', 'OceanBase']) {
       expect(resourceCatalogTagsFor(kind)).toEqual(['关系库']);
       expect(resourceDomainFor(kind)).toBe('数据库');
@@ -70,7 +76,7 @@ describe('resource catalog types and tags', () => {
     expect(resourceCatalogTagsFor('Elasticsearch')).toEqual(['检索库']);
     expect(resourceCatalogTagsFor('MongoDB')).toEqual(['文档库']);
     expect(resourceCatalogTagsFor('MinIO')).toEqual(['对象存储']);
-    expect(resourceCatalogTagsFor('MCPServer')).toEqual(['模型工具']);
+    expect(resourceCatalogTagsFor('MCP')).toEqual(['模型工具']);
     expect(resourceCatalogTagOptions).not.toContain('监控');
   });
 
@@ -116,6 +122,7 @@ describe('resource catalog types and tags', () => {
     expect(resourceDomainFor('TongRDS')).toBe('数据库');
     expect(resourceDomainFor('Kafka')).toBe('微服务');
     expect(resourceDomainFor('RabbitMQ')).toBe('微服务');
+    expect(resourceDomainFor('NATS')).toBe('微服务');
   });
 
   it('uses distinct group and brand icons for the resource rail', () => {

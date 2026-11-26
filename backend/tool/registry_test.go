@@ -13,7 +13,7 @@ func TestRegistryKeepsMinimalDefinitionAndInvokesWithAdapterConnection(t *testin
 	tool := ToolFunc{
 		Def: Definition{
 			Name:        "docker_info",
-			Description: "Read Docker Engine information.",
+			Description: "读取 Docker Engine 信息。",
 			InputSchema: json.RawMessage(`{"type":"object"}`),
 		},
 		Fn: func(_ context.Context, invocation Invocation) (Result, error) {

@@ -62,6 +62,18 @@ func (h authorizationHandler) requirePermission(permission authorization.Permiss
 					}
 					ctx = authorization.WithResourceReadFilter(ctx, readFilter)
 				}
+				if permission == authorization.DiagnosisStart || permission == authorization.InspectionExecute {
+					if execution, ok := h.service.(interface {
+						WithExecutionCapabilities(context.Context, authorization.Subject) (context.Context, error)
+					}); ok {
+						var capabilityErr error
+						ctx, capabilityErr = execution.WithExecutionCapabilities(ctx, authorization.Subject{UserID: user.ID})
+						if capabilityErr != nil {
+							writeInternalError(writer, request, "execution permission lookup", capabilityErr)
+							return
+						}
+					}
+				}
 				next.ServeHTTP(writer, request.WithContext(ctx))
 				return
 			}

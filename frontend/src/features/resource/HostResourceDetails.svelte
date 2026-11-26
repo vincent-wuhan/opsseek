@@ -17,7 +17,7 @@
   $: accessSummary = hostAccessSummary(subtype, config);
   $: connectionEndpoint =
     accessMode === 'agent'
-      ? mcpServerEndpoint || '关联 MCPServer'
+      ? mcpServerEndpoint || '关联 MCP'
       : resourceEndpointFor(resource);
   $: tags = labelTags(resource.labels);
 </script>

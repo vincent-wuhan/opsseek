@@ -22,7 +22,7 @@ type ConnectionInput struct {
 }
 type ToolInfo struct{ Name, Description string }
 
-var tools = []ToolInfo{{"rabbitmq_health", "Check RabbitMQ Management API health and overview."}, {"rabbitmq_overview", "Read RabbitMQ cluster overview and message totals."}, {"rabbitmq_nodes", "List RabbitMQ nodes and resource usage."}, {"rabbitmq_queues", "List bounded RabbitMQ queues and message rates."}, {"rabbitmq_exchanges", "List RabbitMQ exchanges."}, {"rabbitmq_connections", "List RabbitMQ client connections."}, {"rabbitmq_channels", "List RabbitMQ channels and consumer counts."}, {"rabbitmq_consumers", "List RabbitMQ consumers."}, {"rabbitmq_vhosts", "List RabbitMQ virtual hosts."}}
+var tools = []ToolInfo{{"rabbitmq_health", "检查 RabbitMQ 管理 API 健康状态并读取概览。"}, {"rabbitmq_overview", "读取 RabbitMQ 集群概览和消息总量。"}, {"rabbitmq_nodes", "列出 RabbitMQ 节点及其资源用量。"}, {"rabbitmq_queues", "列出有界的 RabbitMQ 队列和消息速率。"}, {"rabbitmq_exchanges", "列出 RabbitMQ 交换机。"}, {"rabbitmq_connections", "列出 RabbitMQ 客户端连接。"}, {"rabbitmq_channels", "列出 RabbitMQ 通道和消费者数量。"}, {"rabbitmq_consumers", "列出 RabbitMQ 消费者。"}, {"rabbitmq_vhosts", "列出 RabbitMQ 虚拟主机。"}}
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {

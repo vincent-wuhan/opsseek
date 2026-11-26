@@ -14,6 +14,8 @@ make up
 
 `make up` 会创建 `.env`、构建 `opsseek-app` 镜像，并启动 PostgreSQL 与嵌入式 App。App 启动时自动迁移数据库；首次打开登录页时初始化管理员密码。不需要单独执行 `migrate` 或 `admin` 命令。
 
+所有主服务共用 `backend/cmd/server` 入口，通过 `OPSK_SERVICE_ROLES=server,scheduler,worker` 选择角色；为空时默认三者全开。`server` 提供 API 与诊断，`scheduler` 调度巡检，`worker` 执行巡检和通知。App 嵌入前端，默认一个进程即可完整运行；原 `api-*` 服务命令改为 `server-*`，HTTP API 路径不变。
+
 停止或清理：
 
 ```bash
@@ -21,10 +23,10 @@ make down     # 停止 PostgreSQL 和 App，保留数据
 make clean    # 删除 Compose 容器、网络和数据卷
 ```
 
-需要拆分运行 API、Worker、Scheduler 和 Frontend 时：
+需要拆分运行 Server、Worker、Scheduler 和 Frontend 时：
 
 ```bash
-make api-up
+make server-up
 make worker-up
 make scheduler-up
 make frontend-up
@@ -35,7 +37,7 @@ make frontend-up
 ```bash
 make env
 make db-up
-make api-run       # 另开终端运行 Worker、Scheduler 或 Frontend
+make server-run       # 另开终端运行 Worker、Scheduler 或 Frontend
 ```
 
 嵌入前端的单进程开发入口：
@@ -67,7 +69,7 @@ make help       # 查看全部入口
 make test       # Go 与前端单元测试
 make lint       # 静态检查和部署脚本检查
 make build      # 构建本地二进制
-make image      # 构建 API、Worker、Scheduler、Frontend、App 五个镜像
+make image      # 构建 Server、Worker、Scheduler、Frontend、App 五个镜像
 ```
 
 可观察性组件：`make obs-up`、`make obs-down`、`make obs-clean`、`make obs-logs`。数据库与可观察性一起管理使用 `make infra-up`、`make infra-down`、`make infra-clean`、`make infra-logs`。

@@ -1,0 +1,176 @@
+//go:build integration
+
+package migrations
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"opsseek/backend/inspection"
+)
+
+func TestConcurrentSchedulersAndWorkers(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var scope, resource, channel string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' LIMIT 1`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1::uuid,'PostgreSQL','role-test') RETURNING id::text`, scope).Scan(&resource); err != nil {
+		t.Fatal(err)
+	}
+	first, second := inspection.NewStore(pool), inspection.NewStore(pool)
+	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, Cron: "* * * * *", Timezone: "UTC", TargetLabels: map[string]string{}, TargetResourceIDs: []string{resource}, NotificationMode: inspection.NotifyNone, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Minute)
+	var scheduled [2]int
+	var errs [2]error
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i, store := range []inspection.Store{first, second} {
+		wg.Add(1)
+		go func() { defer wg.Done(); <-start; scheduled[i], errs[i] = store.ScheduleDue(ctx, now) }()
+	}
+	close(start)
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scheduled[0]+scheduled[1] != 1 {
+		t.Fatalf("two schedulers created %v runs", scheduled)
+	}
+	if n, err := second.ScheduleDue(ctx, now); err != nil || n != 0 {
+		t.Fatalf("same scheduling window repeated: %d %v", n, err)
+	}
+	var jobs [2]inspection.Job
+	var claimed [2]bool
+	start = make(chan struct{})
+	for i, store := range []inspection.Store{first, second} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			jobs[i], claimed[i], errs[i] = store.ClaimJob(ctx, fmt.Sprintf("worker-%d", i), time.Minute)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	winner := -1
+	for i := range jobs {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if claimed[i] {
+			if winner >= 0 {
+				t.Fatal("two workers claimed the same run")
+			}
+			winner = i
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no worker claimed the scheduled run")
+	}
+	job := jobs[winner]
+	if _, err := pool.Exec(ctx, `UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1::uuid`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	recovered, ok, err := second.ClaimJob(ctx, "replacement", time.Minute)
+	if err != nil || !ok || recovered.ID != job.ID || recovered.Attempt != 2 {
+		t.Fatalf("expired lease not recovered: %+v %v %v", recovered, ok, err)
+	}
+	if err := first.FinishJob(ctx, job.ID, job.LeaseOwner, nil); err == nil {
+		t.Fatal("old lease owner completed a reclaimed job")
+	}
+	runs, err := first.ListRuns(ctx, scope, 10)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("run count: %d %v", len(runs), err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::uuid,'role-test','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,channel_id) VALUES($1::uuid,$2::uuid,$3::uuid)`, job.RunID, scope, channel); err != nil {
+		t.Fatal(err)
+	}
+	start = make(chan struct{})
+	for i, store := range []inspection.Store{first, second} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, claimed[i], errs[i] = store.ClaimNotification(ctx, fmt.Sprintf("notifier-%d", i), time.Minute)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || claimed[0] == claimed[1] {
+		t.Fatalf("notification must have one owner: %v %v", claimed, errs)
+	}
+}
+
+func TestCancelledSchedulerReleasesLock(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(context.Background())
+	if _, err := blocker.Exec(ctx, `LOCK TABLE inspection_tasks IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := inspection.NewStore(pool).ScheduleDue(runCtx, time.Now()); done <- err }()
+	// Observe the scheduler waiting on our isolated table, then cancel while it owns the advisory lock.
+	for {
+		var waiting bool
+		err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='inspection_tasks'::regclass AND NOT granted)`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled scheduler unexpectedly succeeded")
+		}
+	case <-ctx.Done():
+		t.Fatal("cancelled scheduler did not finish")
+	}
+	probe, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Rollback(context.Background())
+	var locked bool
+	for !locked {
+		if err := probe.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, int64(0x4f50534b494e5332)).Scan(&locked); err != nil {
+			t.Fatalf("scheduler lock was not released before deadline: %v", err)
+		}
+		if !locked {
+			// PostgreSQL may still be processing the cancelled connection's disconnect.
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}

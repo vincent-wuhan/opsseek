@@ -95,3 +95,29 @@ func TestResourceSubtypeDirectAgentKinds(t *testing.T) {
 		t.Fatal("validateResourceSubtype(PostgreSQL, API) error = nil")
 	}
 }
+
+func TestValidateAccessConfigForNATS(t *testing.T) {
+	if err := validateAccessConfig("NATS", AccessModeDirect, map[string]any{}); err == nil {
+		t.Fatal("validateAccessConfig(NATS Direct without url) error = nil")
+	}
+	if err := validateAccessConfig("NATS", AccessModeDirect, map[string]any{"url": "nats://nats.example:4222"}); err != nil {
+		t.Fatalf("validateAccessConfig(NATS Direct with url) error = %v", err)
+	}
+	if err := validateAccessConfig("NATS", AccessModeAgent, map[string]any{}); err != nil {
+		t.Fatalf("validateAccessConfig(NATS Agent) error = %v", err)
+	}
+}
+
+func TestValidateAccessConfigForObservabilityHealthResources(t *testing.T) {
+	for _, kind := range []string{"Tempo", "Jaeger", "Skywalking", "Alertmanager"} {
+		if err := validateAccessConfig(kind, AccessModeDirect, map[string]any{}); err == nil {
+			t.Errorf("validateAccessConfig(%s Direct without url) error = nil", kind)
+		}
+		if err := validateAccessConfig(kind, AccessModeDirect, map[string]any{"url": "https://example.test"}); err != nil {
+			t.Errorf("validateAccessConfig(%s Direct with url) error = %v", kind, err)
+		}
+		if err := validateAccessConfig(kind, AccessModeAgent, map[string]any{}); err != nil {
+			t.Errorf("validateAccessConfig(%s Agent) error = %v", kind, err)
+		}
+	}
+}

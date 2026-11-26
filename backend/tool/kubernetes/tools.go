@@ -42,36 +42,36 @@ type ListTool struct {
 }
 
 var listTools = []ListTool{
-	{ToolInfo: ToolInfo{Name: "kubernetes_namespaces", Description: "List Kubernetes namespaces."}, Resource: "namespaces"},
-	{ToolInfo: ToolInfo{Name: "kubernetes_nodes", Description: "List Kubernetes nodes."}, Resource: "nodes"},
-	{ToolInfo: ToolInfo{Name: "kubernetes_pods", Description: "List Kubernetes pods."}, Resource: "pods"},
-	{ToolInfo: ToolInfo{Name: "kubernetes_services", Description: "List Kubernetes services."}, Resource: "services"},
-	{ToolInfo: ToolInfo{Name: "kubernetes_configmaps", Description: "List Kubernetes ConfigMaps."}, Resource: "configmaps"},
-	{ToolInfo: ToolInfo{Name: "kubernetes_ingresses", Description: "List Kubernetes ingresses."}, Resource: "ingresses"},
-	{ToolInfo: ToolInfo{Name: "kubernetes_endpoint_slices", Description: "List Kubernetes EndpointSlices."}, Resource: "endpointslices"},
-	{ToolInfo: ToolInfo{Name: "kubernetes_events", Description: "List Kubernetes events."}, Resource: "events"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_namespaces", Description: "列出 Kubernetes 命名空间。"}, Resource: "namespaces"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_nodes", Description: "列出 Kubernetes 节点。"}, Resource: "nodes"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_pods", Description: "列出 Kubernetes Pod。"}, Resource: "pods"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_services", Description: "列出 Kubernetes Service。"}, Resource: "services"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_configmaps", Description: "列出 Kubernetes ConfigMap。"}, Resource: "configmaps"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_ingresses", Description: "列出 Kubernetes Ingress。"}, Resource: "ingresses"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_endpoint_slices", Description: "列出 Kubernetes EndpointSlice。"}, Resource: "endpointslices"},
+	{ToolInfo: ToolInfo{Name: "kubernetes_events", Description: "列出 Kubernetes 事件。"}, Resource: "events"},
 }
 
 func ListTools() []ListTool { return append([]ListTool(nil), listTools...) }
 
 func AvailableTools() []ToolInfo {
 	items := []ToolInfo{
-		{Name: "kubernetes_cluster_info", Description: "Read Kubernetes version and connection information."},
-		{Name: "kubernetes_api_resources", Description: "List API resources supported by the connected cluster."},
+		{Name: "kubernetes_cluster_info", Description: "读取 Kubernetes 版本和连接信息。"},
+		{Name: "kubernetes_api_resources", Description: "列出当前集群支持的 API 资源。"},
 	}
 	for _, item := range listTools {
 		items = append(items, item.ToolInfo)
 	}
 	items = append(items,
-		ToolInfo{Name: "kubernetes_workloads", Description: "List Kubernetes workloads."},
-		ToolInfo{Name: "kubernetes_resource_search", Description: "Search Kubernetes resource names by keyword."},
-		ToolInfo{Name: "kubernetes_workload_pods", Description: "Resolve the running Pods for one Kubernetes workload, including each Pod IP and declared container ports. Use this to map an application workload to concrete Pod instances before checking per-Pod state, logs or metrics; results are workload-scoped and may be paginated."},
-		ToolInfo{Name: "kubernetes_pod_stat", Description: "Read current pod CPU and memory usage from the Kubernetes Metrics API. Pod metrics are instance-level; kubernetes_node_stat reports node-level metrics. Metrics API availability depends on the cluster."},
-		ToolInfo{Name: "kubernetes_node_stat", Description: "Read current node CPU and memory usage from the Kubernetes Metrics API."},
-		ToolInfo{Name: "kubernetes_pod_logs", Description: "Read bounded, non-following pod logs."},
-		ToolInfo{Name: "kubernetes_pod_file", Description: "Read a bounded regular file from a Kubernetes pod."},
-		ToolInfo{Name: "kubernetes_resource_get", Description: "Get an allowlisted Kubernetes resource by name."},
-		ToolInfo{Name: "kubernetes_health", Description: "Check Kubernetes API health."})
+		ToolInfo{Name: "kubernetes_workloads", Description: "列出 Kubernetes 工作负载。"},
+		ToolInfo{Name: "kubernetes_resource_search", Description: "按关键词搜索 Kubernetes 资源名称。"},
+		ToolInfo{Name: "kubernetes_workload_pods", Description: "解析指定 Kubernetes 工作负载当前运行的 Pod，包括 Pod IP 和声明的容器端口。可先用此工具将应用工作负载对应到具体 Pod，再检查单个 Pod 的状态、日志或指标；结果限定在该工作负载范围内，可能需要分页。"},
+		ToolInfo{Name: "kubernetes_pod_stat", Description: "通过 Kubernetes Metrics API 读取当前 Pod 的 CPU 和内存用量。Pod 指标属于实例级数据；kubernetes_node_stat 提供节点级指标。集群需启用 Metrics API。"},
+		ToolInfo{Name: "kubernetes_node_stat", Description: "通过 Kubernetes Metrics API 读取当前节点的 CPU 和内存用量。"},
+		ToolInfo{Name: "kubernetes_pod_logs", Description: "读取有界的 Pod 日志，不持续跟随日志流。"},
+		ToolInfo{Name: "kubernetes_pod_file", Description: "读取 Kubernetes Pod 内的有界普通文件。"},
+		ToolInfo{Name: "kubernetes_resource_get", Description: "按名称获取白名单内的 Kubernetes 资源。"},
+		ToolInfo{Name: "kubernetes_health", Description: "检查 Kubernetes API 健康状态。"})
 	return items
 }
 

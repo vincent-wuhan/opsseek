@@ -2,17 +2,15 @@ package connector
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"opsseek/backend/engine"
+	"opsseek/backend/toolcatalog"
 	"strings"
 	"time"
-
-	"opsseek/backend/engine"
 )
 
-// EngineProvider exposes existing connector capabilities through the
-// generic T02 context/tool contract. The connector service remains the policy
-// boundary for credentials, resource lookup, limits and read-only adapters.
+// EngineProvider exposes connector tools without resolving credentials until
+// the resource is selected for an execution.
 func (s *Service) EngineProvider() engine.ContextProvider {
 	return connectorContextProvider{service: s}
 }
@@ -20,13 +18,14 @@ func (s *Service) EngineProvider() engine.ContextProvider {
 type connectorContextProvider struct{ service *Service }
 
 func (connectorContextProvider) Kinds() []string {
-	return []string{"Host", "Docker", "Kubernetes", "Nacos", "Repository", "Prometheus", "Loki", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "MongoDB", "Kafka", "RabbitMQ", "Elasticsearch", "MinIO"}
+	return []string{"Host", "Docker", "Kubernetes", "Nacos", "Repository", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RabbitMQ", "NATS", "Elasticsearch", "MinIO"}
 }
+
+type engineToolAdder func(string, func(context.Context, map[string]any) (engine.ToolResult, error))
 
 func (connectorContextProvider) AccessModes() []string {
 	return []string{"direct", "git", "bundle", "virtual_machine", "containerized", "cloud_native", "虚拟机", "容器化", "云原生"}
 }
-
 func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.ContextResource) ([]engine.Tool, []engine.ContextFact, error) {
 	if p.service == nil || p.service.resources == nil {
 		return nil, nil, fmt.Errorf("connector service is unavailable")
@@ -40,8 +39,17 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 	}
 	tools := make([]engine.Tool, 0, 4)
 	var cleanup func() error
-	add := func(name, description string, schema json.RawMessage, fn func(context.Context, map[string]any) (engine.ToolResult, error)) {
-		schema = engine.DescribeToolParameters(resource.Kind, schema)
+	var registrationErr error
+	add := engineToolAdder(func(name string, fn func(context.Context, map[string]any) (engine.ToolResult, error)) {
+		if registrationErr != nil {
+			return
+		}
+		contract, ok := toolcatalog.LookupObject(resource.Kind, name)
+		if !ok {
+			registrationErr = fmt.Errorf("tool %q has no registered contract for resource type %q", name, resource.Kind)
+			return
+		}
+		schema := contract.InputSchema
 		if engine.IsDatabaseKind(resource.Kind) {
 			invoke := fn
 			fn = func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
@@ -53,8 +61,8 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 				return result, nil
 			}
 		}
-		tools = append(tools, engine.ToolFunc{Def: engine.ToolDefinition{Name: name, Description: description, InputSchema: schema, Source: "connector", ResourceID: resource.ID, ReadOnly: true}, Fn: fn})
-	}
+		tools = append(tools, engine.ToolFunc{Def: engine.ToolDefinition{Name: contract.Name, Description: contract.Description, ShortDescription: contract.ShortDescription, InputSchema: contract.InputSchema, Source: "connector", ResourceID: resource.ID, ReadOnly: contract.ReadOnly}, Fn: fn})
+	})
 	switch resource.Kind {
 	case "Host":
 		if err := p.service.resolveHostTools(ctx, resource, add); err != nil {
@@ -65,23 +73,34 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 			return nil, nil, err
 		}
 	case "Prometheus":
-		add("connector.query_metrics", "Query bounded Prometheus metrics.", metricsSchema, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+		add("prometheus_health", func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
+			return healthResult(p.service, runCtx, resource.ID)
+		})
+		add("connector.query_metrics", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 			query, err := parseMetricsQuery(args)
 			if err != nil {
 				return engine.ToolResult{}, err
 			}
 			return evidenceResult(p.service.QueryMetrics(runCtx, resource.ID, query))
 		})
-		add("connector.get_alerts", "Read active Prometheus alerts.", alertsSchema, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+		add("connector.get_alerts", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 			return evidenceResult(p.service.GetAlerts(runCtx, resource.ID, AlertsQuery{ActiveOnly: boolArg(args, "active_only", true)}))
 		})
 	case "Loki":
-		add("connector.query_logs", "Query bounded logs.", logsSchema, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+		add("loki_health", func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
+			return healthResult(p.service, runCtx, resource.ID)
+		})
+		add("connector.query_logs", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 			query, err := parseLogsQuery(args)
 			if err != nil {
 				return engine.ToolResult{}, err
 			}
 			return evidenceResult(p.service.QueryLogs(runCtx, resource.ID, query))
+		})
+	case "Tempo", "Jaeger", "Skywalking", "Alertmanager":
+		healthTool, _ := toolcatalog.HealthToolName(resource.Kind)
+		add(healthTool, func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
+			return healthResult(p.service, runCtx, resource.ID)
 		})
 	case "Kubernetes":
 		if err := p.service.resolveKubernetesTools(ctx, resource, add); err != nil {
@@ -93,6 +112,10 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 		}
 	case "Redis":
 		if err := p.service.resolveRedisTools(ctx, resource, add); err != nil {
+			return nil, nil, err
+		}
+	case "TongRDS":
+		if err := p.service.resolveTongRDSTools(ctx, resource, add); err != nil {
 			return nil, nil, err
 		}
 	case "MongoDB":
@@ -115,6 +138,10 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 		if err := p.service.resolveRabbitMQTools(ctx, resource, add); err != nil {
 			return nil, nil, err
 		}
+	case "NATS":
+		if err := p.service.resolveNATSTools(ctx, resource, add); err != nil {
+			return nil, nil, err
+		}
 	case "MinIO":
 		if err := p.service.resolveMinIOTools(ctx, resource, add); err != nil {
 			return nil, nil, err
@@ -124,7 +151,9 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 			return nil, nil, err
 		}
 	case "Repository":
-		if err := p.service.resolveRepositoryTools(ctx, resource, add, func(value func() error) { cleanup = value }); err != nil {
+		if err := p.service.resolveRepositoryTools(ctx, resource, add, func(value func() error) {
+			cleanup = value
+		}); err != nil {
 			return nil, nil, err
 		}
 	case "Kafka":
@@ -135,6 +164,12 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 		if err := p.service.resolveElasticsearchTools(ctx, resource, add); err != nil {
 			return nil, nil, err
 		}
+	}
+	if registrationErr != nil {
+		if cleanup != nil {
+			_ = cleanup()
+		}
+		return nil, nil, registrationErr
 	}
 	if cleanup != nil {
 		for i, tool := range tools {
@@ -163,10 +198,6 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 	return tools, facts, nil
 }
 
-var metricsSchema = json.RawMessage(`{"type":"object","required":["query","start","end","step_seconds"],"properties":{"query":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"step_seconds":{"type":"integer"}},"additionalProperties":false}`)
-var logsSchema = json.RawMessage(`{"type":"object","required":["query","start","end","limit"],"properties":{"query":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"limit":{"type":"integer"}},"additionalProperties":false}`)
-var alertsSchema = json.RawMessage(`{"type":"object","properties":{"active_only":{"type":"boolean"}},"additionalProperties":false}`)
-
 func evidenceResult(evidence Evidence, err error) (engine.ToolResult, error) {
 	if err != nil {
 		return engine.ToolResult{}, err
@@ -174,6 +205,16 @@ func evidenceResult(evidence Evidence, err error) (engine.ToolResult, error) {
 	return engine.ToolResult{Output: evidence, Untrusted: true}, nil
 }
 
+func healthResult(service *Service, ctx context.Context, resourceID string) (engine.ToolResult, error) {
+	item, adapter, err := service.adapter(ctx, resourceID)
+	if err != nil {
+		return engine.ToolResult{}, err
+	}
+	if err := service.executeForResource(ctx, item, adapter.Test); err != nil {
+		return engine.ToolResult{}, err
+	}
+	return engine.ToolResult{Output: map[string]any{"status": "healthy"}, Untrusted: true}, nil
+}
 func parseMetricsQuery(args map[string]any) (MetricsQuery, error) {
 	start, err := timeArg(args, "start")
 	if err != nil {

@@ -18,7 +18,7 @@ UPDATE resource_schemas
     ('Elasticsearch', 'Elasticsearch', 'Elasticsearch 搜索服务连接配置。', 'search'),
     ('GenericMiddleware', '通用中间件', '无法归入具体类型的中间件或平台服务。', 'middleware'),
     ('LLMProvider', '大模型服务', 'OpenAI 兼容或其他大模型服务提供方。', 'llm'),
-    ('MCPServer', 'MCP 服务', '提供受控工具能力的 MCP 服务。', 'mcp'),
+    ('MCP', 'MCP 服务', '提供受控工具能力的 MCP 服务。', 'mcp'),
     ('Skill', '诊断技能', '可被受控 Runner 调用的诊断技能。', 'skill'),
     ('Prometheus', 'Prometheus', 'Prometheus 指标服务连接配置。', 'metrics'),
     ('Loki', 'Loki', 'Loki 日志服务连接配置。', 'logs'),

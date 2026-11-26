@@ -114,12 +114,12 @@ Docker 公共工具迁移、Direct 适配器和 MCP Server 薄适配器已在 T0
 
 ### 实施内容
 
-- 资源模型以 `subtype` 表达 Direct/Agent，以 `agent_ref` 关联 MCPServer；两者是唯一权威字段。
+- 资源模型以 `subtype` 表达 Direct/Agent，以 `agent_ref` 关联 MCP；两者是唯一权威字段。
 - 0034 迁移完成过渡数据回填，0035 迁移收敛到 `subtype`/`agent_ref`，并恢复已有 `served_by_mcp` 关系和关联索引。
-- Resource API 支持创建和更新接入方式及 MCPServer 关联；服务层校验接入方式、关联对象类型、活动状态、权限范围、自关联和字段冲突。
+- Resource API 支持创建和更新接入方式及 MCP 关联；服务层校验接入方式、关联对象类型、活动状态、权限范围、自关联和字段冲突。
 - ContextResource 携带 `subtype`、`agent_ref`、资源配置和资源密文存在标记；资源密文不进入上下文 JSON 序列化。
 - Context Resolver 按 `subtype` 选择唯一 Provider：Direct 仅选择声明 Direct 的 Connector，Agent 仅选择声明 Agent 的 MCP Provider；Agent 缺少 MCP Provider 时明确失败，不回退到 Direct。
-- MCP Provider 对 Agent 使用关联 MCPServer 资源进行发现和调用，但工具定义、事实、审计和权限主体仍使用逻辑资源 ID。
+- MCP Provider 对 Agent 使用关联 MCP 资源进行发现和调用，但工具定义、事实、审计和权限主体仍使用逻辑资源 ID。
 - API 与 Worker 均注册 MCP Context Provider，确保后台诊断和 HTTP 请求使用同一解析路径。
 
 ### 验收边界
@@ -170,7 +170,7 @@ Docker 公共工具迁移、Direct 适配器和 MCP Server 薄适配器已在 T0
 
 - 公共包 `backend/tool/postgresql` 固定提供 12 个只读工具：健康、活跃会话、长查询、等待锁、复制、容量、用户表统计、指定用户表列、性能与参数、VACUUM 参数、已安装扩展和数据库概要。
 - Direct Provider 使用 PostgreSQL 逻辑资源的 config 和加密 credential 注入连接；工具 schema 不暴露主机、数据库、账号或密码。
-- Agent 资源仅通过 `agent_ref` 对应的 MCPServer 发现和调用同名工具。Agent schema 仅保留业务参数，连接字段由逻辑资源服务器端注入，且 Agent 解析失败不会回退到 Direct。
+- Agent 资源仅通过 `agent_ref` 对应的 MCP 发现和调用同名工具。Agent schema 仅保留业务参数，连接字段由逻辑资源服务器端注入，且 Agent 解析失败不会回退到 Direct。
 - 新增 PostgreSQL MCP 可执行程序、草稿连接测试 API、Direct/Agent 专用资源创建、编辑、总结核验和详情展示；0037 迁移更新资源 schema 和内置 Skill 工具契约。
 - 前端专用创建/编辑流程已验收：`PostgreSQLConnectionStep`/`PostgreSQLReviewStep` 提供 Direct/Agent 配置、连接测试、总结核验和编辑回填；Agent 模式不保存 Direct 数据库凭据。
 - 移除旧的 `connector.inspect_postgresql` 聚合快照、PostgreSQL Inspector 接口、Worker 调用和旧工具名注册。
@@ -188,9 +188,9 @@ Docker 公共工具迁移、Direct 适配器和 MCP Server 薄适配器已在 T0
 ### 实施内容
 
 - 公共包 `backend/tool/redis` 固定提供 `redis_health`、`redis_memory`、`redis_clients`、`redis_replication`、`redis_slowlog`、`redis_database_info` 六项只读工具。
-- Direct Provider 与 Redis MCP Server 共享工具名、Schema、DTO 和错误边界；Agent 通过 `agent_ref` 调用 MCPServer，连接字段由服务端注入且不会暴露给模型。
+- Direct Provider 与 Redis MCP Server 共享工具名、Schema、DTO 和错误边界；Agent 通过 `agent_ref` 调用 MCP，连接字段由服务端注入且不会暴露给模型。
 - 前端新增 Redis Direct/Agent 配置、草稿连接测试、创建/编辑、总结核验和详情工具列表，样式与 PostgreSQL/Docker/Kubernetes 一致；0038 迁移更新 Redis 资源 schema 与内置 Skill 工具契约。
-- 前端专用创建/编辑流程已验收：`RedisConnectionStep`/`RedisReviewStep` 覆盖 Host、Port、Database、凭据、MCPServer 关联、连接测试、总结核验和编辑回填；Agent 模式清理 Direct 凭据关联。
+- 前端专用创建/编辑流程已验收：`RedisConnectionStep`/`RedisReviewStep` 覆盖 Host、Port、Database、凭据、MCP 关联、连接测试、总结核验和编辑回填；Agent 模式清理 Direct 凭据关联。
 - 仅调用 PING、固定 INFO 分区、DBSIZE、SLOWLOG GET 20；不接受任意 Redis 命令、不扫描全量 Key，慢日志只返回命令名和参数数量。
 
 ### 验证步骤和结果
@@ -207,11 +207,11 @@ Docker 公共工具迁移、Direct 适配器和 MCP Server 薄适配器已在 T0
 
 ### 实施内容
 
-- 新增 Nacos 资源，支持 Direct/Agent 子类型、统一连接配置、凭据及 MCPServer 关联。
+- 新增 Nacos 资源，支持 Direct/Agent 子类型、统一连接配置、凭据及 MCP 关联。
 - 公共包 `backend/tool/nacos` 提供服务端状态、命名空间、服务列表、服务实例、配置元数据和配置详情六项固定只读 API 工具。
 - Direct Provider、Nacos MCP Server 与 Agent 使用统一工具名称、业务 Schema 和结果 DTO；连接字段由服务端注入，禁止模型覆盖。
 - 前端新增 Nacos 创建、编辑、连接测试、总结核验和详情工具列表；资源目录调整为用户指定顺序。
-- 前端专用创建/编辑流程已验收：`NacosConnectionStep`/`NacosReviewStep` 覆盖 Host、Port、Scheme、Context Path、用户名/密码、Access Token、MCPServer 关联、连接测试、总结核验和编辑回填。
+- 前端专用创建/编辑流程已验收：`NacosConnectionStep`/`NacosReviewStep` 覆盖 Host、Port、Scheme、Context Path、用户名/密码、Access Token、MCP 关联、连接测试、总结核验和编辑回填。
 - 0039 迁移新增 Nacos 资源 Schema。
 
 ### 验证步骤和结果
@@ -232,7 +232,7 @@ Docker 公共工具迁移、Direct 适配器和 MCP Server 薄适配器已在 T0
 - 新增 `backend/tool/kafka` 公共 Kafka 工具包，固定提供 `kafka_health`、`kafka_brokers`、`kafka_topics`、`kafka_consumer_groups`、`kafka_consumer_lag`、`kafka_cluster_info`、`kafka_topic_partitions` 七项只读工具。
 - 工具覆盖 Kafka Exporter 风格的健康摘要、Controller、Broker、Topic 分区/复制/ISR/离线副本、消费组成员数、消费积压和指定 Topic 分区明细；Topic、消费组和积压结果设置上限并稳定排序。
 - Connector Direct Provider、Kafka MCP Server 和 Agent 参数注入共享同一公共工具契约。Direct 连接信息由资源配置和凭据提供，Agent 通过 `agent_ref` 发现 MCP 工具并由服务端注入资源拥有的连接字段，不允许模型覆盖 Broker、TLS 或凭据。
-- Kafka 资源前端新增 Direct/Agent 创建、编辑、Broker/TLS/SASL/超时配置、MCPServer 关联、草稿连接测试、总结核验和详情工具列表；资源目录已加入 Kafka。
+- Kafka 资源前端新增 Direct/Agent 创建、编辑、Broker/TLS/SASL/超时配置、MCP 关联、草稿连接测试、总结核验和详情工具列表；资源目录已加入 Kafka。
 - 0042 迁移更新 Kafka `resource_schemas` 并新增不可变内置 Skill 版本，未改写已应用历史迁移。
 
 ### 验证步骤和结果
@@ -254,7 +254,7 @@ Docker 公共工具迁移、Direct 适配器和 MCP Server 薄适配器已在 T0
 - 新增公共 `backend/tool/elasticsearch` 客户端，固定提供集群健康、集群信息、节点统计、用户索引、分片摘要、集群配置和指定索引 Mapping 七项只读工具。
 - Direct Provider、Elasticsearch MCP Server 和 Agent 统一使用公共工具；Agent 连接参数由资源侧注入，不能由模型覆盖。
 - 支持 URL、Basic Auth、HTTPS/TLS、可选跳过证书校验和请求超时；响应限制为 8 MiB，索引 Mapping 的索引名为必填参数。
-- 新增 0043 迁移和 Elasticsearch MCP 可执行程序；前端完成 Direct/Agent 创建、编辑回填、凭据更新、MCPServer 关联、草稿连接测试、总结核验，以及资源详情中的连接状态和固定工具列表展示。
+- 新增 0043 迁移和 Elasticsearch MCP 可执行程序；前端完成 Direct/Agent 创建、编辑回填、凭据更新、MCP 关联、草稿连接测试、总结核验，以及资源详情中的连接状态和固定工具列表展示。
 
 ### 验证步骤和结果
 
@@ -360,4 +360,4 @@ Application T06、PostgreSQL T07、Redis T08 和 Nacos T09 验收通过；三项
 
 - Bundle 上传在 S3 模式下以对象 `<prefix>/<resource-id>/repository.bundle` 保存完整 Bundle；每次上传会下载旧对象、合并分支、重新生成完整 Bundle 后原子覆盖对象。MinIO 和 pgsty/silo 均按 S3-compatible API 接入，支持 endpoint、bucket、access key、secret key 和 HTTP/HTTPS。
 - 当前尚未提供标准 Git Smart HTTP/SSH clone/fetch 服务，因此客户端还不能直接对 Bundle Repository 执行标准 `git clone`/`git pull`。
-- Repository MCP 可执行程序提供同一公共工具的 MCP 入口；实际 Agent 连接仍需在资源上关联可用的 MCPServer。
+- Repository MCP 可执行程序提供同一公共工具的 MCP 入口；实际 Agent 连接仍需在资源上关联可用的 MCP。

@@ -207,6 +207,15 @@ func (s *ExpertService) expert(ctx context.Context, id string) (Expert, error) {
 }
 
 func (s *ExpertService) CreateVersion(ctx context.Context, actorID, expertID string, config map[string]any) (ExpertVersion, error) {
+	return s.saveVersion(ctx, actorID, expertID, "", config)
+}
+func (s *ExpertService) UpdateVersion(ctx context.Context, expertID, versionID string, config map[string]any) (ExpertVersion, error) {
+	if strings.TrimSpace(versionID) == "" {
+		return ExpertVersion{}, invalid("version_id is required")
+	}
+	return s.saveVersion(ctx, "", expertID, versionID, config)
+}
+func (s *ExpertService) saveVersion(ctx context.Context, actorID, expertID, versionID string, config map[string]any) (ExpertVersion, error) {
 	item, err := s.expert(ctx, expertID)
 	if err != nil {
 		return ExpertVersion{}, err
@@ -232,6 +241,11 @@ func (s *ExpertService) CreateVersion(ctx context.Context, actorID, expertID str
 		if err := validator.ValidateExpertReferences(ctx, item.ScopeID, parsed); err != nil {
 			return ExpertVersion{}, err
 		}
+	}
+	if versionID != "" {
+		return s.Versions.(interface {
+			UpdateExpertVersion(context.Context, string, string, map[string]any) (ExpertVersion, error)
+		}).UpdateExpertVersion(ctx, item.ID, versionID, expertConfigMap(parsed))
 	}
 	return s.Versions.CreateExpertVersion(ctx, item.ID, expertConfigMap(parsed), strings.TrimSpace(actorID))
 }
@@ -370,7 +384,7 @@ func (r ExpertResolver) resolve(ctx context.Context, scopeID, expertID, versionI
 		}
 	}
 	profile := engine.Expert{
-		ExpertID: item.ID, ExpertVersionID: published.ID, ScopeID: item.ScopeID, Name: item.Name,
+		ExpertID: item.ID, ExpertVersionID: published.ID, Revision: published.Revision, ScopeID: item.ScopeID, Name: item.Name,
 		Description: config.Description, Version: config.Version,
 		Instruction: config.Instruction, Capabilities: config.Capabilities,
 		AllowedTools: config.AllowedTools, InputSchema: config.InputSchema,

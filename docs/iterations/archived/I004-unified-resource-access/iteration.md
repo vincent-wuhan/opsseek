@@ -48,7 +48,7 @@
 ## 2. 迭代范围
 
 - 建立协议无关的公共资源工具层、工具注册和统一结果/错误边界；
-- 在资源模型中明确 Direct/Agent 接入方式及 Agent 对应的 MCPServer；
+- 在资源模型中明确 Direct/Agent 接入方式及 Agent 对应的 MCP；
 - 将 Host、Docker、Kubernetes、Application、PostgreSQL、Redis、Repository 接入同一套 Direct/Agent 解析流程；
 - 将已有 Docker、Kubernetes MCP Server 改为公共工具层的薄适配器；
 - 让 Engine 按逻辑资源的接入方式注册内置工具或远程 MCP 工具；
@@ -56,7 +56,7 @@
 - 建立 Direct/MCP 一致性测试和真实资源集成验证；
 - 按优先级迁移 Kafka、Prometheus、Loki、RabbitMQ、Elasticsearch、MySQL、Oracle、OceanBase、TongRDS 等资源。
 
-不在本迭代范围内：把 MCP Server 分成 managed/external 两种运行时类型；让模型指定连接地址或凭据；开放任意命令、写 SQL 或未审批的资源变更；把 Provider、MCPServer、Skill、Expert 当作诊断资源工具集；为兼容旧工具名长期保留重复实现。
+不在本迭代范围内：把 MCP Server 分成 managed/external 两种运行时类型；让模型指定连接地址或凭据；开放任意命令、写 SQL 或未审批的资源变更；把 Provider、MCP、Skill、Expert 当作诊断资源工具集；为兼容旧工具名长期保留重复实现。
 
 ## 3. 需求清单
 
@@ -99,7 +99,7 @@
 - Host、Docker、Kubernetes、Application、PostgreSQL 和 Redis 均支持 Direct 和 Agent 两种接入方式；
 - 同一资源工具在 Direct 和 MCP 路径使用一致的工具名、业务参数、结果字段和错误语义；
 - Engine 根据 `subtype` 只选择一条执行路径，不发生 Direct/Agent 自动回退或双重调用；
-- MCPServer 不再按 managed/external 分支，项目提供的 MCP Server 与外部 MCP Server 使用同一 MCP 调用路径；
+- MCP 不再按 managed/external 分支，项目提供的 MCP Server 与外部 MCP Server 使用同一 MCP 调用路径；
 - 资源权限、凭据隔离、超时、取消、响应限制、脱敏和审计在两条路径均通过测试；
 - 旧 `connector.*` 资源业务工具和 MCP Server 中的重复实现已删除或明确迁移；
 - 后端单元、集成、竞态、API 和必要的前端测试通过，验收报告记录可复核证据；
@@ -129,13 +129,13 @@
 - **确认日期：** 2026-09-13
 - **用户确认：** PostgreSQL、Redis、Nacos 工具集统一及专用前端创建/编辑流程验收通过。
 - **验证证据：** `cd backend && go test ./...`、`cd frontend && npm run check && npm run test -- --run && npm run build`、`git diff --check` 均通过；前端 53 个测试通过。
-- **验收范围：** 三项资源的 Direct/Agent 配置、凭据处理、MCPServer 关联、编辑回填、草稿连接测试、总结核验、详情展示和资源目录接入；Nacos 真实服务验证受环境限制，已由契约测试覆盖。
+- **验收范围：** 三项资源的 Direct/Agent 配置、凭据处理、MCP 关联、编辑回填、草稿连接测试、总结核验、详情展示和资源目录接入；Nacos 真实服务验证受环境限制，已由契约测试覆盖。
 - **迁移链修复：** 恢复 `0001_initial.sql` 与已部署数据库 checksum 一致；修正 0037/0038 对 `resource_schemas` 的引用，并通过新增不可变 Skill 版本完成 PostgreSQL/Redis 工具更新。迁移 1–40 已在本机数据库执行验证。
 
 ### T12 完成记录
 
 - **确认日期：** 2026-09-13
-- **实现范围：** Kafka 资源支持 Direct/Agent 子类型、MCPServer 关联、凭据隔离和专用创建/编辑流程；Direct Provider、Kafka MCP Server 与 Agent 共享公共 Kafka 工具契约。
+- **实现范围：** Kafka 资源支持 Direct/Agent 子类型、MCP 关联、凭据隔离和专用创建/编辑流程；Direct Provider、Kafka MCP Server 与 Agent 共享公共 Kafka 工具契约。
 - **工具范围：** 集群健康摘要、Broker、Topic 指标、消费组、消费积压、Controller/Broker 集群信息和指定 Topic 分区信息，共 7 项固定只读工具；结果有界、排序稳定，支持 TLS、SASL/PLAIN 和超时。
 - **验证证据：** `cd backend && go test ./tool/kafka ./mcpserver/kafka/server ./connector ./httpapi ./mcp ./migrations`、`cd frontend && npm run check && npm run build`、`git diff --check` 通过。
 - **迁移和文档：** 新增 0042 Kafka 资源 Schema 与内置 Skill 版本，不修改已应用历史迁移；Kafka Direct/Agent 创建、编辑、连接测试、详情工具列表和资源目录已接入。

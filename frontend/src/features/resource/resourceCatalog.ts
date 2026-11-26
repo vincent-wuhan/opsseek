@@ -44,9 +44,10 @@ export const resourceCategoryOptions: Record<string, string[]> = {
   TongRDS: ['Direct', 'Agent'],
   Kafka: ['Direct', 'Agent'],
   RabbitMQ: ['Direct', 'Agent'],
+  NATS: ['Direct', 'Agent'],
   ElasticSearch: ['Direct', 'Agent'],
   MinIO: ['Direct', 'Agent'],
-  MCPServer: ['StreamHTTP', 'SSE'],
+  MCP: ['StreamHTTP', 'SSE'],
   Prometheus: ['Direct', 'Agent'],
   Loki: ['Direct', 'Agent'],
   Tempo: ['Direct', 'Agent'],
@@ -73,10 +74,11 @@ export const resourceCatalogDomains: Record<string, string> = {
   Redis: '数据库',
   Kafka: '微服务',
   RabbitMQ: '微服务',
+  NATS: '微服务',
   TongRDS: '数据库',
   ElasticSearch: '数据库',
   MinIO: '存储池',
-  MCPServer: '大模型',
+  MCP: '大模型',
   Prometheus: '可观测',
   Loki: '可观测',
   Tempo: '可观测',
@@ -114,10 +116,11 @@ export const resourceCatalogTags: Record<string, string[]> = {
   Redis: ['键值库'],
   Kafka: ['消息队列'],
   RabbitMQ: ['消息队列'],
+  NATS: ['消息队列'],
   ElasticSearch: ['检索库'],
   Elasticsearch: ['检索库'],
   MinIO: ['对象存储'],
-  MCPServer: ['模型工具'],
+  MCP: ['模型工具'],
   Prometheus: ['指标度量'],
   Loki: ['日志检索'],
   Tempo: ['链路追踪'],
@@ -211,6 +214,7 @@ export function resourceSubtypeFor(resource: ResourceShape) {
     Kafka: 'Direct',
     Elasticsearch: 'Direct',
     RabbitMQ: 'Direct',
+    NATS: 'Direct',
     MinIO: 'Direct',
     TongRDS: 'Direct',
     OceanBase: 'Direct',
@@ -218,7 +222,7 @@ export function resourceSubtypeFor(resource: ResourceShape) {
     MySQL: 'Direct',
     PostgreSQL: 'Direct',
     Repository: 'Git',
-    MCPServer: 'StreamHTTP',
+    MCP: 'StreamHTTP',
     Prometheus: 'Direct',
     Loki: 'Direct',
     Tempo: 'Direct',
@@ -240,6 +244,7 @@ export function resourceSubtypeFor(resource: ResourceShape) {
       'TongRDS',
       'Kafka',
       'RabbitMQ',
+      'NATS',
       'Elasticsearch',
       'ElasticSearch',
       'OceanBase',
@@ -284,6 +289,7 @@ export function resourceCategoryIcon(category: string) {
     TongRDS: 'iconify:brand:circle-letter-r',
     Kafka: 'iconify:simple-icons:apache-kafka',
     RabbitMQ: 'iconify:simple-icons:rabbitmq',
+    NATS: 'iconify:simple-icons:natsdotio',
     Elasticsearch: 'iconify:simple-icons:elasticsearch',
     ElasticSearch: 'iconify:simple-icons:elasticsearch',
     MongoDB: 'iconify:simple-icons:mongodb',
@@ -292,7 +298,7 @@ export function resourceCategoryIcon(category: string) {
     MySQL: 'iconify:simple-icons:mysql',
     PostgreSQL: 'iconify:simple-icons:postgresql',
     MinIO: 'iconify:simple-icons:minio',
-    MCPServer: 'iconify:simple-icons:modelcontextprotocol',
+    MCP: 'iconify:simple-icons:modelcontextprotocol',
     Prometheus: 'iconify:simple-icons:prometheus',
     Loki: 'iconify:brand:loki',
     Tempo: 'iconify:brand:tempo',
@@ -332,7 +338,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'PostgreSQL') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 5432);
     const database = String(resource.config?.database ?? '').trim();
@@ -340,7 +346,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'MySQL') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 3306);
     const database = String(resource.config?.database ?? '').trim();
@@ -348,7 +354,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'Oracle') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 1521);
     const service = String(
@@ -360,7 +366,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'OceanBase') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 2883);
     const isOracleMode =
@@ -376,21 +382,25 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'RabbitMQ') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     return (
       String(resource.config?.url ?? '').trim() ||
       '未设置 RabbitMQ Management API'
     );
   }
+  if (resource.kind === 'NATS') {
+    if (String(resource.subtype ?? '').toLowerCase() === 'agent') return 'MCP 代理';
+    return String(resource.config?.url ?? '').trim() || '未设置 NATS 地址';
+  }
   if (resource.kind === 'MinIO') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const endpoint = String(resource.config?.endpoint ?? '').trim();
     return endpoint || '未设置 MinIO Endpoint';
   }
   if (resource.kind === 'Redis') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 6379);
     const database = Number(resource.config?.database ?? 0);
@@ -398,7 +408,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'Nacos') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const scheme = String(resource.config?.scheme ?? 'http');
     const port = Number(resource.config?.port ?? 8848);
@@ -410,7 +420,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'Kafka') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const brokers = Array.isArray(resource.config?.brokers)
       ? resource.config.brokers.map(String).filter(Boolean)
       : [];
@@ -418,7 +428,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'MongoDB') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 27017);
     const database = String(resource.config?.database ?? '').trim();
@@ -428,14 +438,14 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'Elasticsearch' || resource.kind === 'ElasticSearch') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     return (
       String(resource.config?.url ?? '').trim() || '未设置 Elasticsearch URL'
     );
   }
   if (resource.kind === 'Host') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     if (!host) return '本机 Linux';
     const normalizedHost =
@@ -447,12 +457,12 @@ export function resourceEndpointFor(resource: ResourceShape) {
   }
   if (resource.kind === 'Docker') {
     const mode = String(resource.subtype ?? '').toLowerCase();
-    if (mode === 'agent') return 'MCPServer 代理';
+    if (mode === 'agent') return 'MCP 代理';
     return String(resource.config?.host ?? '本机默认 Unix Socket');
   }
   if (resource.kind === 'Kubernetes') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return 'MCPServer 代理';
+      return 'MCP 代理';
     const mode = String(
       resource.config?.connection_mode ??
         (resource.config?.server ? 'endpoint' : 'kubeconfig')

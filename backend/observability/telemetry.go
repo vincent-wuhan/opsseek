@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log"
 	"strings"
@@ -38,6 +39,7 @@ func Setup(ctx context.Context, serviceName, environment, endpoint string, build
 	}))
 	res, err := resource.New(ctx, resource.WithAttributes(
 		attribute.String("service.name", serviceName),
+		attribute.String("service.instance.id", rand.Text()),
 		attribute.String("service.version", build.Version),
 		attribute.String("service.instance.commit", build.Commit),
 		attribute.String("deployment.environment.name", environment),
@@ -141,18 +143,23 @@ func noopShutdown() func(context.Context) error {
 }
 
 var instruments struct {
-	once               sync.Once
-	tasks              metric.Int64Counter
-	taskDuration       metric.Float64Histogram
-	connectors         metric.Int64Counter
-	connectorDuration  metric.Float64Histogram
-	llmExecutions      metric.Int64Counter
-	llmTokens          metric.Int64Counter
-	errors             metric.Int64Counter
-	notificationQueued metric.Int64Gauge
-	notificationLeased metric.Int64Gauge
-	notificationDead   metric.Int64Gauge
-	notificationOldest metric.Float64Gauge
+	once                  sync.Once
+	tasks                 metric.Int64Counter
+	taskDuration          metric.Float64Histogram
+	connectors            metric.Int64Counter
+	connectorDuration     metric.Float64Histogram
+	llmExecutions         metric.Int64Counter
+	llmTokens             metric.Int64Counter
+	errors                metric.Int64Counter
+	notificationQueued    metric.Int64Gauge
+	notificationLeased    metric.Int64Gauge
+	notificationDead      metric.Int64Gauge
+	notificationOldest    metric.Float64Gauge
+	backgroundRunning     metric.Int64Gauge
+	backgroundFailed      metric.Int64Gauge
+	backgroundLastSuccess metric.Int64Gauge
+	backgroundQueue       metric.Int64Gauge
+	backgroundOldest      metric.Float64Gauge
 }
 
 func initializeInstruments() {
@@ -169,7 +176,35 @@ func initializeInstruments() {
 		instruments.notificationLeased, _ = meter.Int64Gauge("opsseek.notification.queue.delivering")
 		instruments.notificationDead, _ = meter.Int64Gauge("opsseek.notification.queue.dead_letter")
 		instruments.notificationOldest, _ = meter.Float64Gauge("opsseek.notification.queue.oldest_age", metric.WithUnit("s"))
+		instruments.backgroundRunning, _ = meter.Int64Gauge("opsseek.background.running")
+		instruments.backgroundFailed, _ = meter.Int64Gauge("opsseek.background.failed")
+		instruments.backgroundLastSuccess, _ = meter.Int64Gauge("opsseek.background.last_success", metric.WithUnit("s"))
+		instruments.backgroundQueue, _ = meter.Int64Gauge("opsseek.background.queue")
+		instruments.backgroundOldest, _ = meter.Float64Gauge("opsseek.background.queue.oldest_age", metric.WithUnit("s"))
 	})
+}
+
+func RecordBackground(ctx context.Context, module string, running, failed bool, lastSuccess int64) {
+	initializeInstruments()
+	attrs := metric.WithAttributes(attribute.String("module", module))
+	var up, failure int64
+	if running {
+		up = 1
+	}
+	if failed {
+		failure = 1
+	}
+	instruments.backgroundRunning.Record(ctx, up, attrs)
+	instruments.backgroundFailed.Record(ctx, failure, attrs)
+	instruments.backgroundLastSuccess.Record(ctx, lastSuccess, attrs)
+}
+
+func RecordBackgroundQueue(ctx context.Context, queue string, queued, leased, failed int64, oldest float64) {
+	initializeInstruments()
+	for state, count := range map[string]int64{"queued": queued, "leased": leased, "failed": failed} {
+		instruments.backgroundQueue.Record(ctx, count, metric.WithAttributes(attribute.String("queue", queue), attribute.String("state", state)))
+	}
+	instruments.backgroundOldest.Record(ctx, oldest, metric.WithAttributes(attribute.String("queue", queue)))
 }
 
 func RecordTask(ctx context.Context, kind, result string, duration time.Duration) {

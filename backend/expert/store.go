@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ExpertVersion is an immutable, publishable snapshot of an
+// ExpertVersion is a publishable snapshot, immutable once referenced by an
 // Expert contract. The expert remains the stable identity while this
 // record pins the exact prompt and policy used by an execution.
 type ExpertVersion struct {
@@ -24,6 +24,7 @@ type ExpertVersion struct {
 	CreatedBy   *string        `json:"created_by,omitempty"`
 	CreatedAt   time.Time      `json:"created_at"`
 	PublishedAt *time.Time     `json:"published_at,omitempty"`
+	Revision    int64          `json:"revision"`
 }
 
 type ExpertVersionStore interface {
@@ -67,7 +68,7 @@ func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expe
 		FROM experts p
 		LEFT JOIN LATERAL (
 			SELECT config FROM expert_versions
-			WHERE expert_id = p.id AND status = 'published'
+			WHERE expert_id = p.id AND status = 'published' AND deleted_at IS NULL
 			ORDER BY version DESC LIMIT 1
 		) published ON true
 		WHERE p.deleted_at IS NULL AND resource_scope_contains(p.scope_id,$1::uuid)
@@ -141,7 +142,7 @@ func (s *expertCatalog) ValidateExpertReferences(ctx context.Context, scopeID st
 		err := s.pool.QueryRow(ctx, `SELECT EXISTS(
  SELECT 1 FROM skills s JOIN skill_versions v ON v.skill_id=s.id
  WHERE s.id=$1::uuid AND v.id=$2::uuid AND s.deleted_at IS NULL AND s.status='active'
-   AND v.status='published' AND resource_scope_contains(s.scope_id,$3::uuid))`, binding.SkillID, binding.SkillVersionID, scopeID).Scan(&valid)
+   AND v.status='published' AND v.deleted_at IS NULL AND resource_scope_contains(s.scope_id,$3::uuid))`, binding.SkillID, binding.SkillVersionID, scopeID).Scan(&valid)
 		if err != nil {
 			return mapStoreError(err)
 		}
@@ -262,7 +263,7 @@ func (s *expertVersionStore) CreateExpertVersion(ctx context.Context, expertID s
 }
 
 func (s *expertVersionStore) ListExpertVersions(ctx context.Context, expertID string) ([]ExpertVersion, error) {
-	rows, err := s.pool.Query(ctx, expertVersionSelect+` WHERE expert_id = $1::uuid ORDER BY version DESC`, expertID)
+	rows, err := s.pool.Query(ctx, expertVersionSelect+` WHERE expert_id = $1::uuid AND deleted_at IS NULL ORDER BY version DESC`, expertID)
 	if err != nil {
 		return nil, fmt.Errorf("list Expert versions: %w", err)
 	}
@@ -290,7 +291,7 @@ func (s *expertVersionStore) GetExpertVersion(ctx context.Context, expertID, ver
 }
 
 func (s *expertVersionStore) GetPublishedExpertVersion(ctx context.Context, expertID string) (ExpertVersion, error) {
-	row := s.pool.QueryRow(ctx, expertVersionSelect+` WHERE expert_id = $1::uuid AND status = 'published' ORDER BY version DESC LIMIT 1`, expertID)
+	row := s.pool.QueryRow(ctx, expertVersionSelect+` WHERE expert_id = $1::uuid AND status = 'published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`, expertID)
 	return scanExpertVersion(row)
 }
 
@@ -329,14 +330,14 @@ func (s *expertVersionStore) DisableExpertVersion(ctx context.Context, expertID,
 	return getExpertVersion(ctx, s.pool, versionID)
 }
 
-const expertVersionSelect = `SELECT id::text, expert_id::text, version, config, status, created_by::text, created_at, published_at FROM expert_versions`
+const expertVersionSelect = `SELECT id::text, expert_id::text, version, config, status, created_by::text, created_at, published_at,revision FROM expert_versions`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanExpertVersion(row rowScanner) (ExpertVersion, error) {
 	var item ExpertVersion
 	var encoded []byte
-	if err := row.Scan(&item.ID, &item.ExpertID, &item.Version, &encoded, &item.Status, &item.CreatedBy, &item.CreatedAt, &item.PublishedAt); err != nil {
+	if err := row.Scan(&item.ID, &item.ExpertID, &item.Version, &encoded, &item.Status, &item.CreatedBy, &item.CreatedAt, &item.PublishedAt, &item.Revision); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExpertVersion{}, ErrNotFound
 		}
@@ -351,5 +352,5 @@ func scanExpertVersion(row rowScanner) (ExpertVersion, error) {
 func getExpertVersion(ctx context.Context, query interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, id string) (ExpertVersion, error) {
-	return scanExpertVersion(query.QueryRow(ctx, expertVersionSelect+` WHERE id = $1::uuid`, id))
+	return scanExpertVersion(query.QueryRow(ctx, expertVersionSelect+` WHERE id = $1::uuid AND deleted_at IS NULL`, id))
 }

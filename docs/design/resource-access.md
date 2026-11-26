@@ -17,7 +17,7 @@ Direct
   -> 工具直接连接目标资源
 
 Agent
-  逻辑资源 + 关联 MCPServer 资源
+  逻辑资源 + 关联 MCP 资源
   -> Engine 通过 MCP tools/list 发现工具
   -> 通过 MCP tools/call 调用目标资源
 ```
@@ -34,13 +34,13 @@ Agent
 
 ### 3.1 逻辑资源
 
-逻辑资源是资源目录中的 `Host`、`Docker`、`Kubernetes`、`PostgreSQL`、`Redis` 等资源实例。它代表用户要访问的目标和授权对象，不因为使用 Agent 接入就变成 `MCPServer`。
+逻辑资源是资源目录中的 `Host`、`Docker`、`Kubernetes`、`PostgreSQL`、`Redis` 等资源实例。它代表用户要访问的目标和授权对象，不因为使用 Agent 接入就变成 `MCP`。
 
-### 3.2 MCPServer 资源
+### 3.2 MCP 资源
 
-`MCPServer` 是一个传输资源，保存 MCP endpoint、传输类型、资源自身的请求密文、工具白名单、超时和响应限制。它可以被一个或多个逻辑资源作为 Agent 传输入口关联。
+`MCP` 是一个传输资源，保存 MCP endpoint、传输类型、资源自身的请求密文、工具白名单、超时和响应限制。它可以被一个或多个逻辑资源作为 Agent 传输入口关联。
 
-MCPServer 不是 Docker、Kubernetes 或数据库资源的替代品，也不是全局插件。权限主体仍然是用户选中的逻辑资源；MCPServer 只记录实际传输路径。
+MCP 不是 Docker、Kubernetes 或数据库资源的替代品，也不是全局插件。权限主体仍然是用户选中的逻辑资源；MCP 只记录实际传输路径。
 
 ### 3.3 工具集
 
@@ -168,7 +168,7 @@ Agent 适配器执行顺序如下：
 ```text
 Engine Context Resolver
   -> 读取逻辑资源及其 agent_ref
-  -> 校验逻辑资源和 MCPServer 的 Scope、状态及使用权限
+  -> 校验逻辑资源和 MCP 的 Scope、状态及使用权限
   -> MCP tools/list
   -> 使用远端返回的工具名称、描述和 Schema
   -> 注册 MCP 代理工具
@@ -223,10 +223,10 @@ direct:
 agent:
   subtype = Agent
   agent_ref 必须存在
-  关联资源的 kind 必须为 MCPServer
+  关联资源的 kind 必须为 MCP
 ```
 
-关联不能绕过 Scope 可见性和资源使用授权。一个 MCPServer 可以服务多个逻辑资源，但每次执行仍以逻辑资源 ID 作为权限、证据和审计主体。
+关联不能绕过 Scope 可见性和资源使用授权。一个 MCP 可以服务多个逻辑资源，但每次执行仍以逻辑资源 ID 作为权限、证据和审计主体。
 
 `subtype` 和 `agent_ref` 是唯一权威来源，不再保留 `access_mode` 或 `mcp_server_resource_id`。
 
@@ -242,7 +242,7 @@ selected resource
 
 工具注册键必须至少包含 `(logical_resource_id, tool_name)`。多个同类型资源可以拥有同名工具；模型声明中的函数名冲突只在执行绑定时生成稳定别名，不改变公共工具名、审计名或调用结果。
 
-Engine 不因为资源类型没有内置工具就尝试把它转换成 MCPServer，也不因为 Agent 资源没有找到预期工具就调用 Direct 连接。工具不可用时，向模型和用户返回明确的资源工具不可用错误。
+Engine 不因为资源类型没有内置工具就尝试把它转换成 MCP，也不因为 Agent 资源没有找到预期工具就调用 Direct 连接。工具不可用时，向模型和用户返回明确的资源工具不可用错误。
 
 ## 9. 权限、安全和审计
 
@@ -260,7 +260,7 @@ tool_name
 - Actor、Scope、执行 ID；
 - 逻辑资源 ID和资源类型；
 - Direct 或 Agent 接入方式；
-- Agent 时的 MCPServer 资源 ID；
+- Agent 时的 MCP 资源 ID；
 - 工具名称、模型名称和 Provider；
 - 脱敏后的参数、结果、状态、耗时和错误。
 
@@ -276,7 +276,7 @@ MCP 工具和其返回内容默认是不可信的。MCP 工具是否只读不能
 - 凭据错误：凭据不存在、无法解密或认证失败；
 - 资源不可用：目标服务不可达、超时或返回服务错误；
 - 工具不可用：Direct 工具集未注册，或 MCP Server 未发现/不允许该工具；
-- 权限拒绝：用户、Scope、逻辑资源或 MCPServer 不允许调用；
+- 权限拒绝：用户、Scope、逻辑资源或 MCP 不允许调用；
 - 参数错误：工具业务参数不满足 Schema 或资源边界；
 - 响应受限：输出超过统一大小或条数限制；
 - 取消：请求或上游执行上下文已取消。
@@ -293,7 +293,7 @@ Direct 失败不得自动切换到 Agent，Agent 失败也不得自动切换到 
 | 数据库 | PostgreSQL、MySQL、Oracle、OceanBase、TongRDS | 连接、会话、锁、慢查询、容量和复制等只读诊断 |
 | 中间件 | Redis、Kafka、RabbitMQ、Elasticsearch | 连接、节点、客户端、消费/队列、分片和健康等只读诊断 |
 | 可观测 | Prometheus、Loki、Tempo、Jaeger、Elastic、Datadog、Alertmanager | 指标、日志、告警和追踪查询 |
-| 平台管理 | Provider、MCPServer、Skill、Expert | 不作为诊断目标工具集；由各自管理和执行模块处理 |
+| 平台管理 | Provider、MCP、Skill、Expert | 不作为诊断目标工具集；由各自管理和执行模块处理 |
 | 业务目录 | Application | 以项目级聚合资源进入上下文；通过固定的实例状态/日志工具复用 Host、Docker、Kubernetes 公共只读能力 |
 | 业务目录 | Repository、Artifact | 不在本迭代实现资源直连工具；通过关系、发现或各自模块使用 |
 

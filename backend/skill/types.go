@@ -7,6 +7,7 @@ import (
 const Kind = "Skill"
 
 type Skill struct {
+	ReferenceCount   int       `json:"reference_count"`
 	ID               string    `json:"id"`
 	ScopeID          string    `json:"scope_id"`
 	Name             string    `json:"name"`
@@ -14,7 +15,6 @@ type Skill struct {
 	Description      string    `json:"description"`
 	Source           string    `json:"source"`
 	DefaultVersionID string    `json:"default_version_id"`
-	Category         string    `json:"category"`
 	Tags             []string  `json:"tags"`
 	Maintainer       string    `json:"maintainer"`
 	Status           string    `json:"status"`
@@ -26,17 +26,9 @@ type Skill struct {
 // inside the versioned SKILL.md package.
 type SkillPatch struct {
 	Identifier *string
-	Category   *string
 	Tags       *[]string
 	Status     *string
 }
-
-const (
-	CategoryDiagnosis    = "diagnosis"
-	CategoryMonitoring   = "monitoring"
-	CategoryOptimization = "optimization"
-	CategoryMaintenance  = "maintenance"
-)
 
 // FrontMatter contains portable Agent Skills fields, never Scope or grants.
 // Fields preserves extensions; the original SKILL.md is the source of truth.

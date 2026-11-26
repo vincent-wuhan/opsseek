@@ -12,15 +12,19 @@ import (
 	"time"
 
 	"opsseek/backend/application"
+	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 )
 
 type Orchestrator struct {
 	*Service
-	engine              engine.Engine
-	timeout             time.Duration
-	leaseOwner          string
-	workerCtx           context.Context
+	engine        engine.Engine
+	timeout       time.Duration
+	leaseOwner    string
+	workerCtx     context.Context
+	authorization interface {
+		ExecutionContext(context.Context, authorization.Subject, authorization.Permission, string) (context.Context, error)
+	}
 	maxSubagents        int
 	subagentConcurrency int
 }
@@ -44,6 +48,13 @@ func (o *Orchestrator) WithSubagentLimits(maxTasks, concurrency int) *Orchestrat
 
 func NewOrchestrator(service *Service, engine engine.Engine, timeout time.Duration) *Orchestrator {
 	return &Orchestrator{Service: service, engine: engine, timeout: timeout, leaseOwner: fmt.Sprintf("api-%d", time.Now().UnixNano())}
+}
+
+func (o *Orchestrator) WithAuthorization(service interface {
+	ExecutionContext(context.Context, authorization.Subject, authorization.Permission, string) (context.Context, error)
+}) *Orchestrator {
+	o.authorization = service
+	return o
 }
 
 // StartRecoveryWorker polls durable queued and lease-expired sessions. Every
@@ -124,10 +135,16 @@ func effectiveUserSkillSelection(messages []Message) (string, string) {
 	latest := messages[len(messages)-1]
 	skillID := strings.TrimSpace(latest.SkillID)
 	skillVersionID := strings.TrimSpace(latest.SkillVersionID)
+	if latest.SkillVersionDefault {
+		return skillID, ""
+	}
 	if skillID == "" && skillVersionID == "" {
 		for index := len(messages) - 2; index >= 0; index-- {
 			message := messages[index]
 			if message.Role == "user" && strings.TrimSpace(message.SkillID) != "" {
+				if message.SkillVersionDefault {
+					return strings.TrimSpace(message.SkillID), ""
+				}
 				return strings.TrimSpace(message.SkillID), strings.TrimSpace(message.SkillVersionID)
 			}
 		}
@@ -152,6 +169,12 @@ func effectiveExpertSelection(messages []Message) (string, string, string, strin
 			continue
 		}
 		if message.ExpertID != "" || message.ExpertGroupID != "" {
+			if message.ExpertVersionDefault {
+				message.ExpertVersionID = ""
+			}
+			if message.ExpertGroupVersionDefault {
+				message.ExpertGroupVersionID = ""
+			}
 			return message.ExpertID, message.ExpertVersionID, message.ExpertGroupID, message.ExpertGroupVersionID
 		}
 	}
@@ -164,25 +187,9 @@ func automaticSkillSnapshot(raw json.RawMessage) map[string]string {
 	return versions
 }
 
-func (o *Orchestrator) hasRepositoryTarget(ctx context.Context, targets []Target) bool {
-	if o.resources == nil {
-		return false
-	}
-	for _, target := range targets {
-		item, err := o.resources.Get(ctx, target.ResourceID)
-		if err == nil && resourceVisible(ctx, item.ScopeID, item.ID, true) && strings.EqualFold(strings.TrimSpace(item.Kind), "Repository") {
-			return true
-		}
-	}
-	return false
-}
-
 func (o *Orchestrator) launch(parent context.Context, sessionID string) {
 	if o.engine == nil {
 		return
-	}
-	if o.workerCtx != nil {
-		parent = o.workerCtx
 	}
 	go func() {
 		ctx, cancel := diagnosisRunContext(parent, o.timeout)
@@ -240,6 +247,24 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 	}
 	if !claimed {
 		return
+	}
+	if o.authorization != nil {
+		if session.ActorUserID == nil || strings.TrimSpace(*session.ActorUserID) == "" {
+			o.fail(session.ID, "authorization", errors.New("诊断会话缺少执行人，无法恢复授权上下文"))
+			if leased {
+				_ = leaseStore.ReleaseRunLease(context.Background(), session.ID, o.leaseOwner)
+			}
+			return
+		}
+		authorized, authorizationErr := o.authorization.ExecutionContext(ctx, authorization.Subject{UserID: *session.ActorUserID}, authorization.DiagnosisStart, session.ScopeID)
+		if authorizationErr != nil {
+			o.fail(session.ID, "authorization", fmt.Errorf("执行权限已失效：%w", authorizationErr))
+			if leased {
+				_ = leaseStore.ReleaseRunLease(context.Background(), session.ID, o.leaseOwner)
+			}
+			return
+		}
+		ctx = authorized
 	}
 	if leased {
 		ctx = withRunLease(ctx, o.leaseOwner)
@@ -353,8 +378,6 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 	if len(scopeTools) > 0 {
 		instruction += " 只有当前上下文不足以回答用户所问的范围信息时才查询；依据工具描述选择集合查询或单对象查询，并使用与目标范围类型匹配的名称。"
 	}
-	hasRepositoryTarget := o.hasRepositoryTarget(ctx, targets)
-	automaticResourceSkills := o.automaticResourceSkills(ctx, targets)
 	instruction = buildResponseInstructionFor(instruction)
 	var assistantMu sync.Mutex
 	assistantPersisted := false
@@ -515,11 +538,12 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 			}
 		}
 	}
-	automaticSkills := automaticDiagnosisSkills(hasApplicationContext, hasRepositoryTarget, automaticResourceSkills...)
-	for index := range automaticSkills {
-		automaticSkills[index].VersionID = automaticSkillSnapshot(session.SkillSnapshot)[automaticSkills[index].Identifier]
+	objectKinds := []string{}
+	if hasApplicationContext {
+		objectKinds = append(objectKinds, "application")
 	}
-	result, err := o.engine.Execute(ctx, engine.Request{ExecutionID: diagnosisExecutionID(session.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext)}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, AutomaticSkills: automaticSkills, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error {
+	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), Versions: automaticSkillSnapshot(session.SkillSnapshot)}
+	result, err := o.engine.Execute(ctx, engine.Request{ExecutionID: diagnosisExecutionID(session.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext)}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error {
 		if event.Type == "execution.skill.activated" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(event.Payload["source"])), "user") {
 			skillID, _ := event.Payload["skill_id"].(string)
 			skillVersionID, _ := event.Payload["skill_version_id"].(string)
@@ -838,57 +862,6 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 			_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "causal_chain.ready", Payload: map[string]any{"run_id": run.ID, "version": saved.Version, "status": saved.Status}})
 		}
 	}
-}
-
-func automaticDiagnosisSkills(hasApplicationContext, hasRepositoryTarget bool, resourceSkills ...string) []engine.AutomaticSkill {
-	items := make([]engine.AutomaticSkill, 0, 2+len(resourceSkills))
-	if hasApplicationContext {
-		items = append(items, engine.AutomaticSkill{Identifier: "application-diagnosis", Reason: "当前诊断包含应用上下文"})
-	}
-	if hasRepositoryTarget {
-		items = append(items, engine.AutomaticSkill{Identifier: "repository-diagnosis", Reason: "当前诊断包含代码仓库目标"})
-	}
-	for _, identifier := range resourceSkills {
-		identifier = strings.TrimSpace(identifier)
-		if identifier != "" {
-			items = append(items, engine.AutomaticSkill{Identifier: identifier, Reason: "当前诊断包含对应资源目标"})
-		}
-	}
-	return items
-}
-
-func (o *Orchestrator) automaticResourceSkills(ctx context.Context, targets []Target) []string {
-	if o.resources == nil {
-		return nil
-	}
-	byKind := map[string]string{
-		"host": "host-diagnosis", "docker": "docker-diagnosis", "kubernetes": "kubernetes-diagnosis",
-		"postgresql": "postgresql-diagnosis", "mysql": "mysql-diagnosis", "oracle": "oracle-diagnosis",
-		"oceanbase": "oceanbase-diagnosis", "mongodb": "mongodb-diagnosis", "redis": "redis-diagnosis",
-		"tongrds": "tongrds-diagnosis", "elasticsearch": "elasticsearch-diagnosis", "minio": "minio-diagnosis",
-		"nacos": "nacos-diagnosis", "nginx": "nginx-diagnosis", "tonghttpserver": "tong-http-server-diagnosis",
-		"kafka": "kafka-diagnosis", "rabbitmq": "rabbitmq-diagnosis", "prometheus": "prometheus-diagnosis",
-		"loki": "loki-diagnosis", "tempo": "tempo-diagnosis", "jaeger": "jaeger-diagnosis",
-		"skywalking": "skywalking-diagnosis", "alertmanager": "alertmanager-diagnosis", "mcpserver": "mcpserver-diagnosis",
-		"artifact": "artifact-diagnosis", "knowledgebase": "knowledgebase-diagnosis",
-	}
-	items := make([]string, 0, len(targets))
-	seen := map[string]struct{}{}
-	for _, target := range targets {
-		item, err := o.resources.Get(ctx, target.ResourceID)
-		if err != nil {
-			continue
-		}
-		identifier := byKind[strings.ToLower(strings.TrimSpace(item.Kind))]
-		if identifier == "" || identifier == "repository-diagnosis" {
-			continue
-		}
-		if _, exists := seen[identifier]; !exists {
-			seen[identifier] = struct{}{}
-			items = append(items, identifier)
-		}
-	}
-	return items
 }
 
 func diagnosisMessageContent(message Message) string {

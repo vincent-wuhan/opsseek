@@ -13,13 +13,51 @@ import (
 	"strings"
 )
 
-// Definition is the public business contract of a resource tool. Runtime
-// binding data such as resource IDs, adapter source, permissions, and
-// credentials live outside this contract.
+// Definition is the model-facing contract and its execution binding. Resource
+// tools keep their semantic description and input schema outside Engine.
 type Definition struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+	Name             string          `json:"name"`
+	ShortDescription string          `json:"short_description,omitempty"`
+	Description      string          `json:"description,omitempty"`
+	InputSchema      json.RawMessage `json:"input_schema,omitempty"`
+	Source           string          `json:"source,omitempty"`
+	ResourceID       string          `json:"resource_id,omitempty"`
+	ResourceName     string          `json:"-"`
+	ReadOnly         bool            `json:"read_only"`
+}
+
+// FormatDescription renders documented sections without inferring behavior
+// from tool names or parameter names.
+func FormatDescription(summary, output, usage, notes string) string {
+	sections := []struct{ title, body string }{
+		{"简短描述", summary},
+		{"出参说明", output},
+		{"使用方法", usage},
+		{"其他说明", notes},
+	}
+	var result strings.Builder
+	for _, section := range sections {
+		body := strings.TrimSpace(section.body)
+		if body == "" {
+			continue
+		}
+		if result.Len() > 0 {
+			result.WriteString("\n\n")
+		}
+		result.WriteString(section.title)
+		result.WriteString("：")
+		result.WriteString(body)
+	}
+	return result.String()
+}
+
+func StandardDescription(summary string) string {
+	return FormatDescription(
+		summary,
+		"调用结果为结构化数据；模型可能先收到摘要和结果引用，详细内容以读取该结果时返回的数据为准。",
+		"按输入 Schema 提供参数；优先使用当前范围或前序工具返回的对象名称和标识，不要猜测内部 ID。",
+		"结果可能受权限、时间范围、分页和大小上限影响；空结果、权限不足或工具失败不能单独证明对象不存在。",
+	)
 }
 
 // Invocation contains model-controlled business arguments and adapter-owned

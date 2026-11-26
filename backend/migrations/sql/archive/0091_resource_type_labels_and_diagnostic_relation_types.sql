@@ -10,10 +10,10 @@ UPDATE resource_schemas
        WHEN 'Elasticsearch' THEN '文档检索'
        WHEN 'ElasticSearch' THEN '文档检索'
        WHEN 'MinIO' THEN '对象存储'
-       WHEN 'MCPServer' THEN '工具接入'
+       WHEN 'MCP' THEN '工具接入'
        WHEN 'Monitor' THEN '可观察性'
        ELSE display_name
    END
  WHERE kind IN ('Artifact', 'Repository', 'Nacos', 'Nginx', 'TongHttpServer',
                 'Kafka', 'RabbitMQ', 'Elasticsearch', 'ElasticSearch', 'MinIO',
-                'MCPServer', 'Monitor');
+                'MCP', 'Monitor');

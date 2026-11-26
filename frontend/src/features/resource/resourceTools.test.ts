@@ -12,9 +12,12 @@ describe('resourceToolsFor', () => {
       'Oracle',
       'OceanBase',
       'RabbitMQ',
+      'NATS',
       'MinIO',
       'Redis',
       'Nacos',
+      'Prometheus',
+      'Loki',
       'Kafka',
       'Elasticsearch',
       'Repository'
@@ -37,5 +40,16 @@ describe('resourceToolsFor', () => {
 
   it('returns no tools for an unsupported resource kind', () => {
     expect(resourceToolsFor('Unsupported')).toEqual([]);
+  });
+
+  it('lists the canonical Docker and Nacos health checks', () => {
+    expect(resourceToolsFor('Docker').some(({ name }) => name === 'docker_health')).toBe(true);
+    expect(resourceToolsFor('Nacos').some(({ name }) => name === 'nacos_health')).toBe(true);
+    expect(resourceToolsFor('Prometheus').some(({ name }) => name === 'prometheus_health')).toBe(true);
+    expect(resourceToolsFor('Loki').some(({ name }) => name === 'loki_health')).toBe(true);
+    expect(resourceToolsFor('Tempo').some(({ name }) => name === 'tempo_health')).toBe(true);
+    expect(resourceToolsFor('Jaeger').some(({ name }) => name === 'jaeger_health')).toBe(true);
+    expect(resourceToolsFor('Skywalking').some(({ name }) => name === 'skywalking_health')).toBe(true);
+    expect(resourceToolsFor('Alertmanager').some(({ name }) => name === 'alertmanager_health')).toBe(true);
   });
 });

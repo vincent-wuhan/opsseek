@@ -1,6 +1,6 @@
 apiVersion: v2
 name: opsseek
-description: OpsSeek API, worker, and scheduler release
+description: OpsSeek server, worker, and scheduler roles in one executable
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

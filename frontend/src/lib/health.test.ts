@@ -5,7 +5,7 @@ describe('toStatusRows', () => {
   it('maps dependency health to stable status rows', () => {
     const report: HealthReport = {
       status: 'not_ready',
-      service: 'opsseek-api',
+      service: 'opsseek-server',
       version: 'test',
       commit: 'abc123',
       build_time: '2026-01-01T00:00:00Z',

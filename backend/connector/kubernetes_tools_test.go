@@ -3,30 +3,37 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"opsseek/backend/engine"
 	kclient "opsseek/backend/mcpserver/kubernetes/client"
-	kserver "opsseek/backend/mcpserver/kubernetes/server"
+	ktool "opsseek/backend/tool/kubernetes"
+	"opsseek/backend/toolcatalog"
 )
 
 func TestKubernetesDirectToolsMatchMCPToolCatalog(t *testing.T) {
-	var direct map[string]string = map[string]string{}
-	var schemas = map[string]map[string]any{}
-	err := (&Service{}).resolveKubernetesTools(context.Background(), engine.ContextResource{}, func(name, description string, schemaJSON json.RawMessage, _ func(context.Context, map[string]any) (engine.ToolResult, error)) {
-		direct[name] = description
+	direct := map[string]bool{}
+	schemas := map[string]map[string]any{}
+	err := (&Service{}).resolveKubernetesTools(context.Background(), engine.ContextResource{}, engineToolAdder(func(name string, _ func(context.Context, map[string]any) (engine.ToolResult, error)) {
+		direct[name] = true
+		contract, ok := toolcatalog.LookupObject("Kubernetes", name)
+		if !ok {
+			t.Fatalf("tool %s has no canonical contract", name)
+		}
 		var schema map[string]any
-		if err := json.Unmarshal(schemaJSON, &schema); err != nil {
+		if err := json.Unmarshal(contract.InputSchema, &schema); err != nil {
 			t.Fatalf("decode %s schema: %v", name, err)
 		}
 		schemas[name] = schema
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range kserver.AvailableTools() {
-		if direct[tool.Name] != tool.Description {
-			t.Errorf("tool %q direct description=%q MCP description=%q", tool.Name, direct[tool.Name], tool.Description)
+	for _, tool := range ktool.AvailableTools() {
+		contract, ok := toolcatalog.LookupObject("Kubernetes", tool.Name)
+		if !ok || !strings.HasPrefix(tool.Description, contract.ShortDescription) {
+			t.Errorf("tool %q direct description=%q MCP description=%q", tool.Name, contract.ShortDescription, tool.Description)
 		}
 		delete(direct, tool.Name)
 		properties := schemas[tool.Name]["properties"].(map[string]any)

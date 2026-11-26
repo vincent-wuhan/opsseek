@@ -1,0 +1,286 @@
+//go:build integration
+
+package migrations
+
+import (
+	"context"
+	"errors"
+	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
+	"opsseek/backend/expert"
+	"opsseek/backend/inspection"
+	"opsseek/backend/skill"
+	"testing"
+	"time"
+)
+
+func TestCapabilityVersionLifecycle(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var scope string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' LIMIT 1`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	skills := skill.NewService(skill.NewStore(pool), skill.NewCatalog(pool), nil)
+	doc := func(body string) []skill.FileInput {
+		return []skill.FileInput{{Path: "SKILL.md", Content: []byte("---\nname: sample\ndescription: 测试技能\n---\n" + body)}}
+	}
+	versions, err := skills.Import(ctx, "", skill.ImportInput{ScopeID: scope, Filename: "SKILL.md", Content: doc("初始内容")[0].Content, Selections: []skill.ImportSelection{{Root: ".", Identifier: "sample"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := versions[0]
+	if _, err = skills.Publish(ctx, v.SkillID, v.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("未引用的发布版可修改")}); err != nil {
+		t.Fatal(err)
+	}
+	copy, err := skills.Copy(ctx, "", v.ID, scope, "independent-copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs, err := skills.References(ctx, v.SkillID, v.ID); err != nil || len(refs) != 0 {
+		t.Fatalf("copy locked original: %v %v", refs, err)
+	}
+	v2, err := skills.CreateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, Files: doc("第二版")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = skills.Publish(ctx, v.SkillID, v2.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	denied := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{})
+	if err = skills.DeleteVersion(denied, v.SkillID, v2.ID); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("delete permission: %v", err)
+	}
+	var session string
+	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_sessions(scope_id,title,status) VALUES($1::uuid,'引用测试','queued') RETURNING id::text`, scope).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
+	var pinned string
+	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content,metadata) VALUES($1::uuid,'user','测试',jsonb_build_object('skill_id',$2::text)) RETURNING metadata->>'skill_version_id'`, session, v.SkillID).Scan(&pinned); err != nil || pinned != v2.ID {
+		t.Fatalf("latest pin %q %v", pinned, err)
+	}
+	privateCtx := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope}, SubjectID: "another-user"})
+	refs, err := skills.References(privateCtx, v.SkillID, v2.ID)
+	if err != nil || len(refs) != 1 || refs[0].ID != "" || refs[0].Name == "引用测试" {
+		t.Fatalf("private session disclosed: %v %v", refs, err)
+	}
+	var followup string
+	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content) VALUES($1::uuid,'user','继续') RETURNING id::text`, session).Scan(&followup); err != nil {
+		t.Fatal(err)
+	}
+	var inherited bool
+	if err = pool.QueryRow(ctx, `UPDATE diagnosis_messages SET metadata=metadata||jsonb_build_object('skill_id',$2::text,'skill_version_id',$3::text) WHERE id=$1::uuid RETURNING (metadata->>'skill_version_default')::boolean`, followup, v.SkillID, v2.ID).Scan(&inherited); err != nil || !inherited {
+		t.Fatalf("default mode lost in followup: %v %v", inherited, err)
+	}
+	if err = skills.DeleteVersion(ctx, v.SkillID, v2.ID); err == nil {
+		t.Fatal("deleted configured version")
+	}
+	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v2.ID, Files: doc("不能覆盖")}); err == nil {
+		t.Fatal("edited configured version")
+	}
+	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("其他未引用版本仍可编辑")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `DELETE FROM diagnosis_sessions WHERE id=$1::uuid`, session); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := skills.ResolvePlan(ctx, scope, v.SkillID, v2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := engine.NewPostgresStore(pool)
+	activation := engine.Event{ExecutionID: "lifecycle", Sequence: 1, Type: "execution.skill.skipped", Timestamp: time.Now(), Payload: map[string]any{"skill_id": v.SkillID, "skill_version_id": v2.ID, "content_sha256": plan.ContentSHA256}}
+	if err = events.AppendEvent(ctx, activation); err != nil {
+		t.Fatal(err)
+	}
+	if refs, _ := skills.References(ctx, v.SkillID, v2.ID); len(refs) != 0 {
+		t.Fatal("skipped candidate counted as use")
+	}
+	activation.Type = "execution.skill.activated"
+	activation.Sequence = 2
+	if err = events.AppendEvent(ctx, activation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `DELETE FROM engine_execution_events WHERE execution_id='lifecycle'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = skills.DeleteVersion(ctx, v.SkillID, v2.ID); err == nil {
+		t.Fatal("event retention lost execution reference")
+	}
+	if err = skills.Delete(ctx, v.SkillID); err == nil {
+		t.Fatal("deleted skill with used version")
+	}
+	if err = skills.DeleteVersion(ctx, v.SkillID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = skills.GetVersion(ctx, v.ID); err == nil {
+		t.Fatal("deleted version remains readable")
+	}
+	if _, err = skills.GetVersion(ctx, copy.ID); err != nil {
+		t.Fatal("deleting source lost independent copy", err)
+	}
+	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: copy.SkillID, VersionID: copy.ID, SourceVersionID: v.ID, Files: doc("独立副本仍可修改")}); err != nil {
+		t.Fatal("source deletion locked copy", err)
+	}
+	list, err := skills.ListSkills(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range list {
+		if s.ID == v.SkillID && s.ReferenceCount != 1 {
+			t.Fatalf("reference count = %d", s.ReferenceCount)
+		}
+	}
+	if _, err = skills.Publish(ctx, copy.SkillID, copy.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	before, err := skills.ResolvePlan(ctx, scope, copy.SkillID, copy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: copy.SkillID, VersionID: copy.ID, Files: doc("新内容")}); err != nil {
+		t.Fatal(err)
+	}
+	if err = events.AppendEvent(ctx, engine.Event{ExecutionID: "stale", Sequence: 1, Type: "execution.skill.activated", Timestamp: time.Now(), Payload: map[string]any{"skill_id": copy.SkillID, "skill_version_id": copy.ID, "content_sha256": before.ContentSHA256}}); err == nil {
+		t.Fatal("accepted stale content")
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `INSERT INTO skill_scope_defaults(scope_id,skill_id,skill_version_id) VALUES($1::uuid,$2::uuid,$3::uuid)`, scope, copy.SkillID, copy.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- skills.DeleteVersion(ctx, copy.SkillID, copy.ID) }()
+	select {
+	case err := <-deleted:
+		t.Fatalf("delete raced past reference transaction: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-deleted:
+		if err == nil {
+			t.Fatal("concurrent reference lost")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("delete remained blocked")
+	}
+
+	catalog := expert.NewExpertCatalog(pool)
+	experts := expert.NewService(expert.NewVersionStore(pool), catalog)
+	e, err := experts.CreateExpert(ctx, expert.ExpertInput{ScopeID: scope, Identifier: "lifecycle", Name: "测试专家", Tags: []string{}, Config: map[string]any{"version": 1, "instruction": "初始", "enabled": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := experts.ListVersions(ctx, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := evs[0]
+	if _, err = experts.PublishVersion(ctx, e.ID, ev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "instruction": "修改", "enabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	group, err := experts.CreateExpertGroup(ctx, expert.ExpertGroupInput{ScopeID: scope, Identifier: "group", Name: "测试组", Tags: []string{}, Config: map[string]any{"instruction": "汇总", "enabled": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []expert.ExpertGroupMember{{ExpertID: e.ID, ExpertVersionID: ev.ID, Responsibility: "检查"}}
+	gv, err := experts.CreateExpertGroupVersion(ctx, "", group.ID, map[string]any{"instruction": "汇总", "enabled": true}, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = experts.PublishExpertGroupVersion(ctx, group.ID, gv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"instruction": "不能改", "enabled": true}); err == nil {
+		t.Fatal("edited expert used by group")
+	}
+	if _, err = experts.UpdateGroupVersion(ctx, group.ID, gv.ID, map[string]any{"instruction": "修改组", "enabled": true}, members); err != nil {
+		t.Fatal(err)
+	}
+	if err = experts.Delete(denied, "expert_group", group.ID, gv.ID); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("group deletion permission: %v", err)
+	}
+	if _, err = experts.UpdateGroupVersion(denied, group.ID, gv.ID, map[string]any{"instruction": "越权", "enabled": true}, members); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("group update permission: %v", err)
+	}
+	if err = experts.Delete(ctx, "expert_group", group.ID, gv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = experts.Delete(ctx, "expert", e.ID, ev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = experts.Delete(ctx, "expert", e.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInspectionDeletePreservesRuns(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var scope string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' LIMIT 1`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	store := inspection.NewStore(pool)
+	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Timezone: "UTC", Status: inspection.TaskActive, Timeout: time.Minute, TargetLabels: map[string]string{}, NotificationMode: inspection.NotifyNone, MaxTokens: 100, MaxToolCalls: 2}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.CreateManualRun(ctx, task, time.Now(), []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, ok, err := store.ClaimJob(ctx, "worker", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim %v %v", ok, err)
+	}
+	second, err := store.CreateManualRun(ctx, task, time.Now().Add(time.Second), []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleter := store.(interface {
+		DeleteTask(context.Context, string, string) error
+	})
+	if err = deleter.DeleteTask(ctx, scope, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tasks, err := store.ListTasks(ctx, scope); err != nil || len(tasks) != 0 {
+		t.Fatalf("deleted task visible %v %v", tasks, err)
+	}
+	if run, _, _, err := store.GetRun(ctx, second); err != nil || run.Status != inspection.RunCancelled {
+		t.Fatalf("queued run not cancelled %v %v", run, err)
+	}
+	if err = store.CompleteRun(ctx, first, job.ID, "worker", inspection.ExecutionResult{ReportMarkdown: "已完成", NotificationDecision: "skip"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.FinishJob(ctx, job.ID, "worker", nil); err != nil {
+		t.Fatal(err)
+	}
+	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" {
+		t.Fatalf("lost report %v %v", run, err)
+	}
+	if _, err = store.CreateManualRun(ctx, task, time.Now(), nil); err == nil {
+		t.Fatal("deleted task ran again")
+	}
+	if _, _, err = store.CreateScheduledRun(ctx, task, time.Now(), time.Now().Add(time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+}

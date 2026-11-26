@@ -11,7 +11,7 @@
 ```bash
 # 运行发布前检查
 make quality
-# 构建 API、Worker、Scheduler、Frontend、App 五个服务镜像
+# 构建 Server、Worker、Scheduler、Frontend、App 五个服务镜像
 make image IMAGE_REPOSITORY=registry.example.com/opsseek IMAGE_TAG=v0.1.0
 # 保留的生产多阶段链路：在容器内完成依赖安装、源码编译和打包
 make image DOCKERFILE=deploy/Dockerfile.prd IMAGE_REPOSITORY=registry.example.com/opsseek IMAGE_TAG=v0.1.0
@@ -22,27 +22,39 @@ make image DOCKERFILE=deploy/Dockerfile.prd IMAGE_REPOSITORY=registry.example.co
 生成五个同版本镜像：
 
 ```text
-opsseek-api        # 非嵌入前端的 API
-opsseek-worker     # 巡检任务执行器
-opsseek-scheduler  # 巡检调度器
+opsseek-server        # 非嵌入前端的 API
+opsseek-worker     # 与 server 相同二进制，默认 worker 角色
+opsseek-scheduler  # 与 server 相同二进制，默认 scheduler 角色
 opsseek-frontend   # Nginx 静态前端
 opsseek-app        # 嵌入前端的单进程服务
 ```
 
 发布应记录每个镜像 digest，不使用 `latest`。构建阶段不读取运行时 Secret。
 
+所有角色只有一个源码入口 `backend/cmd/server`。`OPSK_SERVICE_ROLES` 支持 `server`（HTTP/API 与诊断）、`scheduler`（到期调度）和 `worker`（巡检执行与通知），多个角色用逗号分隔并允许两侧空格；为空或未设置时默认三者全开。未知角色与空列表项使启动失败，重复角色去重。`server` 比 `master/controller` 更准确，不表示主从或控制面选主。App 与 Server 的区别仅为是否嵌入前端，不是执行能力差异；两者都支持任意角色组合。
+
+```dotenv
+OPSK_SERVICE_ROLES=server,scheduler,worker
+```
+
+Compose 显式固定 server/scheduler/worker 服务的单角色，App 固定全角色，不被根 `.env` 中的全角色配置意外覆盖。角色镜像名称仅便于发布，worker/scheduler 镜像继承 Server 制品，不维护独立程序；也可直接复用同一镜像并覆盖角色变量。不要同时运行 App 全角色和拆分 Server 占用同一宿主端口。拆分时各进程使用同一个业务库、同一加密密钥、同一个可访问的仓库存储；Worker 必须具备实际资源网络、凭据和 socket 访问能力。
+
+Compose 将运行参数集中在共享环境配置中，透传密钥、缓存、仓库存储、连接器限制、巡检/通知周期和退出时间；Scheduler 不接收资源密钥和 S3 凭据。容器内 HTTP 端口固定 8080，`OPSK_LISTEN_PORT` 只调整宿主映射，避免独立前端代理仍访问 8080 而连接失败。容器中的数据库、遥测地址使用 Compose DNS；根 `.env` 的本机地址不直接覆盖它们。独立 Nginx 前端仍使用 `/opsseek` 路径，自定义路径优先采用 App 或同时调整 Nginx 配置。
+
+注意：此前未透传的 `OPSK_CREDENTIAL_KEY` 现在会生效。已有容器若一直使用默认开发密钥，不可在重启时随意换成新密钥，否则旧凭据无法解密。首次部署生产环境应设置并妥善保存稳定密钥。`local` 仓库存储还需要自行为 Server/App/Worker 挂载同一可读写目录（UID 65532）；只设置目录变量不会自动共享容器磁盘，默认 PostgreSQL 存储无需额外卷。
+
 MCP 制品与服务制品分开构建，不会被 `make build` 或 `make image` 隐式带入：
 
 ```bash
-# 构建 Docker、Host、Kubernetes MCP 二进制
+# 构建 Docker、Host、Kubernetes、NATS MCP 二进制
 make mcp-build
 # 只构建一个 MCP 镜像
 make docker-mcp-image IMAGE_REPOSITORY=registry.example.com/opsseek IMAGE_TAG=v0.1.0
-# 构建三个 MCP 镜像
+# 构建四个 MCP 镜像
 make mcp-image IMAGE_REPOSITORY=registry.example.com/opsseek IMAGE_TAG=v0.1.0
 ```
 
-对应镜像为 `opsseek-docker-mcp`、`opsseek-host-mcp`、`opsseek-kubernetes-mcp`。它们默认分别监听 `8811`、`8813`、`8812`，运行时必须单独提供 Bearer Token 和所需访问能力。Docker MCP 需要显式挂载可访问的 Docker socket；Host MCP 在容器中只会观察容器自身，除非按部署边界额外挂载主机资源；Kubernetes MCP 需要提供集群网络和凭据。不要把这些高权限挂载或令牌写入镜像。
+对应镜像为 `opsseek-docker-mcp`、`opsseek-host-mcp`、`opsseek-kubernetes-mcp`、`opsseek-nats-mcp`。它们默认分别监听 `8811`、`8813`、`8812`、`8819`，运行时必须单独提供 Bearer Token 和所需访问能力。Docker MCP 需要显式挂载可访问的 Docker socket；Host MCP 在容器中只会观察容器自身，除非按部署边界额外挂载主机资源；Kubernetes MCP 需要提供集群网络和凭据；NATS MCP 需要提供目标 NATS 网络可达性及其 `NATS_MCP_*` 连接变量。不要把这些高权限挂载、连接凭据或令牌写入镜像。
 
 ## 2. Compose
 
@@ -60,15 +72,17 @@ docker compose -f deploy/compose/docker-compose.yml --env-file .env \
 拆分服务模式：
 
 ```bash
-make api-up
+make server-up
 make worker-up
 make scheduler-up
 make frontend-up
 ```
 
-`api`、`worker`、`scheduler`、`frontend` 属于 `svc` profile；`app` 为默认服务。服务不使用 `condition`，程序自身负责依赖重试。Compose 文件只引用镜像，不包含 `build`。
+默认 `OPSK_MQ_BACKEND=postgres`，巡检和通知作业直接由 PostgreSQL 轮询领取。需要以轻量 NATS JetStream 缩短多 Worker 的唤醒延迟时，设置 `OPSK_MQ_BACKEND=nats`、`OPSK_NATS_URL=nats://opsseek-nats:4222`，再以 `docker compose --profile nats up -d` 启动可选 NATS 服务。NATS 只承载持久化唤醒消息；`inspection_jobs`、`inspection_run_notifications`、租约、重试、幂等和审计仍完全保存在 PostgreSQL，因此 NATS 重启不会丢失待执行业务作业。`OPSK_NATS_PREFIX` 决定 Stream、Subject 和 durable consumer 的命名；内置 Compose 使用 `opsseek`，接入共享外部 NATS 时必须为每个部署设置唯一前缀。Helm 默认从 release fullname 派生该前缀。
 
-App/API 始终挂载宿主机 `/var/run/docker.sock`；宿主机存在 `/run/containerd/containerd.sock` 时，`make up`、`make app-up` 和 `make api-up` 还会自动加载 `docker-compose.containerd.yml`，并将 containerd Socket 的 GID 设为容器主组，无需 root 或重复的 supplementary group。直接使用 Compose 时，需要在基础文件后追加 `-f deploy/compose/docker-compose.containerd.yml`，并导出 `CONTAINERD_SOCKET_GID=$(stat -c '%g' /run/containerd/containerd.sock)`。连接测试时，请确认资源选择了 `containerd`、地址与容器内挂载路径一致，并填写实际 containerd namespace（常见为 `k8s.io`）。Unix socket 是 gRPC 通道，不能用 `cat` 验证；权限错误可能表现为 gRPC 重试直至连接超时。可在宿主机用 `stat -c '%A %u:%g %n' /run/containerd/containerd.sock` 查看权限。只有 Docker 的环境不加载该 override，因此不要求安装 containerd。
+`server`、`worker`、`scheduler`、`frontend` 属于 `svc` profile；`app` 为默认服务。服务不使用 `condition`，程序自身负责依赖重试。Compose 文件只引用镜像，不包含 `build`。每个 Go 角色进程均监听健康端口（默认 8080）；后台单角色只暴露健康接口，不开放业务 API/页面，Compose 不向宿主机发布它们的端口。
+
+App/Server/Worker 始终挂载宿主机 `/var/run/docker.sock`；宿主机存在 `/run/containerd/containerd.sock` 时，`make up`、`make app-up` 和 `make server-up` 还会自动加载 `docker-compose.containerd.yml`，并将 containerd Socket 的 GID 设为容器主组，无需 root 或重复的 supplementary group。直接使用 Compose 时，需要在基础文件后追加 `-f deploy/compose/docker-compose.containerd.yml`，并导出 `CONTAINERD_SOCKET_GID=$(stat -c '%g' /run/containerd/containerd.sock)`。连接测试时，请确认资源选择了 `containerd`、地址与容器内挂载路径一致，并填写实际 containerd namespace（常见为 `k8s.io`）。Unix socket 是 gRPC 通道，不能用 `cat` 验证；权限错误可能表现为 gRPC 重试直至连接超时。可在宿主机用 `stat -c '%A %u:%g %n' /run/containerd/containerd.sock` 查看权限。只有 Docker 的环境不加载该 override，因此不要求安装 containerd。
 
 Docker socket 访问权限基本等同于宿主机管理员权限，仅向可信服务开放；它不只是只读监控接口。
 
@@ -81,7 +95,27 @@ make clean      # 删除 Compose 数据卷
 
 ## 3. Helm
 
-生产部署使用 `deploy/helm/opsseek`。Chart 的 API 工作负载使用嵌入前端的 `opsseek-app` 镜像，以便 Ingress 直接提供页面；Worker 和 Scheduler 使用独立镜像。
+生产部署使用 `deploy/helm/opsseek`。默认只创建一个 Server 工作负载，使用嵌入前端的 `opsseek-app`，角色为 `server,scheduler,worker`。拆分部署时仍复用同一 App 镜像和入口，只有角色变量不同；所有角色均有启动、存活、就绪探针。后台探针端口无需公开 Service。
+
+```yaml
+server:
+  roles: server
+  replicas: 2
+worker:
+  enabled: true
+  roles: worker
+  replicas: 2
+scheduler:
+  enabled: true
+  roles: scheduler
+  replicas: 1
+nats:
+  enabled: true
+messageQueue:
+  backend: nats
+```
+
+调度复用 PostgreSQL advisory lock 与运行幂等键；Worker 使用现有租约、心跳和 `SKIP LOCKED` 领取。全角色多副本不会另起第二套业务逻辑；共享存储、权限和模型配额仍需按实际容量配置。Chart 默认一副本不代表高可用，PDB 默认最少可用一副本会阻止主动驱逐最后一个实例。
 
 创建运行时 Secret（示例值不要提交）：
 
@@ -116,7 +150,7 @@ helm upgrade --install opsseek deploy/helm/opsseek \
   --namespace opsseek --create-namespace --atomic --timeout 15m \
   -f production-values.yaml
 kubectl -n opsseek wait --for=condition=available \
-  deployment/opsseek-opsseek-api --timeout=5m
+  deployment/opsseek-opsseek-server --timeout=5m
 curl --fail --silent https://ops.example.com/opsseek/health/ready
 ```
 
@@ -124,13 +158,13 @@ curl --fail --silent https://ops.example.com/opsseek/health/ready
 
 本次更名不兼容旧部署：数据库和账号默认改为 `opsseek`，访问前缀改为 `/opsseek`，镜像、容器、二进制和 Helm Chart 均使用新名称；环境变量名仍使用 `OPSK_`。请使用新数据库初始化，不要将旧迁移记录直接交给新版本；开发环境默认凭据加密密钥也已更换，旧密文不能直接复用。更名前的数据应单独备份，需要保留的业务配置须重新导入并填写凭据。
 
-API/App 在监听端口前自动迁移，并通过 PostgreSQL advisory lock 防止并发执行。运行账号只需要本平台业务数据库的迁移权限，不需要 PostgreSQL 实例级超级用户权限，也不需要独立 Migration Job。
+所有角色在运行循环和监听端口前自动迁移，并通过 PostgreSQL advisory lock 防止并发执行；单独先启动 Scheduler/Worker 也可初始化空库。运行账号只需要本平台业务数据库的迁移权限，不需要 PostgreSQL 实例级超级用户权限，也不需要独立 Migration Job。
 
-`backend/migrations/sql/0001_initial.sql` 直接定义当前完整结构和内置数据，新库仅执行此文件；历史 SQL 保留在 `archive/`。已有数据库会校验原迁移历史、补齐归档链路中的缺失迁移，再事务性合并为初始化基线记录，不重建表、不清空业务数据。不要手工删除迁移历史来强行执行初始化 SQL。
+`backend/migrations/sql/0001_initial.sql` 直接定义当前完整结构和内置数据，新库仅执行此文件；历史 SQL 保留在 `archive/`。迁移器只识别特定旧基线链路，这不代表任意旧结构均可升级：I009 巡检重构未提供旧业务结构升级路径。已有库必须先备份，再另行迁移或经确认重建；本次角色调整不清空数据库。不要手工删除迁移历史或改校验和来强行启动。
 
-迁移采用前向兼容的 Expand/Contract 方式。发布顺序为：
+以后正式部署的结构演进应采用前向兼容的 Expand/Contract 方式。建议发布顺序为（同版空库部署不依赖该启动顺序）：
 
-1. 发布 API/App，等待迁移和 readiness 成功。
+1. 发布 Server/App，等待迁移和 readiness 成功。
 2. 发布 Worker 和 Scheduler。
 3. 验证登录、只读资源、诊断、巡检和通知。
 
@@ -146,3 +180,13 @@ API/App 在监听端口前自动迁移，并通过 PostgreSQL advisory lock 防�
 4. 回滚后检查 readiness、任务租约、通知幂等和错误率。
 
 完整故障处置见 [runbooks/](../runbooks/)。
+
+## 6. 后台健康与退出
+
+`/opsseek/health/ready` 的 `checks.background.details` 返回本进程的模块状态和数据库全局队列积压：`running/busy/last_started/last_completed/last_success/failed`，以及巡检/通知队列的 queued、leased、failed 和最早到期积压秒数。只暴露运行统计，不返回任务内容、凭据和原始后台错误。循环失败、停止或超过允许执行时间未更新时，就绪返回 503；成功重试后恢复。健康入口不要求登录，应限制网络可达范围。
+
+每个角色进程通过 OTLP 导出 `opsseek.background.running`、`opsseek.background.failed`、`opsseek.background.last_success`（最近成功 Unix 秒）、`opsseek.background.queue`（队列/状态标签）和 `opsseek.background.queue.oldest_age`。最近调度时间看 scheduler 模块；队列监测独立每 15 秒采样，不被长巡检阻塞。进程状态是本地的，不冒充其他节点在线；拆分部署应采集全部角色，针对指标缺失、最近调度超时、失败及积压持续增长设告警。没有配置 OTLP 时仍可查就绪详情。HTTP 存活只说明进程能响应，不能单独代表任务正常。
+
+指标资源带唯一的 `service.instance.id`，多副本应按实例判断存活；队列统计是全库快照，多副本聚合不要重复求和。`last_success` 是最近一次成功轮询时间（包括空队列），不代表最近完成了一次业务巡检。Chart 保持根文件系统只读，并给 `/tmp` 提供临时卷，用于代码库解包等运行操作。
+
+收到 SIGTERM/SIGINT 时取消后台执行、停止领取新任务，HTTP 优雅关闭和后台循环等待分别受 `OPSK_SHUTDOWN_TIMEOUT` 限制；部署终止宽限期需额外留出数据收尾时间。中断巡检仍按原有机制保存已输出报告、完成作业收尾，未完成租约可由其他 Worker 恢复。通知与巡检为独立循环，长任务不会饿死通知；通知执行设定超时，失败按队列机制重试，取消后仍使用独立上下文更新通知租约状态。

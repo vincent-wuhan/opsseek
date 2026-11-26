@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
-
 	"opsseek/backend/engine"
 	pt "opsseek/backend/tool/postgresql"
+	"strings"
 )
 
-func (s *Service) resolvePostgreSQLTools(ctx context.Context, item engine.ContextResource, add func(string, string, json.RawMessage, func(context.Context, map[string]any) (engine.ToolResult, error))) error {
+func (s *Service) resolvePostgreSQLTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
 	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
 		return fmt.Errorf("PostgreSQL agent resources must use the MCP provider")
 	}
@@ -19,8 +18,8 @@ func (s *Service) resolvePostgreSQLTools(ctx context.Context, item engine.Contex
 		return err
 	}
 	add = databaseScopedTools(add, map[string]any{"database": connection.Database}, item.Binding)
-	register := func(name, description string, fn func(context.Context, pt.ConnectionInput) (any, error)) {
-		add(name, description, postgreSQLDirectSchema(), func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
+	register := func(name string, fn func(context.Context, pt.ConnectionInput) (any, error)) {
+		add(name, func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
 			out, callErr := fn(runCtx, connection)
 			if callErr != nil {
 				return engine.ToolResult{}, postgreSQLError(name, callErr)
@@ -31,33 +30,55 @@ func (s *Service) resolvePostgreSQLTools(ctx context.Context, item engine.Contex
 	for _, tool := range pt.ListTools() {
 		switch tool.Name {
 		case "postgresql_health":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Health(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Health(c, i)
+			})
 		case "postgresql_sessions":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Sessions(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Sessions(c, i)
+			})
 		case "postgresql_long_running_queries":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.LongRunningQueries(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.LongRunningQueries(c, i)
+			})
 		case "postgresql_locks":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Locks(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Locks(c, i)
+			})
 		case "postgresql_replication":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Replication(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Replication(c, i)
+			})
 		case "postgresql_capacity":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Capacity(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Capacity(c, i)
+			})
 		case "postgresql_tables":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Tables(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Tables(c, i)
+			})
 		case "postgresql_performance":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Performance(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Performance(c, i)
+			})
 		case "postgresql_vacuum":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Vacuum(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Vacuum(c, i)
+			})
 		case "postgresql_extensions":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.Extensions(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.Extensions(c, i)
+			})
 		case "postgresql_database_info":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.DatabaseInfo(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.DatabaseInfo(c, i)
+			})
 		case "postgresql_table_columns":
-			addPostgreSQLTableTool(add, tool.Name, tool.Description, postgreSQLColumnsSchema(), connection, false)
+			addPostgreSQLTableTool(add, tool.Name, connection, false)
 		case "postgresql_table_structure":
-			addPostgreSQLTableTool(add, tool.Name, tool.Description, postgreSQLColumnsSchema(), connection, true)
+			addPostgreSQLTableTool(add, tool.Name, connection, true)
 		case "postgresql_table_schema_lookup":
-			add(tool.Name, tool.Description, postgreSQLLookupSchema(), func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+			add(tool.Name, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 				var input pt.SchemaLookupInput
 				if err := decodePostgreSQLArgs(args, &input); err != nil {
 					return engine.ToolResult{}, err
@@ -69,7 +90,7 @@ func (s *Service) resolvePostgreSQLTools(ctx context.Context, item engine.Contex
 				return engine.ToolResult{Output: out, Untrusted: true}, nil
 			})
 		case "postgresql_slow_queries":
-			add(tool.Name, tool.Description, postgreSQLSlowQueriesSchema(), func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+			add(tool.Name, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 				var input pt.SlowQueriesInput
 				if err := decodePostgreSQLArgs(args, &input); err != nil {
 					return engine.ToolResult{}, err
@@ -80,8 +101,20 @@ func (s *Service) resolvePostgreSQLTools(ctx context.Context, item engine.Contex
 				}
 				return engine.ToolResult{Output: out, Untrusted: true}, nil
 			})
+		case "postgresql_query":
+			add(tool.Name, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+				var input pt.ReadOnlyQueryInput
+				if err := decodePostgreSQLArgs(args, &input); err != nil {
+					return engine.ToolResult{}, err
+				}
+				out, err := pt.Query(runCtx, connection, input)
+				if err != nil {
+					return engine.ToolResult{}, postgreSQLError(tool.Name, err)
+				}
+				return engine.ToolResult{Output: out, Untrusted: true}, nil
+			})
 		case "postgresql_explain":
-			add(tool.Name, tool.Description, postgreSQLExplainSchema(), func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+			add(tool.Name, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 				var input pt.ExplainInput
 				if err := decodePostgreSQLArgs(args, &input); err != nil {
 					return engine.ToolResult{}, err
@@ -93,22 +126,33 @@ func (s *Service) resolvePostgreSQLTools(ctx context.Context, item engine.Contex
 				return engine.ToolResult{Output: out, Untrusted: true}, nil
 			})
 		case "postgresql_active_queries":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.ActiveQueries(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.ActiveQueries(c, i)
+			})
 		case "postgresql_lock_waits":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.LockWaits(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.LockWaits(c, i)
+			})
 		case "postgresql_vacuum_table_stats":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.VacuumTableStats(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.VacuumTableStats(c, i)
+			})
 		case "postgresql_connection_stats":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.ConnectionStats(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.ConnectionStats(c, i)
+			})
 		case "postgresql_connection_groups":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.ConnectionGroups(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.ConnectionGroups(c, i)
+			})
 		case "postgresql_idle_sessions":
-			register(tool.Name, tool.Description, func(c context.Context, i pt.ConnectionInput) (any, error) { return pt.IdleSessions(c, i) })
+			register(tool.Name, func(c context.Context, i pt.ConnectionInput) (any, error) {
+				return pt.IdleSessions(c, i)
+			})
 		}
 	}
 	return nil
 }
-
 func decodePostgreSQLArgs(args map[string]any, out any) error {
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -116,9 +160,8 @@ func decodePostgreSQLArgs(args map[string]any, out any) error {
 	}
 	return json.Unmarshal(raw, out)
 }
-
-func addPostgreSQLTableTool(add func(string, string, json.RawMessage, func(context.Context, map[string]any) (engine.ToolResult, error)), name, description string, schema json.RawMessage, connection pt.ConnectionInput, structure bool) {
-	add(name, description, schema, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+func addPostgreSQLTableTool(add engineToolAdder, name string, connection pt.ConnectionInput, structure bool) {
+	add(name, func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 		var input pt.TableColumnsInput
 		if err := decodePostgreSQLArgs(args, &input); err != nil {
 			return engine.ToolResult{}, err
@@ -136,25 +179,6 @@ func addPostgreSQLTableTool(add func(string, string, json.RawMessage, func(conte
 		return engine.ToolResult{Output: out, Untrusted: true}, nil
 	})
 }
-
-func postgreSQLColumnsSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["schema","table"],"properties":{"schema":{"type":"string"},"table":{"type":"string"}},"additionalProperties":false}`)
-}
-
-func postgreSQLLookupSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["table"],"properties":{"table":{"type":"string"}},"additionalProperties":false}`)
-}
-func postgreSQLSlowQueriesSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"min_total_ms":{"type":"number","minimum":0}},"additionalProperties":false}`)
-}
-func postgreSQLExplainSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["query"],"properties":{"schema":{"type":"string"},"query":{"type":"string","minLength":1,"maxLength":10000}},"additionalProperties":false}`)
-}
-
-func postgreSQLDirectSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false}`)
-}
-
 func (s *Service) postgreSQLConnection(ctx context.Context, item engine.ContextResource) (pt.ConnectionInput, error) {
 	input := pt.ConnectionInput{Host: stringValue(item.Config, "host"), Database: stringValue(item.Config, "database"), Port: intValue(item.Config, "port"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
 	secret, configured, err := s.resourceSecret(ctx, item.ID)

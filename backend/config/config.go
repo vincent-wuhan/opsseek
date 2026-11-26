@@ -28,6 +28,7 @@ const (
 var basePathPattern = regexp.MustCompile(`^/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?:/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$`)
 
 type Config struct {
+	ServiceRoles                  []string
 	DiagnosisCollaboration        int
 	DiagnosisMaxSubagents         int
 	DiagnosisSubagentConcurrency  int
@@ -61,6 +62,8 @@ type Config struct {
 	InspectionLeaseDuration       time.Duration
 	NotificationQueueBackend      string
 	NotificationQueuePollInterval time.Duration
+	NATSURL                       string
+	NATSPrefix                    string
 	MCPEnhancedSecurity           bool
 	StorageBackend                string
 	RepositoryLocalRoot           string
@@ -85,6 +88,8 @@ func Load() (Config, error) {
 		RedisURL:                     strings.TrimSpace(os.Getenv("OPSK_REDIS_URL")),
 		CacheBackend:                 envOrDefault("OPSK_CACHE_BACKEND", "postgres"),
 		NotificationQueueBackend:     envOrDefault("OPSK_MQ_BACKEND", "postgres"),
+		NATSURL:                      strings.TrimSpace(os.Getenv("OPSK_NATS_URL")),
+		NATSPrefix:                   envOrDefault("OPSK_NATS_PREFIX", "opsseek"),
 		ReadHeaderTimeout:            5 * time.Second,
 		ReadTimeout:                  15 * time.Second,
 		// Diagnosis uses a long-lived SSE response. Keep the server-level write
@@ -109,6 +114,9 @@ func Load() (Config, error) {
 	}
 
 	var err error
+	if cfg.ServiceRoles, err = ParseServiceRoles(os.Getenv("OPSK_SERVICE_ROLES")); err != nil {
+		return Config{}, err
+	}
 	if cfg.ListenPort, err = intFromEnv("OPSK_LISTEN_PORT", 8080, 1, 65535); err != nil {
 		return Config{}, err
 	}
@@ -172,8 +180,14 @@ func Load() (Config, error) {
 	if cfg.CacheBackend != "memory" && cfg.CacheBackend != "postgres" && cfg.CacheBackend != "redis" {
 		return Config{}, errors.New("OPSK_CACHE_BACKEND must be memory, postgres or redis")
 	}
-	if cfg.NotificationQueueBackend != "postgres" {
-		return Config{}, errors.New("OPSK_MQ_BACKEND must be postgres")
+	if cfg.NotificationQueueBackend != "postgres" && cfg.NotificationQueueBackend != "nats" {
+		return Config{}, errors.New("OPSK_MQ_BACKEND must be postgres or nats")
+	}
+	if cfg.NotificationQueueBackend == "nats" && cfg.NATSURL == "" {
+		return Config{}, errors.New("OPSK_NATS_URL must not be empty when OPSK_MQ_BACKEND=nats")
+	}
+	if cfg.NotificationQueueBackend == "nats" && !natsPrefixPattern.MatchString(cfg.NATSPrefix) {
+		return Config{}, errors.New("OPSK_NATS_PREFIX must contain 1-63 lowercase letters, numbers, or internal hyphens")
 	}
 	if cfg.StorageBackend != "local" && cfg.StorageBackend != "postgres" && cfg.StorageBackend != "s3" {
 		return Config{}, errors.New("OPSK_STORAGE_BACKEND must be local, postgres or s3")
@@ -218,6 +232,36 @@ func Load() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+var natsPrefixPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func ParseServiceRoles(value string) ([]string, error) {
+	if strings.TrimSpace(value) == "" {
+		return []string{"server", "scheduler", "worker"}, nil
+	}
+	roles := []string{}
+	seen := map[string]bool{}
+	for _, part := range strings.Split(value, ",") {
+		role := strings.TrimSpace(part)
+		if role != "server" && role != "scheduler" && role != "worker" {
+			return nil, fmt.Errorf("OPSK_SERVICE_ROLES contains invalid role %q; allowed: server,scheduler,worker", role)
+		}
+		if !seen[role] {
+			roles = append(roles, role)
+			seen[role] = true
+		}
+	}
+	return roles, nil
+}
+
+func (c Config) HasRole(role string) bool {
+	for _, configured := range c.ServiceRoles {
+		if configured == role {
+			return true
+		}
+	}
+	return false
 }
 
 func databaseURLFromEnv() (string, error) {

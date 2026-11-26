@@ -2,7 +2,6 @@ package connector
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,15 +26,15 @@ func (skillReferenceReader) RevealSecret(context.Context, string) ([]byte, error
 // with its native Direct registration without duplicating runtime schemas.
 func TestBuiltinSkillToolGuidance(t *testing.T) {
 	s := &Service{resources: skillReferenceReader{}}
-	type addTool = func(string, string, json.RawMessage, func(context.Context, map[string]any) (engine.ToolResult, error))
+	type addTool = engineToolAdder
 	type resolver = func(context.Context, engine.ContextResource, addTool) error
 	resolvers := map[string]resolver{
 		"Host": s.resolveHostTools, "Docker": s.resolveDockerTools,
 		"Kubernetes": s.resolveKubernetesTools, "PostgreSQL": s.resolvePostgreSQLTools,
 		"MySQL": s.resolveMySQLTools, "Oracle": s.resolveOracleTools,
 		"OceanBase": s.resolveOceanBaseTools, "MongoDB": s.resolveMongoDBTools,
-		"Redis": s.resolveRedisTools, "Nacos": s.resolveNacosTools,
-		"Kafka": s.resolveKafkaTools, "RabbitMQ": s.resolveRabbitMQTools,
+		"Redis": s.resolveRedisTools, "TongRDS": s.resolveTongRDSTools, "Nacos": s.resolveNacosTools,
+		"Kafka": s.resolveKafkaTools, "RabbitMQ": s.resolveRabbitMQTools, "NATS": s.resolveNATSTools,
 		"Elasticsearch": s.resolveElasticsearchTools, "MinIO": s.resolveMinIOTools,
 		"Repository": func(ctx context.Context, item engine.ContextResource, add addTool) error {
 			return s.resolveRepositoryTools(ctx, item, add, func(close func() error) {
@@ -47,12 +46,14 @@ func TestBuiltinSkillToolGuidance(t *testing.T) {
 			})
 		},
 		"Prometheus": func(_ context.Context, _ engine.ContextResource, add addTool) error {
-			add("connector.query_metrics", "Query bounded Prometheus metrics.", metricsSchema, nil)
-			add("connector.get_alerts", "Read active Prometheus alerts.", alertsSchema, nil)
+			add("prometheus_health", nil)
+			add("connector.query_metrics", nil)
+			add("connector.get_alerts", nil)
 			return nil
 		},
 		"Loki": func(_ context.Context, _ engine.ContextResource, add addTool) error {
-			add("connector.query_logs", "Query bounded logs.", logsSchema, nil)
+			add("loki_health", nil)
+			add("connector.query_logs", nil)
 			return nil
 		},
 	}
@@ -66,19 +67,19 @@ func TestBuiltinSkillToolGuidance(t *testing.T) {
 				item.Config["url"] = "https://example.invalid/fixture.git"
 			}
 			definitions := map[string]struct{}{}
-			add := func(name, description string, schema json.RawMessage, _ func(context.Context, map[string]any) (engine.ToolResult, error)) {
+			add := engineToolAdder(func(name string, _ func(context.Context, map[string]any) (engine.ToolResult, error)) {
 				if _, ok := definitions[name]; ok {
 					t.Fatalf("duplicate tool %s", name)
 				}
 				definitions[name] = struct{}{}
-			}
+			})
 			if err := resolve(context.Background(), item, add); err != nil {
 				t.Fatal(err)
 			}
 			if len(definitions) == 0 {
 				t.Fatal("empty native tool reference")
 			}
-			filename := filepath.Join("..", "skill", "builtin", "packages", strings.ToLower(kind)+"-diagnosis", "SKILL.md")
+			filename := filepath.Join("..", "skill", "builtin", "packages", strings.ToLower(kind)+"-operations", "SKILL.md")
 			got, err := os.ReadFile(filename)
 			if err != nil {
 				t.Fatal(err)

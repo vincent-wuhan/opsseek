@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	mt "opsseek/backend/tool/minio"
+	"opsseek/backend/toolcatalog"
 )
 
 type Config struct {
@@ -68,28 +69,28 @@ type objectInput struct {
 }
 
 func RegisterTools(s *mcp.Server) {
-	schema := func(extra map[string]any) map[string]any { return mt.InputSchema(extra) }
-	mcp.AddTool(s, &mcp.Tool{Name: "minio_health", Description: "Check MinIO connectivity and return a bounded bucket summary.", InputSchema: schema(nil)}, func(c context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
+
+	mcp.AddTool(s, &mcp.Tool{Name: "minio_health", Description: toolcatalog.Description("minio_health"), InputSchema: toolcatalog.MCPInputSchema("minio_health", mt.InputSchema(nil))}, func(c context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
 		o, e := mt.Health(c, in.ConnectionInput)
 		return nil, o, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "minio_buckets", Description: "List MinIO buckets visible to the configured credentials.", InputSchema: schema(nil)}, func(c context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "minio_buckets", Description: toolcatalog.Description("minio_buckets"), InputSchema: toolcatalog.MCPInputSchema("minio_buckets", mt.InputSchema(nil))}, func(c context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
 		o, e := mt.Buckets(c, in.ConnectionInput)
 		return nil, o, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "minio_bucket_objects", Description: "List a bounded set of objects in a MinIO bucket.", InputSchema: schema(map[string]any{"bucket": map[string]any{"type": "string"}, "prefix": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer"}, "__required": []string{"bucket"}})}, func(c context.Context, _ *mcp.CallToolRequest, in bucketInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "minio_bucket_objects", Description: toolcatalog.Description("minio_bucket_objects"), InputSchema: toolcatalog.MCPInputSchema("minio_bucket_objects", mt.InputSchema(nil))}, func(c context.Context, _ *mcp.CallToolRequest, in bucketInput) (*mcp.CallToolResult, any, error) {
 		o, e := mt.BucketObjects(c, in.ConnectionInput, in.Bucket, in.Prefix, in.Limit)
 		return nil, o, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "minio_object_stat", Description: "Read metadata for one MinIO object.", InputSchema: schema(map[string]any{"bucket": map[string]any{"type": "string"}, "object": map[string]any{"type": "string"}, "__required": []string{"bucket", "object"}})}, func(c context.Context, _ *mcp.CallToolRequest, in objectInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "minio_object_stat", Description: toolcatalog.Description("minio_object_stat"), InputSchema: toolcatalog.MCPInputSchema("minio_object_stat", mt.InputSchema(nil))}, func(c context.Context, _ *mcp.CallToolRequest, in objectInput) (*mcp.CallToolResult, any, error) {
 		o, e := mt.ObjectStat(c, in.ConnectionInput, in.Bucket, in.Object)
 		return nil, o, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "minio_bucket_versioning", Description: "Read versioning configuration for one bucket.", InputSchema: schema(map[string]any{"bucket": map[string]any{"type": "string"}, "__required": []string{"bucket"}})}, func(c context.Context, _ *mcp.CallToolRequest, in bucketInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "minio_bucket_versioning", Description: toolcatalog.Description("minio_bucket_versioning"), InputSchema: toolcatalog.MCPInputSchema("minio_bucket_versioning", mt.InputSchema(nil))}, func(c context.Context, _ *mcp.CallToolRequest, in bucketInput) (*mcp.CallToolResult, any, error) {
 		o, e := mt.BucketVersioning(c, in.ConnectionInput, in.Bucket)
 		return nil, o, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "minio_bucket_lifecycle", Description: "Read lifecycle configuration for one bucket.", InputSchema: schema(map[string]any{"bucket": map[string]any{"type": "string"}, "__required": []string{"bucket"}})}, func(c context.Context, _ *mcp.CallToolRequest, in bucketInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "minio_bucket_lifecycle", Description: toolcatalog.Description("minio_bucket_lifecycle"), InputSchema: toolcatalog.MCPInputSchema("minio_bucket_lifecycle", mt.InputSchema(nil))}, func(c context.Context, _ *mcp.CallToolRequest, in bucketInput) (*mcp.CallToolResult, any, error) {
 		o, e := mt.BucketLifecycle(c, in.ConnectionInput, in.Bucket)
 		return nil, o, e
 	})

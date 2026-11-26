@@ -64,7 +64,7 @@
     resourceCheck: ConnectionCheck | null | undefined
   ) {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')
-      return mcpServerEndpointFor(resource) || '关联 MCPServer';
+      return mcpServerEndpointFor(resource) || '关联 MCP';
     if (resource.kind === 'Repository')
       return (
         String(resource.config?.endpoint ?? '').trim() ||
@@ -96,11 +96,11 @@
   onSelectionChange={(ids) => (selectedResourceIds = ids)}
   className="resource-expandable-table"
   rowClass={(resource) =>
-    `resource-catalog-row ${selectedResourceId === resource.id ? 'selected' : ''} ${resource.kind === 'MCPServer' ? 'mcp-resource-row' : ''} ${resource.kind === 'Docker' ? 'docker-resource-row' : ''}`}
+    `resource-catalog-row ${selectedResourceId === resource.id ? 'selected' : ''} ${resource.kind === 'MCP' ? 'mcp-resource-row' : ''} ${resource.kind === 'Docker' ? 'docker-resource-row' : ''}`}
   emptyText="没有匹配的资源。"
   onRowToggle={(resource) => {
     onSelect(resource);
-    if (resource.kind === 'MCPServer') onLoadSnapshot(resource.id);
+    if (resource.kind === 'MCP') onLoadSnapshot(resource.id);
   }}
 >
   <svelte:fragment slot="cell" let:row let:column>
@@ -125,7 +125,7 @@
       >
     {:else if column.key === 'category'}
       <span class="resource-cell resource-category-cell"
-        >{#if resource.kind === 'MCPServer'}<strong>MCPServer</strong><small
+        >{#if resource.kind === 'MCP'}<strong>MCP</strong><small
             >{resourceSubtypeFor(resource)}</small
           >{:else}<strong>{resourceCategoryFor(resource)}</strong><small
             >{resourceSubtypeFor(resource)}</small

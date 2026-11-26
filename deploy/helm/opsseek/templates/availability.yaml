@@ -1,8 +1,8 @@
-{{- if .Values.pdb.enabled }}
+{{- if and .Values.server.enabled .Values.pdb.enabled }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ include "opsseek.fullname" . }}-api
+  name: {{ include "opsseek.fullname" . }}-server
   labels:
     {{- include "opsseek.labels" . | nindent 4 }}
 spec:
@@ -10,21 +10,21 @@ spec:
   selector:
     matchLabels:
       {{- include "opsseek.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: api
+      app.kubernetes.io/component: server
 {{- end }}
-{{- if .Values.hpa.enabled }}
+{{- if and .Values.server.enabled .Values.hpa.enabled }}
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: {{ include "opsseek.fullname" . }}-api
+  name: {{ include "opsseek.fullname" . }}-server
   labels:
     {{- include "opsseek.labels" . | nindent 4 }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {{ include "opsseek.fullname" . }}-api
+    name: {{ include "opsseek.fullname" . }}-server
   minReplicas: {{ .Values.hpa.minReplicas }}
   maxReplicas: {{ .Values.hpa.maxReplicas }}
   metrics:

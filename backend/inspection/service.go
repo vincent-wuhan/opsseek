@@ -38,7 +38,7 @@ type executionExpertResolver interface {
 }
 
 type Service struct {
-	store        policyStore
+	store        taskStore
 	resources    ResourceReader
 	applications interface {
 		Get(context.Context, string) (application.Application, error)
@@ -105,14 +105,16 @@ type notificationChannelStore interface {
 	UpdateConfiguredChannel(context.Context, NotificationChannel, []byte, string, string) (NotificationChannel, error)
 	DeleteConfiguredChannel(context.Context, string, string) error
 	ReserveChannelTest(context.Context, string) error
+	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 }
 
-type policyStore interface {
-	CreatePolicy(context.Context, Policy, string) (Policy, error)
-	ListPolicies(context.Context, string) ([]Policy, error)
+type taskStore interface {
+	ContainsScope(context.Context, string, string) (bool, error)
+	CreateTask(context.Context, Task, string) (Task, error)
+	ListTasks(context.Context, string) ([]Task, error)
 }
 
-func NewService(store policyStore, resources ResourceReader, experts ...ExpertReader) *Service {
+func NewService(store taskStore, resources ResourceReader, experts ...ExpertReader) *Service {
 	service := &Service{store: store, resources: resources, providers: notification.DefaultProviderRegistry(), tester: NotifySender{}}
 	if len(experts) > 0 {
 		service.experts = experts[0]
@@ -126,140 +128,194 @@ func (s *Service) WithNotificationSecurity(cipher secret.Cipher, providers notif
 	return s
 }
 
-func (s *Service) CreatePolicy(ctx context.Context, input Policy, actorID string) (Policy, error) {
-	policy, err := normalizePolicy(input)
+func (s *Service) CreateTask(ctx context.Context, input Task, actorID string) (Task, error) {
+	task, err := s.prepareTask(ctx, input)
 	if err != nil {
-		return Policy{}, err
+		return Task{}, err
 	}
-	if !allowsScope(ctx, policy.ScopeID) {
-		return Policy{}, authorization.ErrForbidden
+	return s.store.CreateTask(ctx, task, strings.TrimSpace(actorID))
+}
+
+func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
+	task, err := normalizeTask(input)
+	if err != nil {
+		return Task{}, err
 	}
-	for _, targetID := range policy.TargetResourceIDs {
-		if err := s.validateResource(ctx, policy.ScopeID, targetID, ""); err != nil {
-			return Policy{}, err
+	if !allowsScope(ctx, task.ScopeID) {
+		return Task{}, authorization.ErrForbidden
+	}
+	for _, targetID := range task.TargetResourceIDs {
+		if err := s.validateResource(ctx, task.ScopeID, targetID); err != nil {
+			return Task{}, err
 		}
 	}
-	for _, appID := range policy.TargetApplicationIDs {
+	for _, appID := range task.TargetApplicationIDs {
 		if s.applications == nil {
-			return Policy{}, invalid("application targets are unavailable")
+			return Task{}, invalid("application targets are unavailable")
 		}
 		app, err := s.applications.Get(ctx, appID)
 		if err != nil {
-			return Policy{}, err
+			return Task{}, err
 		}
-		if app.Status == "disabled" || !allowsScope(ctx, app.ProjectScopeID) {
-			return Policy{}, authorization.ErrForbidden
+		if app.Status == "disabled" {
+			return Task{}, authorization.ErrForbidden
 		}
-		if validator, ok := s.store.(interface {
-			ValidateApplicationTarget(context.Context, string, string) error
-		}); ok {
-			if err := validator.ValidateApplicationTarget(ctx, policy.ScopeID, appID); err != nil {
-				return Policy{}, err
-			}
+		if err := s.validateTargetScope(ctx, task.ScopeID, app.ProjectScopeID); err != nil {
+			return Task{}, err
 		}
 	}
-	if policy.ExpertID != "" {
+	if task.ExpertID != "" {
 		if s.experts != nil {
-			item, readErr := s.experts.GetExpert(ctx, policy.ExpertID)
+			item, readErr := s.experts.GetExpert(ctx, task.ExpertID)
 			if readErr != nil {
-				return Policy{}, readErr
+				return Task{}, readErr
 			}
 			if !allowsScope(ctx, item.ScopeID) {
-				return Policy{}, authorization.ErrForbidden
+				return Task{}, authorization.ErrForbidden
 			}
-		} else if err := s.validateResource(ctx, policy.ScopeID, policy.ExpertID, "Expert"); err != nil {
-			return Policy{}, err
 		}
 	}
-	if strings.TrimSpace(policy.ExpertID) != "" && strings.TrimSpace(policy.ExpertGroupID) != "" {
-		return Policy{}, invalid("expert_id and expert_group_id are mutually exclusive")
+	if strings.TrimSpace(task.ExpertID) != "" && strings.TrimSpace(task.ExpertGroupID) != "" {
+		return Task{}, invalid("expert_id and expert_group_id are mutually exclusive")
 	}
-	if policy.ExpertGroupID != "" && s.expertGroups != nil {
-		group, readErr := s.expertGroups.GetExpertGroup(ctx, policy.ExpertGroupID)
+	if task.ExpertGroupID != "" && s.expertGroups != nil {
+		group, readErr := s.expertGroups.GetExpertGroup(ctx, task.ExpertGroupID)
 		if readErr != nil {
-			return Policy{}, readErr
+			return Task{}, readErr
 		}
 		if group.Status != "active" || !allowsScope(ctx, group.ScopeID) {
-			return Policy{}, authorization.ErrForbidden
+			return Task{}, authorization.ErrForbidden
 		}
 	}
-	if policy.SkillID != "" {
+	if task.SkillID != "" {
 		if s.plans == nil {
-			return Policy{}, invalid("skill plan resolver is unavailable")
+			return Task{}, invalid("skill plan resolver is unavailable")
 		}
-		plan, resolveErr := s.plans.ResolvePlan(ctx, policy.ScopeID, policy.SkillID, policy.SkillVersionID)
+		plan, resolveErr := s.plans.ResolvePlan(ctx, task.ScopeID, task.SkillID, task.SkillVersionID)
 		if resolveErr != nil {
-			return Policy{}, resolveErr
+			return Task{}, resolveErr
 		}
 		if strings.TrimSpace(plan.SourceSkillID) == "" || strings.TrimSpace(plan.SourceVersionID) == "" {
-			return Policy{}, invalid("skill plan did not resolve an exact version")
+			return Task{}, invalid("skill plan did not resolve an exact version")
 		}
-		policy.SkillID, policy.SkillVersionID = plan.SourceSkillID, plan.SourceVersionID
+		task.SkillID, task.SkillVersionID = plan.SourceSkillID, plan.SourceVersionID
 	}
-	if policy.ExpertID != "" {
+	if task.NotificationMode != NotifyNone {
+		channels, channelErr := s.channelStore()
+		if channelErr != nil {
+			return Task{}, channelErr
+		}
+		for _, channelID := range task.NotificationChannelIDs {
+			channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, channelID, task.ScopeID)
+			if readErr != nil {
+				return Task{}, readErr
+			}
+			if channel.Channel.Status != "active" {
+				return Task{}, ErrConflict
+			}
+		}
+	}
+	if task.ExpertID != "" {
 		if s.execution == nil {
-			return Policy{}, invalid("expert resolver is unavailable")
+			return Task{}, invalid("expert resolver is unavailable")
 		}
 		var (
 			profile    engine.Expert
 			resolveErr error
 		)
-		if policy.ExpertVersionID != "" {
-			profile, resolveErr = s.execution.ResolveVersion(ctx, policy.ScopeID, policy.ExpertID, policy.ExpertVersionID)
+		if task.ExpertVersionID != "" {
+			profile, resolveErr = s.execution.ResolveVersion(ctx, task.ScopeID, task.ExpertID, task.ExpertVersionID)
 		} else {
-			profile, resolveErr = s.execution.Resolve(ctx, policy.ScopeID, policy.ExpertID)
+			profile, resolveErr = s.execution.Resolve(ctx, task.ScopeID, task.ExpertID)
 		}
 		if resolveErr != nil {
-			return Policy{}, resolveErr
+			return Task{}, resolveErr
 		}
 		if strings.TrimSpace(profile.ExpertVersionID) == "" {
-			return Policy{}, invalid("expert did not resolve an exact version")
+			return Task{}, invalid("expert did not resolve an exact version")
 		}
-		policy.ExpertVersionID = profile.ExpertVersionID
+		task.ExpertVersionID = profile.ExpertVersionID
 	}
-	if policy.ExpertGroupID != "" {
+	if task.ExpertGroupID != "" {
 		if s.execution == nil {
-			return Policy{}, invalid("expert group resolver is unavailable")
+			return Task{}, invalid("expert group resolver is unavailable")
 		}
 		var (
 			group      engine.ExpertGroup
 			resolveErr error
 		)
-		if policy.ExpertGroupVersionID != "" {
-			group, resolveErr = s.execution.ResolveGroupVersion(ctx, policy.ScopeID, policy.ExpertGroupID, policy.ExpertGroupVersionID)
+		if task.ExpertGroupVersionID != "" {
+			group, resolveErr = s.execution.ResolveGroupVersion(ctx, task.ScopeID, task.ExpertGroupID, task.ExpertGroupVersionID)
 		} else {
-			group, resolveErr = s.execution.ResolveGroup(ctx, policy.ScopeID, policy.ExpertGroupID)
+			group, resolveErr = s.execution.ResolveGroup(ctx, task.ScopeID, task.ExpertGroupID)
 		}
 		if resolveErr != nil {
-			return Policy{}, resolveErr
+			return Task{}, resolveErr
 		}
 		if strings.TrimSpace(group.ExpertGroupVersionID) == "" {
-			return Policy{}, invalid("expert group did not resolve an exact version")
+			return Task{}, invalid("expert group did not resolve an exact version")
 		}
-		policy.ExpertGroupVersionID = group.ExpertGroupVersionID
+		task.ExpertGroupVersionID = group.ExpertGroupVersionID
 	}
-	return s.store.CreatePolicy(ctx, policy, strings.TrimSpace(actorID))
+	return task, nil
 }
 
-func (s *Service) ListPolicies(ctx context.Context, scopeID string) ([]Policy, error) {
+func (s *Service) UpdateTask(ctx context.Context, input Task, actorID string) (Task, error) {
+	task, err := s.prepareTask(ctx, input)
+	if err != nil {
+		return Task{}, err
+	}
+	store, ok := s.store.(interface {
+		UpdateTask(context.Context, Task, string) (Task, error)
+	})
+	if !ok {
+		return Task{}, invalid("inspection task store is unavailable")
+	}
+	return store.UpdateTask(ctx, task, actorID)
+}
+
+// DebugTask freezes the submitted form without saving or scheduling it.
+func (s *Service) DebugTask(ctx context.Context, input Task, actorID string, now time.Time) (string, error) {
+	input.ID, input.Status, input.CreatedBy = "", TaskActive, actorID
+	input.NotificationMode, input.NotificationChannelIDs, input.Retries = NotifyNone, nil, 0
+	if input.Cron == "" {
+		input.Cron = "0 * * * *"
+	}
+	task, err := s.prepareTask(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return "", invalid("inspection run store is unavailable")
+	}
+	targets, err := store.ResolveTargets(ctx, task)
+	if err != nil {
+		return "", err
+	}
+	if len(targets) == 0 {
+		return "", invalid("no executable inspection targets")
+	}
+	return store.CreateManualRun(ctx, task, now, targets)
+}
+
+func (s *Service) ListTasks(ctx context.Context, scopeID string) ([]Task, error) {
 	scopeID = strings.TrimSpace(scopeID)
 	if scopeID == "" || !allowsScope(ctx, scopeID) {
 		return nil, authorization.ErrForbidden
 	}
-	return s.store.ListPolicies(ctx, scopeID)
+	return s.store.ListTasks(ctx, scopeID)
 }
 
 type operationalStore interface {
-	policyStore
-	ResolveTargets(context.Context, Policy) ([]string, error)
-	CreateManualRun(context.Context, Policy, time.Time, []string) (string, error)
+	taskStore
+	ResolveTargets(context.Context, Task) ([]string, error)
+	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
 	ListRuns(context.Context, string, int) ([]Run, error)
-	ListFindings(context.Context, string, int) ([]Finding, error)
-	CreateChannel(context.Context, NotificationChannel) (NotificationChannel, error)
-	ListChannels(context.Context, string) ([]NotificationChannel, error)
+	SetTaskStatus(context.Context, string, string, string) error
 }
 
-func (s *Service) StartManualRun(ctx context.Context, scopeID, policyID string, now time.Time) (string, error) {
+func (s *Service) StartManualRun(ctx context.Context, scopeID, taskID string, now time.Time) (string, error) {
 	if !allowsScope(ctx, scopeID) {
 		return "", authorization.ErrForbidden
 	}
@@ -267,13 +323,13 @@ func (s *Service) StartManualRun(ctx context.Context, scopeID, policyID string, 
 	if !ok {
 		return "", invalid("inspection run store is unavailable")
 	}
-	items, err := store.ListPolicies(ctx, scopeID)
+	items, err := store.ListTasks(ctx, scopeID)
 	if err != nil {
 		return "", err
 	}
 	for _, item := range items {
-		if item.ID == strings.TrimSpace(policyID) {
-			if item.Status != PolicyActive {
+		if item.ID == strings.TrimSpace(taskID) {
+			if item.Status != TaskActive {
 				return "", ErrConflict
 			}
 			targets, err := store.ResolveTargets(ctx, item)
@@ -283,7 +339,6 @@ func (s *Service) StartManualRun(ctx context.Context, scopeID, policyID string, 
 			if len(targets) == 0 {
 				return "", ErrConflict
 			}
-			item.TargetResourceIDs = targets
 			return store.CreateManualRun(ctx, item, now, targets)
 		}
 	}
@@ -299,38 +354,6 @@ func (s *Service) ListRuns(ctx context.Context, scopeID string, limit int) ([]Ru
 		return nil, invalid("inspection run store is unavailable")
 	}
 	return store.ListRuns(ctx, scopeID, limit)
-}
-func (s *Service) ListFindings(ctx context.Context, scopeID string, limit int) ([]Finding, error) {
-	if !allowsScope(ctx, scopeID) {
-		return nil, authorization.ErrForbidden
-	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return nil, invalid("inspection run store is unavailable")
-	}
-	return store.ListFindings(ctx, scopeID, limit)
-}
-func (s *Service) CreateChannel(ctx context.Context, item NotificationChannel) (NotificationChannel, error) {
-	if err := validateNotificationScope(ctx, item.ScopeID); err != nil {
-		return NotificationChannel{}, err
-	}
-	if strings.TrimSpace(item.Name) == "" || strings.TrimSpace(item.WebhookURL) == "" {
-		return NotificationChannel{}, invalid("channel name and webhook URL are required")
-	}
-	if item.Status == "" {
-		item.Status = "active"
-	}
-	if item.Status != "active" && item.Status != "disabled" {
-		return NotificationChannel{}, invalid("invalid channel status")
-	}
-	if item.RateLimitPerMinute == 0 {
-		item.RateLimitPerMinute = 30
-	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return NotificationChannel{}, invalid("notification store is unavailable")
-	}
-	return store.CreateChannel(ctx, item)
 }
 func (s *Service) ListChannels(ctx context.Context, scopeID string) ([]NotificationChannel, error) {
 	if err := validateNotificationScope(ctx, scopeID); err != nil {
@@ -356,11 +379,7 @@ func (s *Service) ListChannels(ctx context.Context, scopeID string) ([]Notificat
 		}
 		return items, nil
 	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return nil, invalid("notification store is unavailable")
-	}
-	return store.ListChannels(ctx, scopeID)
+	return nil, invalid("notification configuration encryption is unavailable")
 }
 
 func (s *Service) ListNotificationProviders(ctx context.Context, scopeID string) ([]NotificationProvider, error) {
@@ -548,23 +567,37 @@ func (s *Service) decryptConfig(item encryptedChannel) (map[string]string, error
 	}
 	return config, nil
 }
-func (s *Service) SetPolicyStatus(ctx context.Context, scopeID, policyID, status string) error {
+func (s *Service) SetTaskStatus(ctx context.Context, scopeID, taskID, status string) error {
 	if !allowsScope(ctx, scopeID) {
 		return authorization.ErrForbidden
 	}
-	if status != PolicyActive && status != PolicyDisabled {
-		return invalid("invalid policy status")
+	if status != TaskActive && status != TaskDisabled {
+		return invalid("invalid task status")
 	}
-	store, ok := s.store.(interface {
-		SetPolicyStatus(context.Context, string, string, string) error
-	})
+	if status == TaskActive {
+		items, err := s.ListTasks(ctx, scopeID)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.ID == taskID {
+				item.Status = TaskActive
+				_, err = s.prepareTask(ctx, item)
+				if err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	store, ok := s.store.(operationalStore)
 	if !ok {
-		return invalid("inspection policy store is unavailable")
+		return invalid("inspection task store is unavailable")
 	}
-	return store.SetPolicyStatus(ctx, policyID, scopeID, status)
+	return store.SetTaskStatus(ctx, taskID, scopeID, status)
 }
 
-func (s *Service) validateResource(ctx context.Context, scopeID, id, kind string) error {
+func (s *Service) validateResource(ctx context.Context, scopeID, id string) error {
 	if s.resources == nil {
 		return invalid("resource service is unavailable")
 	}
@@ -572,13 +605,24 @@ func (s *Service) validateResource(ctx context.Context, scopeID, id, kind string
 	if err != nil {
 		return err
 	}
-	if item.ScopeID != scopeID {
-		return authorization.ErrForbidden
-	}
-	if kind != "" && item.Kind != kind {
-		return invalid("policy Expert is not an Expert resource")
+	if err := s.validateTargetScope(ctx, scopeID, item.ScopeID); err != nil {
+		return err
 	}
 	if filter, ok := authorization.ResourceFilterFromContext(ctx); ok && !filter.Allows(item.ScopeID, item.ID) {
+		return authorization.ErrForbidden
+	}
+	return nil
+}
+
+func (s *Service) validateTargetScope(ctx context.Context, root, target string) error {
+	if !allowsScope(ctx, target) {
+		return authorization.ErrForbidden
+	}
+	contains, err := s.store.ContainsScope(ctx, root, target)
+	if err != nil {
+		return err
+	}
+	if !contains {
 		return authorization.ErrForbidden
 	}
 	return nil
@@ -587,4 +631,12 @@ func (s *Service) validateResource(ctx context.Context, scopeID, id, kind string
 func allowsScope(ctx context.Context, scopeID string) bool {
 	filter, ok := authorization.ScopeFilterFromContext(ctx)
 	return !ok || filter.Allows(scopeID)
+}
+
+func validateNotificationScope(ctx context.Context, scopeID string) error {
+	filter, restricted := authorization.ScopeFilterFromContext(ctx)
+	if strings.TrimSpace(scopeID) == "" || !restricted || !filter.Allows(scopeID) {
+		return authorization.ErrForbidden
+	}
+	return nil
 }

@@ -246,7 +246,7 @@ func TestDiagnosticResourceTypeUsesCatalogLabel(t *testing.T) {
 		{kind: "Oracle", want: "关系库"},
 		{kind: "OceanBase", want: "关系库"},
 		{kind: "Prometheus", want: "指标度量"},
-		{kind: "MCPServer", want: "模型工具"},
+		{kind: "MCP", want: "模型工具"},
 	} {
 		if got := diagnosticResourceType(test.kind, "fallback"); got != test.want {
 			t.Errorf("diagnosticResourceType(%q) = %q, want %q", test.kind, got, test.want)

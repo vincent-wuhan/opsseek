@@ -2393,6 +2393,20 @@
 .docker-agent-override-toggle {
   align-content: start;
 }
+.agent-advanced-link {
+  align-self: end;
+  justify-self: start;
+  padding: 0 0 8px;
+  color: var(--theme-action);
+  background: transparent;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+.agent-advanced-link:hover {
+  color: var(--theme-action-hover);
+}
 .docker-agent-empty {
   display: grid;
   gap: 4px;

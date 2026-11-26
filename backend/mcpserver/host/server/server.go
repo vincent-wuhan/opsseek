@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"opsseek/backend/toolcatalog"
 )
 
 const (
@@ -29,18 +30,7 @@ type Config struct {
 	CORSEnabled          bool
 	Logger               *log.Logger
 }
-type ToolInfo struct{ Name, Description string }
 
-var toolCatalog = []ToolInfo{
-	{Name: "host_info", Description: "Read Linux host identity and system information."},
-	{Name: "host_metrics", Description: "Read Linux host metrics as structured JSON."},
-	{Name: "host_processes", Description: "Read selected Linux processes with &/| keyword expressions; empty keyword skips full process scans."},
-	{Name: "host_process_listeners", Description: "Read TCP and UDP listening ports owned by one concrete Linux process."},
-	{Name: "host_file_logs", Description: "Read bounded logs from a Linux host file."},
-	{Name: "host_health", Description: "Check Linux host health and availability."},
-}
-
-func AvailableTools() []ToolInfo { return append([]ToolInfo(nil), toolCatalog...) }
 func ConfigFromEnv() Config {
 	return Config{Address: envOrDefault("HOST_MCP_HTTP_ADDRESS", "0.0.0.0:8813"), BearerToken: os.Getenv("HOST_MCP_BEARER_TOKEN"), CORSEnabled: envBool("HOST_MCP_CORS_ENABLED", false)}
 }
@@ -89,7 +79,7 @@ func LogStartup(logger *log.Logger, cfg Config) {
 	logLine(logger, "MCP server listening on %s", cfg.Address)
 	logLine(logger, "Endpoint: streamable_http=%s | sse=%s", StreamableHTTPPath, SSEPath)
 	logLine(logger, "Bearer auth: %t | CORS: %t", strings.TrimSpace(cfg.BearerToken) != "", cfg.CORSEnabled)
-	for _, tool := range AvailableTools() {
+	for _, tool := range toolcatalog.ListObject("Host") {
 		logLine(logger, "Available tool: %s (%s)", tool.Name, tool.Description)
 	}
 }

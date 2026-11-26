@@ -1152,6 +1152,9 @@ func (r *AgentRunner) agentTools(ctx context.Context, request Request, calls, it
 				return map[string]any{"error": message, "untrusted": true}, nil
 			}
 			output := summarizeObservation(toolResult.Output)
+			if def.Source == builtinSkillSource {
+				output = toolResult.Output
+			}
 			if def.Source == "diagnosis-investigation" {
 				id, stored := state.save(scrubObservationText(redactValue(toolResult.Output)))
 				if stored {
@@ -1161,14 +1164,14 @@ func (r *AgentRunner) agentTools(ctx context.Context, request Request, calls, it
 				}
 			}
 			if encoded, marshalErr := json.Marshal(output); marshalErr == nil {
-				if len(encoded) > 12000 {
+				if len(encoded) > 12000 && def.Source != builtinSkillSource {
 					output = map[string]any{"summary": truncateBytesUTF8(string(encoded), 12000), "truncated": true, "observation_id": observationReference(output), "read_tool": "read_observation"}
 				}
 			}
 			if request.EventSink != nil {
 				_ = request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.completed", Status: StatusSucceeded, Payload: toolEventPayload(call, def.Name, map[string]any{"output": output, "duration_ms": time.Since(started).Milliseconds()})})
 			}
-			return map[string]any{"output": output, "untrusted": true, "engine_observation": true}, nil
+			return map[string]any{"output": output, "untrusted": def.Source != builtinSkillSource, "engine_observation": true}, nil
 		})
 		if err != nil {
 			return nil, err
@@ -1188,7 +1191,7 @@ func observationReference(value any) string {
 
 func allowedInternalToolSource(source string) bool {
 	switch strings.TrimSpace(source) {
-	case "diagnosis-investigation", "diagnosis-scope":
+	case "diagnosis-investigation", "diagnosis-scope", builtinSkillSource:
 		return true
 	default:
 		return false

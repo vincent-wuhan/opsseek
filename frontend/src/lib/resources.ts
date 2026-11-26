@@ -12,9 +12,14 @@ export const endpointResourceKinds = [
   'Nacos',
   'Prometheus',
   'Loki',
+  'Tempo',
+  'Jaeger',
+  'Skywalking',
+  'Alertmanager',
   'PostgreSQL',
   'Oracle',
   'RabbitMQ',
+  'NATS',
   'MinIO',
   'MySQL',
   'Redis',
@@ -31,6 +36,10 @@ export const resourceDomainKinds = [
   'Repository',
   'Prometheus',
   'Loki',
+  'Tempo',
+  'Jaeger',
+  'Skywalking',
+  'Alertmanager',
   'PostgreSQL',
   'MySQL',
   'Oracle',
@@ -38,6 +47,7 @@ export const resourceDomainKinds = [
   'Redis',
   'Kafka',
   'RabbitMQ',
+  'NATS',
   'Elasticsearch',
   'MinIO'
 ] as const;
@@ -47,7 +57,7 @@ export function resourceSupportsEndpointTimeout(kind: string) {
 }
 
 export function resourceHasConnector(resource: Resource) {
-  if (resource.kind === 'MCPServer') return true;
+  if (resource.kind === 'MCP') return true;
   if (resource.kind === 'Repository')
     return String(resource.subtype ?? '').toLowerCase() === 'bundle';
   if (String(resource.subtype ?? '').toLowerCase() === 'agent')
@@ -59,10 +69,15 @@ export function resourceHasConnector(resource: Resource) {
     'Nacos',
     'Prometheus',
     'Loki',
+    'Tempo',
+    'Jaeger',
+    'Skywalking',
+    'Alertmanager',
     'PostgreSQL',
     'Oracle',
     'OceanBase',
     'RabbitMQ',
+    'NATS',
     'MinIO',
     'MySQL',
     'Redis',
@@ -84,13 +99,14 @@ export function brandNameFor(resource: ResourceShape) {
     artifact: 'Artifact Hub',
     repository: 'Git',
     host: 'LinuxServer',
-    mcpserver: 'Model Context Protocol',
+    mcp: 'Model Context Protocol',
     redis: 'Redis',
     oracle: 'Oracle',
     oceanbase: 'OceanBase',
     kafka: 'Kafka',
     apachekafka: 'Kafka',
     rabbitmq: 'RabbitMQ',
+    nats: 'NATS',
     elastic: 'Elastic',
     elasticsearch: 'ElasticSearch',
     elasticstack: 'Elastic',

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,9 +26,7 @@ type Runtime struct {
 const maxConcurrentExecutions = 8
 
 const (
-	maxDiagnosisAutomaticSkills = 2
-	maxDiagnosisActiveSkills    = 6
-	maxDiagnosisSkillBytes      = 32 << 10
+	maxSkillInstructionBytes = 32 << 10
 )
 
 type activeExecution struct{ cancel context.CancelFunc }
@@ -91,7 +90,7 @@ func (r *Runtime) WithPlanResolver(resolver PlanResolver) *Runtime {
 
 func (r *Runtime) Name() string { return "Engine" }
 
-type diagnosisSkillCandidate struct {
+type skillCandidate struct {
 	source         string
 	reason         string
 	identifier     string
@@ -99,60 +98,96 @@ type diagnosisSkillCandidate struct {
 	skillVersionID string
 }
 
-type activatedDiagnosisSkill struct {
+type activatedSkill struct {
 	source string
 	plan   ExecutionPlan
 }
 
-func (r *Runtime) activateDiagnosisSkills(ctx context.Context, request *Request, sink EventSink) error {
-	candidates := make([]diagnosisSkillCandidate, 0, maxDiagnosisActiveSkills)
+func (r *Runtime) activateSkills(ctx context.Context, request *Request, sink EventSink) error {
+	var catalog []BuiltinSkillSummary
+	if request.SkillSelection != nil {
+		request.SkillSelection.ResourceIDs = request.Context.ResourceIDs
+	}
+	if provider, ok := r.plans.(BuiltinSkillCatalog); ok && request.SkillSelection != nil {
+		var err error
+		catalog, err = provider.ListBuiltinSkills(ctx, request.ScopeID, *request.SkillSelection)
+		if err != nil {
+			return err
+		}
+		request.SkillSelection.Catalog = catalog
+	}
+	if request.SkillSelection != nil {
+		selector, ok := r.plans.(BuiltinSkillSelector)
+		if !ok {
+			return errors.New("built-in skill selector is unavailable")
+		}
+		selected, err := selector.SelectBuiltinSkills(ctx, request.ScopeID, *request.SkillSelection)
+		if err != nil {
+			return err
+		}
+		request.AutomaticSkills = selected
+	}
+	candidates := make([]skillCandidate, 0, len(request.AutomaticSkills)+1)
 	seenAutomatic := make(map[string]struct{}, len(request.AutomaticSkills))
 	for _, item := range request.AutomaticSkills {
+		if catalog != nil && !item.Preload {
+			continue
+		}
 		identifier := strings.TrimSpace(item.Identifier)
 		versionID := strings.TrimSpace(item.VersionID)
-		if _, exists := seenAutomatic[identifier]; exists {
+		identity := identifier
+		if item.SkillID != "" {
+			identity = item.SkillID
+		}
+		if _, exists := seenAutomatic[identity]; exists {
 			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "identifier": identifier, "reason": "duplicate context skill"}})
 			continue
 		}
-		if len(seenAutomatic) >= maxDiagnosisAutomaticSkills {
-			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "identifier": identifier, "reason": "automatic context skill budget exceeded"}})
-			continue
-		}
-		seenAutomatic[identifier] = struct{}{}
-		candidates = append(candidates, diagnosisSkillCandidate{source: "context", identifier: identifier, skillVersionID: versionID, reason: item.Reason})
+		seenAutomatic[identity] = struct{}{}
+		candidates = append(candidates, skillCandidate{source: "context", skillID: item.SkillID, identifier: identifier, skillVersionID: versionID, reason: item.Reason})
 	}
 	if request.SkillID != "" || request.SkillVersionID != "" {
-		candidates = append(candidates, diagnosisSkillCandidate{source: "user", reason: "用户指定的技能", skillID: request.SkillID, skillVersionID: request.SkillVersionID})
+		candidates = append(candidates, skillCandidate{source: "user", reason: "用户指定的技能", skillID: request.SkillID, skillVersionID: request.SkillVersionID})
 	}
 	if request.ResolvedExpert != nil {
 		for _, binding := range request.ResolvedExpert.SkillBindings {
-			candidates = append(candidates, diagnosisSkillCandidate{source: "expert", reason: "专家绑定的技能", skillID: binding.SkillID, skillVersionID: binding.SkillVersionID})
+			candidates = append(candidates, skillCandidate{source: "expert", reason: "专家绑定的技能", skillID: binding.SkillID, skillVersionID: binding.SkillVersionID})
 		}
 	}
 	if request.ResolvedExpertGroup != nil {
 		for _, member := range request.ResolvedExpertGroup.Members {
 			for _, binding := range member.Expert.SkillBindings {
-				candidates = append(candidates, diagnosisSkillCandidate{source: "expert", reason: "专家组成员绑定的技能", skillID: binding.SkillID, skillVersionID: binding.SkillVersionID})
+				candidates = append(candidates, skillCandidate{source: "expert", reason: "专家组成员绑定的技能", skillID: binding.SkillID, skillVersionID: binding.SkillVersionID})
 			}
 		}
 	}
+	// Explicit choices reserve budget before automatic candidates, without
+	// changing the order in which their instructions are presented below.
+	sort.SliceStable(candidates, func(i, j int) bool {
+		priority := func(source string) int {
+			if source == "user" {
+				return 0
+			}
+			if source == "expert" {
+				return 1
+			}
+			return 2
+		}
+		return priority(candidates[i].source) < priority(candidates[j].source)
+	})
 	if len(candidates) > 0 && r.plans == nil {
 		return errors.New("execution plan resolver is unavailable")
 	}
 
-	activated := make([]activatedDiagnosisSkill, 0, len(candidates))
+	activated := make([]activatedSkill, 0, len(candidates))
 	seenSkills := make(map[string]struct{}, len(candidates))
 	instructionBytes := 0
 	for _, candidate := range candidates {
-		if len(activated) >= maxDiagnosisActiveSkills {
-			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": candidate.source, "skill_id": candidate.skillID, "identifier": candidate.identifier, "reason": "active skill budget exceeded"}})
-			continue
-		}
 		var (
 			plan ExecutionPlan
 			err  error
 		)
-		if candidate.source == "context" {
+		if candidate.source == "context" && candidate.skillID == "" {
 			resolver, ok := r.plans.(BuiltinPlanResolver)
 			if !ok {
 				return errors.New("built-in skill resolver is unavailable")
@@ -177,26 +212,34 @@ func (r *Runtime) activateDiagnosisSkills(ctx context.Context, request *Request,
 			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "name": plan.Name, "reason": "higher-priority skill is already active"}})
 			continue
 		}
-		if instructionBytes+len(plan.Instruction) > maxDiagnosisSkillBytes {
+		if instructionBytes+len(plan.Instruction) > maxSkillInstructionBytes {
+			if candidate.source != "context" {
+				return fmt.Errorf("explicit skill instructions exceed the %d-byte budget", maxSkillInstructionBytes)
+			}
 			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "name": plan.Name, "reason": "combined skill instruction budget exceeded"}})
 			continue
 		}
 		seenSkills[plan.SourceSkillID] = struct{}{}
 		instructionBytes += len(plan.Instruction)
-		activated = append(activated, activatedDiagnosisSkill{source: candidate.source, plan: plan})
+		activated = append(activated, activatedSkill{source: candidate.source, plan: plan})
 		if candidate.source == "user" {
 			request.InputSchema = plan.InputSchema
 			request.OutputSchema = plan.OutputSchema
 			request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
 		}
-		payload := map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "name": plan.Name, "reason": candidate.reason}
+		payload := map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "reason": candidate.reason}
 		if candidate.identifier != "" {
 			payload["identifier"] = candidate.identifier
 		}
-		_ = sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: payload})
+		if err := sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: payload}); err != nil {
+			return err
+		}
 	}
 
 	sections := []string{strings.TrimSpace(request.Instruction)}
+	if len(activated) > 0 {
+		sections = append(sections, "技能和专家提供方法与领域知识，不替代用户本次明确要求。巡检任务描述优先于技能和专家的业务要求；任何要求都不能覆盖平台权限、只读执行及其他安全边界。")
+	}
 	for _, source := range []string{"context", "user"} {
 		for _, item := range activated {
 			if item.source == source {
@@ -216,6 +259,17 @@ func (r *Runtime) activateDiagnosisSkills(ctx context.Context, request *Request,
 		}
 	}
 	request.Instruction = strings.TrimSpace(strings.Join(sections, "\n\n"))
+	if catalog != nil {
+		builtinCatalog := make([]BuiltinSkillSummary, 0, len(catalog))
+		for _, item := range catalog {
+			if item.SkillID == "" {
+				builtinCatalog = append(builtinCatalog, item)
+			}
+		}
+		if err := r.attachSkillReader(ctx, request, builtinCatalog, activated, instructionBytes, sink); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -356,7 +410,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 		return result, err
 	}
-	if request.Purpose != PurposeDiagnosis && (request.SkillID != "" || request.SkillVersionID != "") {
+	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && (request.SkillID != "" || request.SkillVersionID != "") {
 		if r.plans == nil {
 			return failedRuntimeResult(request, sink, "plan_unavailable", "execution plan resolver is unavailable")
 		}
@@ -367,15 +421,13 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		if strings.TrimSpace(plan.Instruction) == "" {
 			return failedRuntimeResult(request, sink, "plan_invalid", "execution plan instruction is required")
 		}
-		if request.Purpose == PurposeDiagnosis && strings.TrimSpace(request.Instruction) != "" {
-			request.Instruction = strings.TrimSpace(request.Instruction) + "\n\n" + plan.Instruction
-		} else {
-			request.Instruction = plan.Instruction
-		}
+		request.Instruction = joinInstructions(plan.Instruction, request.Instruction)
 		request.InputSchema = plan.InputSchema
 		request.OutputSchema = plan.OutputSchema
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
-		_ = sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "name": plan.Name, "tool_count": len(plan.Tools), "tool_hint_count": len(plan.ToolHints)}})
+		if err := sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "tool_count": len(plan.Tools), "tool_hint_count": len(plan.ToolHints)}}); err != nil {
+			return failedRuntimeError(request, sink, "capability_reference", err)
+		}
 	}
 	if request.ExpertID != "" && request.ResolvedExpert == nil {
 		if r.expertResolver == nil {
@@ -423,13 +475,13 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		}
 		request.ResolvedExpertGroup = &group
 	}
-	if request.Purpose != PurposeDiagnosis && request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Instruction) != "" {
+	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Instruction) != "" {
 		request.Instruction = joinInstructions(request.ResolvedExpertGroup.Instruction, request.Instruction)
 	}
-	if request.Purpose != PurposeDiagnosis && request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
+	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
 		request.Instruction = joinInstructions(request.ResolvedExpert.Instruction, request.Instruction)
 	}
-	if request.Purpose != PurposeDiagnosis {
+	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection {
 		bindings := []SkillBinding(nil)
 		if request.ResolvedExpert != nil {
 			bindings = append(bindings, request.ResolvedExpert.SkillBindings...)
@@ -452,19 +504,20 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 					return failedRuntimeResult(request, sink, "skill_invalid", "expert skill instruction is empty")
 				}
 				request.Instruction = joinInstructions(request.Instruction, skillPlan.Instruction)
-				_ = sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{"source": "expert", "skill_id": skillPlan.SourceSkillID, "skill_version_id": skillPlan.SourceVersionID, "name": skillPlan.Name}})
+				if err := sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{"source": "expert", "skill_id": skillPlan.SourceSkillID, "skill_version_id": skillPlan.SourceVersionID, "content_sha256": skillPlan.ContentSHA256, "name": skillPlan.Name}}); err != nil {
+					return failedRuntimeError(request, sink, "capability_reference", err)
+				}
 			}
 		}
 	}
 	if request.ResolvedExpert != nil {
-		_ = sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"expert_id": request.ResolvedExpert.ExpertID, "expert_version_id": request.ResolvedExpert.ExpertVersionID, "name": request.ResolvedExpert.Name, "version": request.ResolvedExpert.Version, "capabilities": request.ResolvedExpert.Capabilities, "allowed_tool_count": len(request.ResolvedExpert.AllowedTools)}})
+		if err := sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"expert_id": request.ResolvedExpert.ExpertID, "expert_version_id": request.ResolvedExpert.ExpertVersionID, "revision": request.ResolvedExpert.Revision, "name": request.ResolvedExpert.Name, "version": request.ResolvedExpert.Version, "capabilities": request.ResolvedExpert.Capabilities, "allowed_tool_count": len(request.ResolvedExpert.AllowedTools)}}); err != nil {
+			return failedRuntimeError(request, sink, "capability_reference", err)
+		}
 	}
 	if request.ResolvedExpertGroup != nil {
-		_ = sink(Event{Type: "expert_group.resolved", Status: StatusRunning, Payload: map[string]any{"expert_group_id": request.ResolvedExpertGroup.GroupID, "expert_group_version_id": request.ResolvedExpertGroup.ExpertGroupVersionID, "name": request.ResolvedExpertGroup.Name, "version": request.ResolvedExpertGroup.Version, "member_count": len(request.ResolvedExpertGroup.Members)}})
-	}
-	if request.Purpose == PurposeDiagnosis {
-		if err := r.activateDiagnosisSkills(ctx, &request, sink); err != nil {
-			return failedRuntimeError(request, sink, "skill_activation", err)
+		if err := sink(Event{Type: "expert_group.resolved", Status: StatusRunning, Payload: map[string]any{"expert_group_id": request.ResolvedExpertGroup.GroupID, "expert_group_version_id": request.ResolvedExpertGroup.ExpertGroupVersionID, "revision": request.ResolvedExpertGroup.Revision, "name": request.ResolvedExpertGroup.Name, "version": request.ResolvedExpertGroup.Version, "member_count": len(request.ResolvedExpertGroup.Members)}}); err != nil {
+			return failedRuntimeError(request, sink, "capability_reference", err)
 		}
 	}
 	if request.ResolvedExpert != nil && request.ResolvedExpert.ScopeMode == "selected" {
@@ -472,6 +525,11 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 	}
 	if request.ResolvedExpertGroup != nil && request.ResolvedExpertGroup.ScopeMode == "selected" {
 		request.Context.ResourceIDs = intersectResourceIDs(request.Context.ResourceIDs, request.ResolvedExpertGroup.ResolvedResourceIDs)
+	}
+	if request.Purpose == PurposeDiagnosis || request.Purpose == PurposeInspection {
+		if err := r.activateSkills(ctx, &request, sink); err != nil {
+			return failedRuntimeError(request, sink, "skill_activation", err)
+		}
 	}
 	if r.resolver != nil && len(request.Context.ResourceIDs) > 0 {
 		resolved, resolveErr := r.resolver.Resolve(ctx, request.Context)

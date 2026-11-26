@@ -15,6 +15,7 @@
   import FormActions from '../../components/FormActions.svelte';
   import FormField from '../../components/FormField.svelte';
   import TextArea from '../../components/TextArea.svelte';
+  import MarkdownEditor from '../../components/MarkdownEditor.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
@@ -60,7 +61,10 @@
   let applications: Application[] = [];
   let busy = false;
   let editor: 'expert' | 'group' | null = null;
-  let editorMode: 'create' | 'version' = 'create';
+  let editorMode: 'create' | 'version' | 'edit' = 'create';
+  let deletion: { kind: 'expert' | 'group'; version: boolean } | null = null;
+  let lifecycleError = '';
+  let memberVersionIds: Record<string, string> = {};
   let identifier = '';
   let name = '';
   let description = '';
@@ -172,6 +176,7 @@
     });
   }
   function resetEditor() {
+    memberVersionIds = {};
     identifier = '';
     name = '';
     description = '';
@@ -193,10 +198,10 @@
     editor = kind;
     editorMode = 'create';
   }
-  function startVersion(kind: 'expert' | 'group') {
+  function startVersion(kind: 'expert' | 'group', edit = false) {
     resetEditor();
     editor = kind;
-    editorMode = 'version';
+    editorMode = edit ? 'edit' : 'version';
     const config =
       kind === 'expert'
         ? selectedVersion?.config
@@ -240,6 +245,12 @@
       ? config.resource_ids.map(String)
       : [];
     if (kind === 'group') {
+      memberVersionIds = Object.fromEntries(
+        (selectedGroupVersion?.members ?? []).map((m) => [
+          m.expert_id,
+          m.expert_version_id
+        ])
+      );
       selectedMemberIds = (selectedGroupVersion?.members ?? []).map(
         (item) => item.expert_id
       );
@@ -355,7 +366,8 @@
     for (const [position, expertId] of selectedMemberIds.entries()) {
       const versions = await api.expertVersions(expertId);
       const version =
-        versions.find((item) => item.status === 'published') ?? versions[0];
+        versions.find((item) => item.id === memberVersionIds[expertId]) ??
+        versions.find((item) => item.status === 'published');
       if (version)
         members.push({
           position,
@@ -389,14 +401,20 @@
         await selectExpert(item);
         onNotice(`专家“${item.name}”已创建`);
       } else if (editor === 'expert') {
-        const version = await api.createExpertVersion(
-          selectedId,
-          versionConfig()
-        );
+        const version =
+          editorMode === 'edit'
+            ? await api.updateExpertVersion(
+                selectedId,
+                selectedVersionId,
+                versionConfig()
+              )
+            : await api.createExpertVersion(selectedId, versionConfig());
         editor = null;
         await selectExpert(selectedProfile!);
         selectedVersionId = version.id;
-        onNotice('专家版本草稿已创建');
+        onNotice(
+          editorMode === 'edit' ? '专家版本已保存' : '专家版本草稿已创建'
+        );
       } else if (editor === 'group' && editorMode === 'create') {
         const group = await api.createExpertGroup({
           scope_id: scopeId,
@@ -435,22 +453,34 @@
         selectedGroupVersionId = version.id;
         onNotice(`专家组“${group.name}”已创建`);
       } else if (editor === 'group') {
-        const version = await api.createExpertGroupVersion(
-          selectedGroupId,
-          {
-            instruction: instruction.trim(),
-            scope_mode: scopeMode,
-            project_ids: selectedProjectIds,
-            application_ids: selectedApplicationIds,
-            resource_ids: selectedResourceIds,
-            enabled: true
-          },
-          await groupMembers()
-        );
+        const config = {
+          instruction: instruction.trim(),
+          scope_mode: scopeMode,
+          project_ids: selectedProjectIds,
+          application_ids: selectedApplicationIds,
+          resource_ids: selectedResourceIds,
+          enabled: true
+        };
+        const members = await groupMembers();
+        const version =
+          editorMode === 'edit'
+            ? await api.updateExpertGroupVersion(
+                selectedGroupId,
+                selectedGroupVersionId,
+                config,
+                members
+              )
+            : await api.createExpertGroupVersion(
+                selectedGroupId,
+                config,
+                members
+              );
         editor = null;
         await selectGroup(selectedGroup!);
         selectedGroupVersionId = version.id;
-        onNotice('专家组版本草稿已创建');
+        onNotice(
+          editorMode === 'edit' ? '专家组版本已保存' : '专家组版本草稿已创建'
+        );
       }
     } catch (error) {
       onError(
@@ -472,6 +502,63 @@
       onNotice('专家版本已发布');
     } catch (error) {
       onError(describeError(error, '发布专家版本失败'));
+    } finally {
+      busy = false;
+    }
+  }
+  async function editVersion(kind: 'expert' | 'group') {
+    try {
+      const refs = await api.capabilityReferences(
+        kind === 'expert' ? 'experts' : 'expert-groups',
+        kind === 'expert' ? selectedId : selectedGroupId,
+        kind === 'expert' ? selectedVersionId : selectedGroupVersionId
+      );
+      if (refs.length)
+        throw new Error(
+          `版本被引用：${refs.map((r) => r.name).join('、')}。请创建新版本。`
+        );
+      startVersion(kind, true);
+    } catch (error) {
+      onError(describeError(error, '无法编辑版本'));
+    }
+  }
+  async function deleteSelected() {
+    if (!deletion || busy) return;
+    busy = true;
+    lifecycleError = '';
+    try {
+      const kind = deletion.kind === 'expert' ? 'experts' : 'expert-groups';
+      const id = deletion.kind === 'expert' ? selectedId : selectedGroupId;
+      const versionId = deletion.version
+        ? deletion.kind === 'expert'
+          ? selectedVersionId
+          : selectedGroupVersionId
+        : '';
+      const refs = await api.capabilityReferences(kind, id, versionId);
+      if (refs.length)
+        throw new Error(
+          `无法删除，仍被引用：${refs.map((r) => r.name).join('、')}`
+        );
+      await api.deleteCapability(kind, id, versionId);
+      if (deletion.kind === 'expert') {
+        if (deletion.version) await selectExpert(selectedProfile!);
+        else {
+          selectedId = '';
+          versions = [];
+        }
+        await onReload();
+      } else {
+        if (deletion.version) await selectGroup(selectedGroup!);
+        else {
+          selectedGroupId = '';
+          groupVersions = [];
+        }
+        await loadGroups();
+      }
+      deletion = null;
+      onNotice('已删除。');
+    } catch (error) {
+      lifecycleError = describeError(error, '删除失败');
     } finally {
       busy = false;
     }
@@ -663,6 +750,28 @@
       {#if canManageSelectedExpert}<FormActions className="expert-detail-footer"
           ><button
             class="secondary"
+            disabled={busy ||
+              !selectedVersionId ||
+              selectedProfile.source === 'built-in'}
+            on:click={() => editVersion('expert')}>编辑版本</button
+          ><button
+            class="secondary"
+            disabled={busy ||
+              !selectedVersionId ||
+              selectedProfile.source === 'built-in'}
+            on:click={() => {
+              lifecycleError = '';
+              deletion = { kind: 'expert', version: true };
+            }}>删除版本</button
+          ><button
+            class="secondary"
+            disabled={busy || selectedProfile.source === 'built-in'}
+            on:click={() => {
+              lifecycleError = '';
+              deletion = { kind: 'expert', version: false };
+            }}>删除专家</button
+          ><button
+            class="secondary"
             type="button"
             disabled={selectedProfile.source === 'built-in' ||
               busy ||
@@ -736,6 +845,28 @@
       {#if canManageSelectedGroup}<FormActions className="expert-detail-footer"
           ><button
             class="secondary"
+            disabled={busy ||
+              !selectedGroupVersionId ||
+              selectedGroup.source === 'built-in'}
+            on:click={() => editVersion('group')}>编辑版本</button
+          ><button
+            class="secondary"
+            disabled={busy ||
+              !selectedGroupVersionId ||
+              selectedGroup.source === 'built-in'}
+            on:click={() => {
+              lifecycleError = '';
+              deletion = { kind: 'group', version: true };
+            }}>删除版本</button
+          ><button
+            class="secondary"
+            disabled={busy || selectedGroup.source === 'built-in'}
+            on:click={() => {
+              lifecycleError = '';
+              deletion = { kind: 'group', version: false };
+            }}>删除专家组</button
+          ><button
+            class="secondary"
             type="button"
             disabled={busy ||
               !selectedGroupVersionId ||
@@ -753,10 +884,12 @@
   {#if editor}<ModalDialog
       title={editorMode === 'create'
         ? `新增${editor === 'expert' ? '专家' : '专家组'}`
-        : `新增${editor === 'expert' ? '专家' : '专家组'}版本`}
+        : `${editorMode === 'edit' ? '编辑' : '新增'}${editor === 'expert' ? '专家' : '专家组'}版本`}
       description={editorMode === 'create'
         ? '创建后通过版本草稿发布可用配置。'
-        : '编辑内容会生成新的草稿版本。'}
+        : editorMode === 'edit'
+          ? '直接保存当前未引用版本；已有执行或配置引用时不可修改。'
+          : '编辑内容会生成新的草稿版本。'}
       confirmLabel="保存"
       confirmForm="expert-editor-form"
       {busy}
@@ -790,8 +923,8 @@
             ><TextArea bind:value={description} rows={3} /></FormField
           ><FormField label="标签"
             ><TextInput bind:value={tags} placeholder="用逗号分隔" /></FormField
-          >{/if}<FormField label="指令" required
-          ><TextArea
+          >{/if}<FormField label="指令" required asLabel={false}
+          ><MarkdownEditor
             bind:value={instruction}
             rows={8}
             required
@@ -925,3 +1058,15 @@
       </form></ModalDialog
     >{/if}
 </section>
+{#if deletion}<ModalDialog
+    title={deletion.version ? '删除版本' : '删除对象'}
+    message={lifecycleError}
+    {busy}
+    confirmLabel="删除"
+    confirmVariant="danger"
+    onConfirm={deleteSelected}
+    onCancel={() => (deletion = null)}
+    ><p>
+      仅可删除没有配置引用和执行引用的版本或对象。已复制出的独立对象不受影响。
+    </p></ModalDialog
+  >{/if}

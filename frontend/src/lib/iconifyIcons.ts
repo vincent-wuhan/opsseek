@@ -24,6 +24,7 @@ import {
   siMinio,
   siMongodb,
   siMoonshotai,
+  siNatsdotio,
   siOllama,
   siOpenrouter,
   siPostgresql,
@@ -169,6 +170,7 @@ export const iconifyIconEntries: IconifyIconDefinition[] = [
   simple('iconify:simple-icons:minimax', 'MiniMax', siMinimax),
   simple('iconify:simple-icons:minio', 'MinIO', siMinio),
   simple('iconify:simple-icons:mongodb', 'MongoDB', siMongodb),
+  simple('iconify:simple-icons:natsdotio', 'NATS', siNatsdotio),
   simple('iconify:simple-icons:moonshot', 'Moonshot', siMoonshotai, [
     'Moonshot AI'
   ]),
@@ -235,6 +237,7 @@ const namesToIDs: Record<string, string> = {
   Prometheus: 'iconify:simple-icons:prometheus',
   Qwen: 'iconify:simple-icons:qwen',
   RabbitMQ: 'iconify:simple-icons:rabbitmq',
+  NATS: 'iconify:simple-icons:natsdotio',
   Redis: 'iconify:simple-icons:redis',
   Jaeger: 'iconify:simple-icons:jaeger',
   Skywalking: 'iconify:simple-icons:apache',

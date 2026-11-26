@@ -1,5 +1,6 @@
 <script lang="ts">
   export let resourceName = '';
+  export let resourceLabel = 'Redis';
   export let accessMode: 'direct' | 'agent' = 'direct';
   export let host = '';
   export let database = 0;
@@ -17,7 +18,7 @@
   class="provider-summary docker-summary"
   on:submit|preventDefault={onSubmit}
 >
-  <div><span>Redis 资源</span><strong>{resourceName}</strong></div>
+  <div><span>{resourceLabel} 资源</span><strong>{resourceName}</strong></div>
   <div>
     <span>接入方式</span><strong
       >{accessMode === 'agent'
@@ -25,14 +26,14 @@
         : 'Direct · 直接连接'}</strong
     ><small
       >{accessMode === 'agent'
-        ? mcpServerName || '未选择 MCPServer'
+        ? mcpServerName || '未选择 MCP'
         : `${host || '未设置主机'} · DB ${database}`}</small
     >
   </div>
   <div>
     <span>凭据</span><strong
       >{accessMode === 'agent'
-        ? '由 MCPServer 管理'
+        ? '由 MCP 管理'
         : credentialConfigured
           ? '已配置'
           : '未配置'}</strong

@@ -1495,7 +1495,7 @@
                     ><strong>/{item.identifier}({item.name})</strong><span
                       >{diagnosisComposerSkillID === item.id
                         ? '已选择'
-                        : item.category}</span
+                        : item.tags.join(' · ')}</span
                     ></button
                   >{:else}<span>暂无可用技能</span>{/each}
               {:else if diagnosisComposerMenu === 'expert'}

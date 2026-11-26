@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"opsseek/backend/tool/relational"
 )
 
 func TableStructure(ctx context.Context, connection ConnectionInput, input TableStructureInput) (TableStructureOutput, error) {
@@ -212,40 +213,5 @@ func Explain(ctx context.Context, connection ConnectionInput, input ExplainInput
 }
 
 func validateExplainQuery(raw string) (string, error) {
-	query := strings.TrimSpace(raw)
-	if query == "" {
-		return "", errors.New("query is required")
-	}
-	if len(query) > 10000 {
-		return "", errors.New("query must not exceed 10000 characters")
-	}
-	if strings.Contains(query, ";") || strings.Contains(query, "--") || strings.Contains(query, "/*") || strings.Contains(query, "*/") {
-		return "", errors.New("query must be one SELECT statement without comments or semicolons")
-	}
-	upper := strings.ToUpper(query)
-	fields := strings.Fields(upper)
-	if len(fields) == 0 || (fields[0] != "SELECT" && fields[0] != "WITH") {
-		return "", errors.New("only SELECT or read-only WITH queries are allowed")
-	}
-	for _, word := range []string{"INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "DROP", "ALTER", "CREATE", "TRUNCATE", "VACUUM", "GRANT", "REVOKE", "COPY", "CALL", "DO", "EXECUTE", "REFRESH"} {
-		if containsSQLWord(upper, word) {
-			return "", fmt.Errorf("query contains prohibited keyword %s", word)
-		}
-	}
-	return query, nil
-}
-
-func containsSQLWord(query, word string) bool {
-	for i := 0; i+len(word) <= len(query); i++ {
-		if query[i:i+len(word)] != word {
-			continue
-		}
-		beforeOK := i == 0 || (query[i-1] < 'A' || query[i-1] > 'Z') && (query[i-1] < '0' || query[i-1] > '9') && query[i-1] != '_'
-		after := i + len(word)
-		afterOK := after == len(query) || (query[after] < 'A' || query[after] > 'Z') && (query[after] < '0' || query[after] > '9') && query[after] != '_'
-		if beforeOK && afterOK {
-			return true
-		}
-	}
-	return false
+	return relational.NormalizeReadOnlySelect(relational.ReadOnlyQueryInput{Query: raw}, relational.PostgreSQL)
 }

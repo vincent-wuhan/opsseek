@@ -2,7 +2,7 @@ import type { ResourceSchema } from '../../lib/api';
 
 export function resourceAddStepTitle(step: number, kind: string, subtype = '') {
   if (step === 1) return '基础配置';
-  if (kind === 'MCPServer')
+  if (kind === 'MCP')
     return ['MCP 配置', '总结核验'][step - 2] ?? 'MCP 配置';
   if (kind === 'Docker')
     return ['Docker 配置', '总结核验'][step - 2] ?? 'Docker 配置';
@@ -16,6 +16,8 @@ export function resourceAddStepTitle(step: number, kind: string, subtype = '') {
     return ['Oracle 配置', '总结核验'][step - 2] ?? 'Oracle 配置';
   if (kind === 'OceanBase')
     return ['OceanBase 配置', '总结核验'][step - 2] ?? 'OceanBase 配置';
+  if (kind === 'Redis' || kind === 'TongRDS')
+    return [`${kind} 配置`, '总结核验'][step - 2] ?? `${kind} 配置`;
   if (kind === 'RabbitMQ')
     return ['RabbitMQ 配置', '总结核验'][step - 2] ?? 'RabbitMQ 配置';
   if (kind === 'MinIO')
@@ -34,7 +36,7 @@ export function resourceAddStepDescription(
   subtype = ''
 ) {
   if (step === 1) return '配置资源类型、名称、归属和标签。';
-  if (kind === 'MCPServer')
+  if (kind === 'MCP')
     return step === 2
       ? '配置 MCP Server 的连接参数和工具范围。'
       : '确认配置并核验 MCP Server 连接。';
@@ -68,6 +70,10 @@ export function resourceAddStepDescription(
     return step === 2
       ? '配置 OceanBase MySQL 或 Oracle 模式的连接方式和凭据。'
       : '确认配置并核验 OceanBase 连接。';
+  if (kind === 'Redis' || kind === 'TongRDS')
+    return step === 2
+      ? `配置 ${kind} 的连接方式和凭据。`
+      : `确认配置并核验 ${kind} 连接。`;
   if (kind === 'RabbitMQ')
     return step === 2
       ? '配置 RabbitMQ Management API 连接方式和凭据。'
@@ -390,9 +396,9 @@ export function hostCredentialForSave(
 export function dockerConfigForSave(
   draft: DockerConnectionDraft
 ): Record<string, unknown> {
+	if (draft.accessMode === 'agent' && !draft.connectionOverride) return {};
   const config: Record<string, unknown> = { daemon_type: draft.daemonType };
   if (draft.daemonType === 'containerd') config.namespace = draft.namespace.trim();
-  if (draft.accessMode === 'agent' && !draft.connectionOverride) return config;
   if (draft.host.trim()) config.host = draft.host.trim();
   config.timeout = draft.timeoutSeconds;
   if (dockerHostSupportsTLS(draft.host)) {

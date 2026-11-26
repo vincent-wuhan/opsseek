@@ -42,7 +42,7 @@
 
 当前资源工具存在两套实现：Connector 为 Direct 资源定义 Engine 工具，Docker 和 Kubernetes MCP Server 又分别实现 MCP 工具。两套实现的工具名称、参数、结果和错误处理不一致，新增资源需要重复编写业务逻辑，Engine 也无法只根据资源接入方式稳定选择工具来源。
 
-统一资源接入要求把资源业务工具从协议适配器中抽离。同一套工具实现既能由本项目的 MCP Server 暴露，也能由 Engine 作为 Direct 内置工具集调用。用户勾选资源后，Direct 使用资源配置和凭据连接目标，Agent 使用关联 MCPServer 发现并调用远端工具。
+统一资源接入要求把资源业务工具从协议适配器中抽离。同一套工具实现既能由本项目的 MCP Server 暴露，也能由 Engine 作为 Direct 内置工具集调用。用户勾选资源后，Direct 使用资源配置和凭据连接目标，Agent 使用关联 MCP 发现并调用远端工具。
 
 ## 2. 目标
 
@@ -59,18 +59,18 @@
 
 | 资源 | Direct 工具集 | Agent 工具来源 | 首批要求 |
 |---|---|---|---|
-| Host | 主机信息、健康和受限只读检查 | 关联 MCPServer 的发现工具 | 完成公共实现及连接测试 |
+| Host | 主机信息、健康和受限只读检查 | 关联 MCP 的发现工具 | 完成公共实现及连接测试 |
 | Docker | Docker Engine 信息、镜像、容器、日志、检查和统计 | Docker MCP 或外部 MCP 发现工具 | 复用现有 Docker MCP 工具定义和结果 |
 | Kubernetes | 集群、命名空间、节点、Pod、工作负载、服务、事件、日志和资源读取 | Kubernetes MCP 或外部 MCP 发现工具 | 复用现有 Kubernetes MCP 工具定义和结果 |
-| PostgreSQL | 连接、会话、慢查询、锁、复制和容量诊断 | 关联 MCPServer 的 PostgreSQL 工具 | 保持现有只读快照语义，逐步细化工具 |
-| Redis | 连接、内存、客户端、复制和慢日志诊断 | 关联 MCPServer 的 Redis 工具 | 保持现有只读快照语义和不可用能力说明 |
+| PostgreSQL | 连接、会话、慢查询、锁、复制和容量诊断 | 关联 MCP 的 PostgreSQL 工具 | 保持现有只读快照语义，逐步细化工具 |
+| Redis | 连接、内存、客户端、复制和慢日志诊断 | 关联 MCP 的 Redis 工具 | 保持现有只读快照语义和不可用能力说明 |
 
 ### 3.2 后续资源
 
 - P1：Kafka、Prometheus、Loki；
 - P2：Elasticsearch、MySQL、Oracle、OceanBase、TongRDS；
 - 可观测平台的 Tempo、Jaeger、Elastic、Datadog、Alertmanager 按同一模式接入；
-- Provider、MCPServer、Skill、Expert、Artifact 不在本需求中作为直连诊断工具集实现；Application 作为项目级聚合资源纳入 T06，Repository 作为 T10 的代码上下文资源实现。
+- Provider、MCP、Skill、Expert、Artifact 不在本需求中作为直连诊断工具集实现；Application 作为项目级聚合资源纳入 T06，Repository 作为 T10 的代码上下文资源实现。
 
 ## 4. 非目标
 
@@ -86,7 +86,7 @@
 | 任务 | 名称 | 依赖 | 主要产出 | 状态 |
 |---|---|---|---|---|
 | T01 | 公共工具契约与执行基础 | 无 | 公共工具定义、连接上下文、结果/错误模型、注册表 | 已完成 |
-| T02 | 资源接入模型与上下文解析 | T01 | Direct/Agent 字段、MCPServer 关联、统一解析和权限 | 已完成 |
+| T02 | 资源接入模型与上下文解析 | T01 | Direct/Agent 字段、MCP 关联、统一解析和权限 | 已完成 |
 | T03 | Docker 工具集统一 | T01-T02 | Docker 公共工具、MCP 薄适配器、Direct 适配器 | 已完成 |
 | T04 | Host 工具集接入 | T01-T02 | Host Direct/Agent 工具和连接测试 | 待批准 |
 | T05 | Kubernetes 工具集统一 | T01-T02 | Kubernetes 公共工具、MCP 薄适配器、Direct/Agent 适配器 | 已完成 |
@@ -142,20 +142,20 @@ Oracle 模式连接按以下唯一流程选择协议：先对目标端口预探�
 
 #### 目标
 
-让 Engine 根据逻辑资源的 Direct/Agent 接入方式选择唯一工具来源，并把 MCPServer 关联纳入资源权限边界。
+让 Engine 根据逻辑资源的 Direct/Agent 接入方式选择唯一工具来源，并把 MCP 关联纳入资源权限边界。
 
 #### 实施范围
 
 - 规范化 `subtype` 和 `agent_ref`；
-- 校验 Direct 资源配置/凭据和 Agent 关联 MCPServer；
+- 校验 Direct 资源配置/凭据和 Agent 关联 MCP；
 - Context Resolver 接入 Direct ToolSet Resolver 和 MCP Provider；
 - 工具注册以逻辑资源 ID 隔离同名工具；
 - 统一权限、状态、取消、超时和审计上下文。
 
 #### 验收标准
 
-- Direct 资源不读取 MCPServer；Agent 资源不直接读取 Direct 凭据；
-- 关联 MCPServer 必须是活动、可见且允许使用的 MCPServer 资源；
+- Direct 资源不读取 MCP；Agent 资源不直接读取 Direct 凭据；
+- 关联 MCP 必须是活动、可见且允许使用的 MCP 资源；
 - 资源权限不足时不发起外部连接；
 - Direct/Agent 不自动互相回退；
 - 同名工具在多个资源之间不会串用连接或结果。
@@ -199,7 +199,7 @@ Docker SDK、MCP SDK 和 Engine 当前类型不同。采用公共业务调用加
 
 - 定义受限的 Host 只读工具和连接配置；
 - Direct 读取 Host 资源配置/凭据创建连接；
-- Agent 通过 MCPServer 发现 Host 工具，不要求本地 Host 契约匹配；
+- Agent 通过 MCP 发现 Host 工具，不要求本地 Host 契约匹配；
 - 连接测试、超时、输出限制和错误展示。
 
 #### 验收标准
@@ -231,7 +231,7 @@ Docker SDK、MCP SDK 和 Engine 当前类型不同。采用公共业务调用加
 - 两条路径的工具业务参数和结果字段一致；
 - Secret 等禁止资源在 Direct 和 MCP 均被拒绝；
 - 真实 Kubernetes 集群完成列表、日志和资源读取验证；
-- 工具调用仍关联逻辑 Kubernetes 资源，而不是只记录 MCPServer。
+- 工具调用仍关联逻辑 Kubernetes 资源，而不是只记录 MCP。
 
 #### 风险和回滚
 
@@ -274,7 +274,7 @@ Kubernetes workload 可能对应多个 Pod 或短生命周期 Job。工具限制
 
 - 连接、会话、长查询、锁、复制、容量和健康诊断工具；
 - 复用现有只读 SQL、结果规范化、限制和敏感字段清理；
-- Direct 使用资源 config 与 credential；Agent 使用关联 MCPServer；
+- Direct 使用资源 config 与 credential；Agent 使用关联 MCP；
 - 禁止模型传入任意 SQL。
 
 #### 验收标准
@@ -298,7 +298,7 @@ Kubernetes workload 可能对应多个 Pod 或短生命周期 Job。工具限制
 
 - 连接、健康、内存、客户端、复制、慢日志和数据库信息工具，共 6 项固定只读工具；
 - 保持当前不采样全量 Key、不执行任意 Redis 命令的安全边界；
-- Direct 使用资源 config 与 credential；Agent 使用关联 MCPServer；
+- Direct 使用资源 config 与 credential；Agent 使用关联 MCP；
 - 对不可用的 hot key 等能力返回明确说明。
 
 #### 验收标准
@@ -321,20 +321,20 @@ Redis 版本和权限会影响诊断能力。工具仅调用固定 INFO、PING�
 
 - Nacos 资源支持 Direct/Agent 子类型和统一连接配置（地址、协议、上下文路径、认证和超时）。
 - 固定只读工具包括服务列表、服务实例、命名空间、配置元数据、指定配置详情和服务端状态；分页和结果大小必须受控。
-- Direct Provider 与 Nacos MCP Server 复用同一公共工具包，Agent 通过 `agent_ref` 关联 MCPServer，模型不可覆盖服务端注入的连接字段。
+- Direct Provider 与 Nacos MCP Server 复用同一公共工具包，Agent 通过 `agent_ref` 关联 MCP，模型不可覆盖服务端注入的连接字段。
 - 不提供任意 URL、任意 HTTP 方法或配置写入能力。
 
 #### 验收标准
 
 - Nacos Direct/Agent 资源可创建、编辑、连接测试，并在资源详情中展示统一工具集。
 - API 请求路径固定、分页有界、错误语义一致，禁止配置发布、删除或任意 API 调用。
-- 前端资源目录顺序调整为 Application、Artifact、Repository、Host、Docker、Kubernetes、Nacos、Nginx、TongHttpServer、PostgreSQL、Oracle、MySQL、OceanBase、Redis、TongRDS、Kafka、RabbitMQ、ElasticSearch、LLM、MCPServer、Skill、Monitor。
+- 前端资源目录顺序调整为 Application、Artifact、Repository、Host、Docker、Kubernetes、Nacos、Nginx、TongHttpServer、PostgreSQL、Oracle、MySQL、OceanBase、Redis、TongRDS、Kafka、RabbitMQ、ElasticSearch、LLM、MCP、Skill、Monitor。
 
 ### T11 MySQL 工具集统一
 
 #### 实施范围
 
-- MySQL 支持 Direct/Agent 子类型、凭据和 MCPServer 关联，并复用统一资源管理流程。
+- MySQL 支持 Direct/Agent 子类型、凭据和 MCP 关联，并复用统一资源管理流程。
 - 公共只读工具包括健康状态、全局状态计数器、性能与配置、用户表信息、指定表结构与索引、指定表列信息和数据库概要。
 - Direct Connector 与 MySQL MCP Server 共用 `backend/tool/mysql`，Agent 调用时由 MCP Provider 注入资源连接参数，模型不能覆盖连接配置。
 
@@ -413,19 +413,19 @@ Redis 版本和权限会影响诊断能力。工具仅调用固定 INFO、PING�
 
 #### 目标
 
-让用户能够清晰配置 Direct 连接或关联 Agent MCPServer，并看到接入方式和失败原因。
+让用户能够清晰配置 Direct 连接或关联 Agent MCP，并看到接入方式和失败原因。
 
 #### 实施范围
 
 - 资源表单显示接入方式；
 - Direct 表单收集非敏感配置并将敏感信息写入资源自身的加密字段；
-- Agent 表单选择当前 Scope 可见的 MCPServer；
+- Agent 表单选择当前 Scope 可见的 MCP；
 - 接入方式切换时清理无效关联并校验必填项；
 - 连接测试显示 Direct/MCP、逻辑资源和传输资源的实际结果。
 
 #### 验收标准
 
-- 用户不能选择不可见或非 MCPServer 的关联资源；
+- 用户不能选择不可见或非 MCP 的关联资源；
 - 凭据明文不回显；
 - 工具发现失败、工具不可用和目标连接失败可区分显示；
 - 前端工具列表使用远端发现或本地工具集的实际名称，不硬编码第二套目录。
@@ -462,7 +462,7 @@ Redis 版本和权限会影响诊断能力。工具仅调用固定 INFO、PING�
 ## 7. 需求级验收标准
 
 - 用户可以为 Host、Docker、Kubernetes、PostgreSQL 和 Redis 选择 Direct 或 Agent 接入；
-- Direct 资源自动加载对应内置工具集，Agent 资源自动发现关联 MCPServer 工具；
+- Direct 资源自动加载对应内置工具集，Agent 资源自动发现关联 MCP 工具；
 - 两种路径不需要改变公共工具的业务入参和出参；
 - 项目提供的 Docker/Kubernetes MCP Server 和任意外部 MCP Server 在 Engine 中使用同一 MCP 调用流程；
 - 远端工具无需通过本项目的自定义契约元数据校验，但仍受资源权限、工具白名单、超时、响应限制和审计保护；

@@ -2,6 +2,7 @@ package mongodb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -27,12 +28,13 @@ type ConnectionInput struct {
 type ToolInfo struct{ Name, Description string }
 
 var tools = []ToolInfo{
-	{Name: "mongodb_health", Description: "Check MongoDB connectivity and server health."},
-	{Name: "mongodb_database_info", Description: "Read MongoDB server and database statistics."},
-	{Name: "mongodb_collections", Description: "List collections in the configured MongoDB database."},
-	{Name: "mongodb_collection_stats", Description: "Read bounded statistics for one MongoDB collection."},
-	{Name: "mongodb_indexes", Description: "Read indexes for one MongoDB collection."},
-	{Name: "mongodb_collection_schema", Description: "Infer a bounded top-level field schema from a MongoDB collection sample."},
+	{Name: "mongodb_health", Description: "检查 MongoDB 的连接状态与服务健康状况。"},
+	{Name: "mongodb_database_info", Description: "读取 MongoDB 服务和数据库统计信息。"},
+	{Name: "mongodb_collections", Description: "列出已配置 MongoDB 数据库中的集合。"},
+	{Name: "mongodb_collection_stats", Description: "读取指定 MongoDB 集合的有界统计信息。"},
+	{Name: "mongodb_indexes", Description: "读取指定 MongoDB 集合的索引。"},
+	{Name: "mongodb_collection_schema", Description: "根据 MongoDB 集合样本推断有界的顶层字段结构。"},
+	{Name: "mongodb_query", Description: "对 MongoDB 集合执行有界只读查询并返回文档。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
@@ -91,6 +93,18 @@ type CollectionSchemaOutput struct {
 	Collection string      `json:"collection"`
 	SampleSize int         `json:"sample_size"`
 	Fields     []FieldInfo `json:"fields"`
+}
+type QueryInput struct {
+	Collection string         `json:"collection"`
+	Filter     map[string]any `json:"filter,omitempty"`
+	Projection map[string]any `json:"projection,omitempty"`
+	Sort       map[string]any `json:"sort,omitempty"`
+	Limit      int            `json:"limit,omitempty"`
+}
+type QueryOutput struct {
+	Collection string           `json:"collection"`
+	Documents  []map[string]any `json:"documents"`
+	Truncated  bool             `json:"truncated"`
 }
 
 func open(ctx context.Context, in ConnectionInput) (*mongo.Client, *mongo.Database, error) {
@@ -287,6 +301,82 @@ func CollectionSchema(ctx context.Context, in ConnectionInput, input CollectionI
 		}
 		return out, cursor.Err()
 	})
+}
+
+func Query(ctx context.Context, in ConnectionInput, input QueryInput) (QueryOutput, error) {
+	if err := ValidateQueryArguments(map[string]any{"filter": input.Filter, "projection": input.Projection, "sort": input.Sort}); err != nil {
+		return QueryOutput{}, err
+	}
+	collection, err := collectionName(CollectionInput{Collection: input.Collection})
+	if err != nil {
+		return QueryOutput{}, err
+	}
+	limit := input.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	return withDB(ctx, in, func(ctx context.Context, _ *mongo.Client, db *mongo.Database) (QueryOutput, error) {
+		options := options.Find().SetLimit(int64(limit + 1))
+		if len(input.Projection) > 0 {
+			options.SetProjection(bson.M(input.Projection))
+		}
+		if len(input.Sort) > 0 {
+			options.SetSort(bson.M(input.Sort))
+		}
+		cursor, err := db.Collection(collection).Find(ctx, bson.M(input.Filter), options)
+		if err != nil {
+			return QueryOutput{}, err
+		}
+		defer cursor.Close(ctx)
+		out := QueryOutput{Collection: collection, Documents: make([]map[string]any, 0, limit)}
+		usedBytes := 0
+		for cursor.Next(ctx) {
+			if len(out.Documents) >= limit {
+				out.Truncated = true
+				break
+			}
+			var document bson.M
+			if err := cursor.Decode(&document); err != nil {
+				return out, err
+			}
+			size, err := json.Marshal(document)
+			if err != nil {
+				return out, err
+			}
+			if usedBytes+len(size) > 256*1024 {
+				out.Truncated = true
+				break
+			}
+			usedBytes += len(size)
+			out.Documents = append(out.Documents, map[string]any(document))
+		}
+		return out, cursor.Err()
+	})
+}
+
+// Find never accepts arbitrary commands; also exclude server-side JavaScript.
+func ValidateQueryArguments(value any) error {
+	switch item := value.(type) {
+	case map[string]any:
+		for key, child := range item {
+			if key == "$where" || key == "$function" || key == "$accumulator" || key == "$out" || key == "$merge" {
+				return errors.New("query must not execute scripts or write data")
+			}
+			if err := ValidateQueryArguments(child); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, child := range item {
+			if err := ValidateQueryArguments(child); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func Error(operation string, err error) error {

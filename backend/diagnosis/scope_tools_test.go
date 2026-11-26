@@ -87,6 +87,13 @@ func TestDiagnosticScopeToolsAreBoundedAndStripInternalIDs(t *testing.T) {
 	if strings.Contains(string(encoded), "internal-app-id") || strings.Contains(string(encoded), "internal-resource-id") {
 		t.Fatalf("internal IDs leaked from scope tool: %v", result.Output)
 	}
+	if result.SkillContext == nil || len(result.SkillContext.ResourceIDs) != 1 || result.SkillContext.ResourceIDs[0] != "internal-resource-id" {
+		t.Fatalf("server-side skill context missing: %#v", result.SkillContext)
+	}
+	encoded, err = json.Marshal(result)
+	if err != nil || strings.Contains(string(encoded), "internal-resource-id") {
+		t.Fatalf("server-only facts serialized: %s %v", encoded, err)
+	}
 }
 
 func TestDiagnosticScopeApplicationToolPassesTeamAndProjectNamesSeparately(t *testing.T) {

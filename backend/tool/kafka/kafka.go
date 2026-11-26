@@ -85,7 +85,7 @@ type ClusterInfoOutput struct {
 }
 type ToolInfo struct{ Name, Description string }
 
-var tools = []ToolInfo{{"kafka_health", "Check Kafka cluster health and exporter-style summary."}, {"kafka_brokers", "List Kafka brokers."}, {"kafka_topics", "List bounded Kafka topic metrics."}, {"kafka_consumer_groups", "List Kafka consumer groups."}, {"kafka_consumer_lag", "Read bounded Kafka consumer lag."}, {"kafka_cluster_info", "Read Kafka controller and broker metadata."}, {"kafka_topic_partitions", "Read partitions for a specific Kafka topic."}}
+var tools = []ToolInfo{{"kafka_health", "检查 Kafka 集群健康状态并返回监控导出器风格的汇总。"}, {"kafka_brokers", "列出 Kafka Broker。"}, {"kafka_topics", "列出有界的 Kafka 主题指标。"}, {"kafka_consumer_groups", "列出 Kafka 消费者组。"}, {"kafka_consumer_lag", "读取有界的 Kafka 消费者积压量。"}, {"kafka_cluster_info", "读取 Kafka 控制器和 Broker 元数据。"}, {"kafka_topic_partitions", "读取指定 Kafka 主题的分区。"}}
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {

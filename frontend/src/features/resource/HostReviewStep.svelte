@@ -40,7 +40,7 @@
     ><small
       >{accessMode === 'direct'
         ? host || '本机 Linux'
-        : `${mcpServerName || '未选择 MCPServer'}${connectionOverride ? ' · 自定义 SSH 连接' : ''}`}</small
+        : `${mcpServerName || '未选择 MCP'}${connectionOverride ? ' · 自定义 SSH 连接' : ''}`}</small
     >
   </div>
   <div>
@@ -51,7 +51,7 @@
           : host
             ? '未配置 SSH 凭据'
             : '本机无需 SSH 凭据'
-        : '由 MCPServer 环境管理'}</strong
+        : '由 MCP 环境管理'}</strong
     ><small>敏感值不会暴露给模型</small>
   </div>
   <div>

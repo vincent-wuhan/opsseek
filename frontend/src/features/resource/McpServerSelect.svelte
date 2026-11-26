@@ -8,22 +8,22 @@
   export let resources: Resource[] = [];
   export let invalid = false;
   export let allowAdd = true;
-  export let ariaLabel = '关联 MCPServer';
+  export let ariaLabel = '关联 MCP';
   const dispatch = createEventDispatcher<{ change: string; value: string }>();
 
   $: options = [
-    { value: '', label: '请选择活动的 MCPServer' },
+    { value: '', label: '请选择活动的 MCP' },
     ...resources.map((resource) => ({
       value: resource.id,
       label: `${resource.name} · ${String(resource.config?.url ?? '未设置地址')}`
     })),
     ...(allowAdd
-      ? [{ value: '__add_mcp_server__', label: '新增 MCPServer' }]
+      ? [{ value: '__add_mcp_server__', label: '新增 MCP' }]
       : [])
   ];
 </script>
 
-<FormField label="关联 MCPServer" required {invalid}>
+<FormField label="关联 MCP" required {invalid}>
   <DropdownSelect
     bind:value
     {options}

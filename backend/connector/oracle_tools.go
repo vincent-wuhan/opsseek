@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
-
 	"opsseek/backend/engine"
 	ot "opsseek/backend/tool/oracle"
+	"strings"
 )
 
-func (s *Service) resolveOracleTools(ctx context.Context, item engine.ContextResource, add func(string, string, json.RawMessage, func(context.Context, map[string]any) (engine.ToolResult, error))) error {
+func (s *Service) resolveOracleTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
 	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
 		return fmt.Errorf("Oracle agent resources must use the MCP provider")
 	}
@@ -19,8 +18,8 @@ func (s *Service) resolveOracleTools(ctx context.Context, item engine.ContextRes
 		return err
 	}
 	add = databaseScopedTools(add, map[string]any{"service_name": connection.ServiceName, "sid": connection.SID}, item.Binding)
-	register := func(name, desc string, fn func(context.Context, ot.ConnectionInput) (any, error)) {
-		add(name, desc, oracleDirectSchema(), func(c context.Context, _ map[string]any) (engine.ToolResult, error) {
+	register := func(name string, fn func(context.Context, ot.ConnectionInput) (any, error)) {
+		add(name, func(c context.Context, _ map[string]any) (engine.ToolResult, error) {
 			out, e := fn(c, connection)
 			if e != nil {
 				return engine.ToolResult{}, oracleError(name, e)
@@ -31,17 +30,40 @@ func (s *Service) resolveOracleTools(ctx context.Context, item engine.ContextRes
 	for _, tool := range ot.ListTools() {
 		switch tool.Name {
 		case "oracle_health":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.Health(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.Health(c, i)
+			})
 		case "oracle_status":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.Status(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.Status(c, i)
+			})
 		case "oracle_performance":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.Performance(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.Performance(c, i)
+			})
 		case "oracle_database_info":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.DatabaseInfo(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.DatabaseInfo(c, i)
+			})
 		case "oracle_tables":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.Tables(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.Tables(c, i)
+			})
+		case "oracle_query":
+			add(tool.Name, func(c context.Context, args map[string]any) (engine.ToolResult, error) {
+				var input ot.ReadOnlyQueryInput
+				raw, _ := json.Marshal(args)
+				if e := json.Unmarshal(raw, &input); e != nil {
+					return engine.ToolResult{}, e
+				}
+				out, e := ot.Query(c, connection, input)
+				if e != nil {
+					return engine.ToolResult{}, oracleError(tool.Name, e)
+				}
+				return engine.ToolResult{Output: out, Untrusted: true}, nil
+			})
 		case "oracle_table_columns":
-			add(tool.Name, tool.Description, oracleColumnsSchema(), func(c context.Context, args map[string]any) (engine.ToolResult, error) {
+			add(tool.Name, func(c context.Context, args map[string]any) (engine.ToolResult, error) {
 				var in ot.TableColumnsInput
 				raw, _ := json.Marshal(args)
 				if e := json.Unmarshal(raw, &in); e != nil {
@@ -54,7 +76,7 @@ func (s *Service) resolveOracleTools(ctx context.Context, item engine.ContextRes
 				return engine.ToolResult{Output: out, Untrusted: true}, nil
 			})
 		case "oracle_table_structure":
-			add(tool.Name, tool.Description, oracleColumnsSchema(), func(c context.Context, args map[string]any) (engine.ToolResult, error) {
+			add(tool.Name, func(c context.Context, args map[string]any) (engine.ToolResult, error) {
 				var in ot.TableColumnsInput
 				raw, _ := json.Marshal(args)
 				if e := json.Unmarshal(raw, &in); e != nil {
@@ -67,7 +89,7 @@ func (s *Service) resolveOracleTools(ctx context.Context, item engine.ContextRes
 				return engine.ToolResult{Output: out, Untrusted: true}, nil
 			})
 		case "oracle_slow_queries":
-			add(tool.Name, tool.Description, oracleSlowQueriesSchema(), func(c context.Context, args map[string]any) (engine.ToolResult, error) {
+			add(tool.Name, func(c context.Context, args map[string]any) (engine.ToolResult, error) {
 				var in ot.SlowQueriesInput
 				raw, _ := json.Marshal(args)
 				if e := json.Unmarshal(raw, &in); e != nil {
@@ -80,26 +102,21 @@ func (s *Service) resolveOracleTools(ctx context.Context, item engine.ContextRes
 				return engine.ToolResult{Output: out, Untrusted: true}, nil
 			})
 		case "oracle_active_queries":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.ActiveQueries(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.ActiveQueries(c, i)
+			})
 		case "oracle_lock_waits":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.LockWaits(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.LockWaits(c, i)
+			})
 		case "oracle_connection_stats":
-			register(tool.Name, tool.Description, func(c context.Context, i ot.ConnectionInput) (any, error) { return ot.ConnectionStats(c, i) })
+			register(tool.Name, func(c context.Context, i ot.ConnectionInput) (any, error) {
+				return ot.ConnectionStats(c, i)
+			})
 		}
 	}
 	return nil
 }
-
-func oracleDirectSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false}`)
-}
-func oracleColumnsSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["schema","table"],"properties":{"schema":{"type":"string","minLength":1,"maxLength":128},"table":{"type":"string","minLength":1,"maxLength":128}},"additionalProperties":false}`)
-}
-func oracleSlowQueriesSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"min_total_ms":{"type":"number","minimum":0}},"additionalProperties":false}`)
-}
-
 func (s *Service) oracleConnection(ctx context.Context, item engine.ContextResource) (ot.ConnectionInput, error) {
 	in := ot.ConnectionInput{Host: stringValue(item.Config, "host"), Port: intValue(item.Config, "port"), ServiceName: stringValue(item.Config, "service_name"), SID: stringValue(item.Config, "sid"), TimeoutSeconds: intValue(item.Config, "timeout_seconds"), TLS: configBool(item.Config, "tls")}
 	secret, configured, e := s.resourceSecret(ctx, item.ID)

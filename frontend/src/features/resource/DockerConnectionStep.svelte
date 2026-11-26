@@ -1,7 +1,6 @@
 <script lang="ts">
   import FormField from '../../components/FormField.svelte';
   import McpServerSelect from './McpServerSelect.svelte';
-  import Switch from '../../components/Switch.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import TlsCredentialFields from './TlsCredentialFields.svelte';
   import type { Resource } from '../../lib/api';
@@ -24,12 +23,12 @@
   export let mcpServerResourceId = '';
   export let connectionOverride = false;
   export let mcpServers: Resource[] = [];
-  export let allowAddMCPServer = true;
+  export let allowAddMCP = true;
   export let configurationAttempted = false;
   export let credentialLoading = false;
   export let credentialConfigured = false;
   export let onConfigurationChange: () => void = () => {};
-  export let onAddMCPServer: () => void = () => {};
+  export let onAddMCP: () => void = () => {};
 
   let lastMcpServerResourceId = '';
 
@@ -37,17 +36,18 @@
   $: if (mcpServerResourceId !== '__add_mcp_server__')
     lastMcpServerResourceId = mcpServerResourceId;
 
-  function selectMCPServer(event: CustomEvent<string>) {
+  function selectMCP(event: CustomEvent<string>) {
     const value = event.detail;
     if (value === '__add_mcp_server__') {
       mcpServerResourceId = lastMcpServerResourceId;
-      onAddMCPServer();
+      onAddMCP();
       return;
     }
     onConfigurationChange();
   }
 </script>
 
+{#if accessMode === 'direct' || connectionOverride}
 <div
   class="docker-daemon-fields"
   class:containerd-daemon={daemonType === 'containerd'}
@@ -130,6 +130,7 @@
     </p>
   {/if}
 </div>
+{/if}
 
 {#if accessMode === 'agent'}
   <div class="docker-agent-form">
@@ -137,27 +138,20 @@
       <McpServerSelect
         bind:value={mcpServerResourceId}
         resources={mcpServers}
-        allowAdd={allowAddMCPServer}
+        allowAdd={allowAddMCP}
         invalid={configurationAttempted && !mcpServerResourceId}
-        ariaLabel="关联 MCPServer"
-        on:change={selectMCPServer}
+        ariaLabel="关联 MCP"
+        on:change={selectMCP}
       />
-      <label class="docker-agent-override-toggle">
-        <span>使用自定义 Docker 连接</span>
-        <Switch
-          bind:checked={connectionOverride}
-          ariaLabel="使用自定义 Docker 连接"
-          on:change={onConfigurationChange}
-        />
-      </label>
+      <button class="agent-advanced-link" type="button" on:click={() => { connectionOverride = !connectionOverride; onConfigurationChange(); }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button>
     </div>
     <p id="docker-agent-help" class="docker-field-help">
-      逻辑 Docker 资源仍是权限和审计主体；MCPServer 只提供传输路径。
+      逻辑 Docker 资源仍是权限和审计主体；MCP 只提供传输路径。
     </p>
     {#if !mcpServers.length}
       <div class="docker-agent-empty" role="status">
-        <strong>没有可用的 MCPServer</strong>
-        <span>请先创建并启用一个 MCPServer，再选择 Agent 接入。</span>
+        <strong>没有可用的 MCP</strong>
+        <span>请先创建并启用一个 MCP，再选择 Agent 接入。</span>
       </div>
     {/if}
   </div>

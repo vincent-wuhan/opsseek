@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/authorization"
+	"opsseek/backend/capability"
 )
 
 type Store interface {
@@ -18,7 +19,7 @@ type Store interface {
 	GetVersion(context.Context, string) (Version, error)
 	ListVersions(context.Context, string) ([]Version, error)
 	ReadFile(context.Context, string, string) (PackageFile, error)
-	UpdateDraftVersion(context.Context, string, string, string, string, Package) (Version, error)
+	UpdateVersion(context.Context, string, string, string, string, Package) (Version, error)
 	PublishVersion(context.Context, string, string, string) (Version, error)
 	DisableVersion(context.Context, string, string) (Version, error)
 	DeleteSkill(context.Context, string) error
@@ -42,15 +43,16 @@ func NewCatalog(pool *pgxpool.Pool) SkillReader { return &store{pool} }
 
 const skillSelect = `SELECT s.id::text,s.scope_id::text,s.name,s.identifier,s.description,s.source,
  COALESCE(CASE WHEN s.source='built-in' THEN s.builtin_default_version_id::text ELSE
- (SELECT id::text FROM skill_versions WHERE skill_id=s.id AND status='published' ORDER BY version DESC LIMIT 1) END,''),
- s.category,s.tags,s.maintainer,s.status,s.created_at,s.updated_at FROM skills s`
+ (SELECT id::text FROM skill_versions WHERE skill_id=s.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) END,''),
+ s.tags,s.maintainer,s.status,s.created_at,s.updated_at,
+ (SELECT count(*) FROM capability_references('skill',s.id,NULL)) FROM skills s`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanSkill(row rowScanner) (Skill, error) {
 	var s Skill
 	var tags []byte
-	err := row.Scan(&s.ID, &s.ScopeID, &s.Name, &s.Identifier, &s.Description, &s.Source, &s.DefaultVersionID, &s.Category, &tags, &s.Maintainer, &s.Status, &s.CreatedAt, &s.UpdatedAt)
+	err := row.Scan(&s.ID, &s.ScopeID, &s.Name, &s.Identifier, &s.Description, &s.Source, &s.DefaultVersionID, &tags, &s.Maintainer, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.ReferenceCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Skill{}, ErrNotFound
 	}
@@ -101,6 +103,9 @@ func (s *store) Import(ctx context.Context, scopeID, actorID, origin string, imp
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "skill-import:"+scopeID); err != nil {
 		return nil, err
 	}
+	if err = capability.Lock(ctx, tx); err != nil {
+		return nil, err
+	}
 	results := make([]Version, 0, len(imports))
 	for _, input := range imports {
 		id := input.SkillID
@@ -149,6 +154,9 @@ func (s *store) InstallBuiltins(ctx context.Context, packages []Package) (int, e
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('skill-builtin-install'))`); err != nil {
+		return 0, err
+	}
+	if err = capability.Lock(ctx, tx); err != nil {
 		return 0, err
 	}
 	var scopeID string
@@ -250,7 +258,7 @@ type versionQuery interface {
 }
 
 func getVersion(ctx context.Context, q versionQuery, id string) (Version, error) {
-	v, err := scanVersion(q.QueryRow(ctx, versionSelect+` WHERE id=$1::uuid`, id))
+	v, err := scanVersion(q.QueryRow(ctx, versionSelect+` WHERE id=$1::uuid AND deleted_at IS NULL`, id))
 	if err != nil {
 		return Version{}, err
 	}
@@ -272,7 +280,7 @@ func (s *store) GetVersion(ctx context.Context, id string) (Version, error) {
 	return getVersion(ctx, s.pool, id)
 }
 func (s *store) ListVersions(ctx context.Context, id string) ([]Version, error) {
-	rows, err := s.pool.Query(ctx, versionSelect+` WHERE skill_id=$1::uuid ORDER BY version DESC`, id)
+	rows, err := s.pool.Query(ctx, versionSelect+` WHERE skill_id=$1::uuid AND deleted_at IS NULL ORDER BY version DESC`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -298,16 +306,19 @@ func (s *store) ReadFile(ctx context.Context, id, name string) (PackageFile, err
 	}
 	return f, nil
 }
-func (s *store) UpdateDraftVersion(ctx context.Context, id, versionID, sourceVersionID, releaseNote string, p Package) (Version, error) {
+func (s *store) UpdateVersion(ctx context.Context, id, versionID, sourceVersionID, releaseNote string, p Package) (Version, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Version{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var source, status string
-	err = tx.QueryRow(ctx, `SELECT s.source,v.status
+	if err = capability.Lock(ctx, tx); err != nil {
+		return Version{}, err
+	}
+	var source string
+	err = tx.QueryRow(ctx, `SELECT s.source
 FROM skills s JOIN skill_versions v ON v.skill_id=s.id
-WHERE s.id=$1::uuid AND v.id=$2::uuid AND s.deleted_at IS NULL FOR UPDATE`, id, versionID).Scan(&source, &status)
+WHERE s.id=$1::uuid AND v.id=$2::uuid AND s.deleted_at IS NULL AND v.deleted_at IS NULL FOR UPDATE`, id, versionID).Scan(&source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFound
 	}
@@ -317,8 +328,8 @@ WHERE s.id=$1::uuid AND v.id=$2::uuid AND s.deleted_at IS NULL FOR UPDATE`, id, 
 	if source == "built-in" {
 		return Version{}, authorization.ErrForbidden
 	}
-	if status != "draft" {
-		return Version{}, invalid("only draft skill versions may be edited")
+	if _, err = tx.Exec(ctx, `SELECT assert_capability_mutable('skill',$1::uuid,$2::uuid)`, id, versionID); err != nil {
+		return Version{}, capability.Error(err)
 	}
 	document, err := json.Marshal(p.Document)
 	if err != nil {
@@ -344,6 +355,9 @@ ON CONFLICT (version_id,path) DO UPDATE SET size=EXCLUDED.size,sha256=EXCLUDED.s
 	if _, err = tx.Exec(ctx, `DELETE FROM skill_files WHERE version_id=$1::uuid AND NOT (path = ANY($2::text[]))`, versionID, paths); err != nil {
 		return Version{}, mapStoreError(err)
 	}
+	if _, err = tx.Exec(ctx, `UPDATE skills SET name=$2,description=$3,updated_at=now() WHERE id=$1::uuid AND (NOT EXISTS(SELECT 1 FROM skill_versions WHERE skill_id=$1::uuid AND deleted_at IS NULL AND status='published') OR $4::uuid=(SELECT id FROM skill_versions WHERE skill_id=$1::uuid AND deleted_at IS NULL AND status='published' ORDER BY version DESC LIMIT 1))`, id, p.Document.FrontMatter.Name, p.Document.FrontMatter.Description, versionID); err != nil {
+		return Version{}, mapStoreError(err)
+	}
 	v, err := getVersion(ctx, tx, versionID)
 	if err != nil {
 		return Version{}, err
@@ -360,6 +374,9 @@ func (s *store) PublishVersion(ctx context.Context, id, versionID, releaseNote s
 		return Version{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err = capability.Lock(ctx, tx); err != nil {
+		return Version{}, err
+	}
 	var source string
 	err = tx.QueryRow(ctx, `SELECT source FROM skills WHERE id=$1::uuid AND deleted_at IS NULL FOR UPDATE`, id).Scan(&source)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -411,14 +428,7 @@ func (s *store) DisableVersion(ctx context.Context, id, versionID string) (Versi
 	return s.GetVersion(ctx, versionID)
 }
 func (s *store) DeleteSkill(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE skills SET deleted_at=now(),updated_at=now() WHERE id=$1::uuid AND source<>'built-in' AND deleted_at IS NULL`, id)
-	if err != nil {
-		return mapStoreError(err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.DeleteVersion(ctx, id, "")
 }
 func (s *store) UpdateSkill(ctx context.Context, id string, patch SkillPatch) (Skill, error) {
 	current, err := s.GetSkill(ctx, id)
@@ -427,9 +437,6 @@ func (s *store) UpdateSkill(ctx context.Context, id string, patch SkillPatch) (S
 	}
 	if patch.Identifier != nil {
 		current.Identifier = *patch.Identifier
-	}
-	if patch.Category != nil {
-		current.Category = *patch.Category
 	}
 	if patch.Tags != nil {
 		current.Tags = *patch.Tags
@@ -442,8 +449,8 @@ func (s *store) UpdateSkill(ctx context.Context, id string, patch SkillPatch) (S
 		return Skill{}, fmt.Errorf("encode skill tags: %w", err)
 	}
 	result, err := s.pool.Exec(ctx, `UPDATE skills
-SET identifier=$2,category=$3,tags=$4::jsonb,status=$5,updated_at=now()
-WHERE id=$1::uuid AND deleted_at IS NULL`, id, current.Identifier, current.Category, tags, current.Status)
+SET identifier=$2,tags=$3::jsonb,status=$4,updated_at=now()
+WHERE id=$1::uuid AND deleted_at IS NULL`, id, current.Identifier, tags, current.Status)
 	if err != nil {
 		return Skill{}, mapStoreError(err)
 	}
@@ -470,7 +477,7 @@ func (s *store) ResolveDefault(ctx context.Context, scopeID string) (Default, er
  UNION ALL SELECT p.id,p.parent_scope_id,chain.depth+1 FROM scopes p JOIN chain ON p.id=chain.parent_scope_id WHERE p.deleted_at IS NULL AND p.status='active')
  SELECT d.scope_id::text,d.skill_id::text,d.skill_version_id::text,d.created_at,d.updated_at
  FROM chain JOIN skill_scope_defaults d ON d.scope_id=chain.id
- JOIN skill_versions v ON v.id=d.skill_version_id AND v.status='published'
+ JOIN skill_versions v ON v.id=d.skill_version_id AND v.status='published' AND v.deleted_at IS NULL
  JOIN skills s ON s.id=v.skill_id AND s.deleted_at IS NULL AND s.status='active'
  ORDER BY chain.depth LIMIT 1`, scopeID).Scan(&item.ScopeID, &item.SkillID, &item.SkillVersionID, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -482,6 +489,9 @@ func (s *store) ResolveDefault(ctx context.Context, scopeID string) (Default, er
 	return item, nil
 }
 func mapStoreError(err error) error {
+	if mapped := capability.Error(err); mapped != err {
+		return mapped
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {

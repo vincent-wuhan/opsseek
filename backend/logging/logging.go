@@ -325,6 +325,12 @@ func sanitizeError(value string) string {
 	return strings.TrimSpace(sensitivePattern.ReplaceAllString(value, "<redacted>"))
 }
 
+// SanitizeError returns a compact, credential-safe error summary for status
+// surfaces that are visible outside the failing subsystem.
+func SanitizeError(value string) string {
+	return sanitizeError(value)
+}
+
 var sensitivePattern = regexp.MustCompile(`(?i)(?:postgres(?:ql)?|mysql|redis|rediss|amqp|kafka)://[^\s,;\)\]}]+|https?://[^/@\s]+:[^/@\s]+@[^\s,;\)\]}]+|(authorization|api[- ]?key|token|secret|password|bearer|dsn|connection string)(\s*(?:[:=]|\s)\s*)[^\s,;\)\]}]+`)
 
 func sanitizeHeader(value string) string {

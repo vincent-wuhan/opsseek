@@ -23,6 +23,9 @@ type mcpService interface {
 type mcpDraftService interface {
 	TestDraft(context.Context, mcp.DraftConfig) (mcp.Snapshot, error)
 }
+type mcpAgentHealthService interface {
+	TestDraftAgentHealth(context.Context, mcp.DraftAgentHealthInput) (int64, error)
+}
 type mcpHandler struct {
 	service mcpService
 	auditor audit.Logger
@@ -42,6 +45,13 @@ type testMCPDraftBody struct {
 	TLSCert          string            `json:"tls_cert"`
 	TLSKey           string            `json:"tls_key"`
 	TLSSkipVerify    bool              `json:"tls_skip_verify"`
+}
+type testAgentHealthBody struct {
+	Kind          string         `json:"kind"`
+	MCPResourceID string         `json:"mcp_resource_id"`
+	ResourceID    string         `json:"resource_id"`
+	Config        map[string]any `json:"config"`
+	Credential    map[string]any `json:"credential"`
 }
 
 func registerMCPRoutes(router chi.Router, service mcpService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
@@ -67,6 +77,26 @@ func registerMCPRoutes(router chi.Router, service mcpService, auditor audit.Logg
 				return
 			}
 			writeJSON(w, http.StatusOK, item)
+		})
+	}
+	if health, ok := service.(mcpAgentHealthService); ok {
+		router.With(guard(authorization.ResourceUpdate)).Post("/mcp-servers/agent-health-tests", func(w http.ResponseWriter, r *http.Request) {
+			var body testAgentHealthBody
+			if !decodeRequest(w, r, &body) {
+				return
+			}
+			latency, err := health.TestDraftAgentHealth(r.Context(), mcp.DraftAgentHealthInput{
+				Kind:          body.Kind,
+				MCPResourceID: body.MCPResourceID,
+				ResourceID:    body.ResourceID,
+				Config:        body.Config,
+				Secret:        body.Credential,
+			})
+			if err != nil {
+				writeJSON(w, http.StatusOK, map[string]any{"status": "failed", "message": publicErrorMessage(err.Error()), "latency_ms": latency})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"status": "succeeded", "message": "连接测试通过", "latency_ms": latency})
 		})
 	}
 	router.With(guard(authorization.ResourceUse)).Post("/mcp-servers/{resourceID}/discover", h.discover)

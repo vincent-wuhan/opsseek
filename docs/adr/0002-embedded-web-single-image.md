@@ -15,9 +15,9 @@
 
 ## 决定
 
-采用方案 3 的拆分实现。本地开发可以分别运行 Vite 和 Go API，也可以通过 `make app-run` 构建并嵌入前端。生产构建通过 `go:embed` 把 Web 制品编译进 `opsseek-app`，同时保留非嵌入的 `opsseek-api` 和独立 `opsseek-frontend`。
+采用方案 3 的拆分实现。本地开发可以分别运行 Vite 和 Go API，也可以通过 `make app-run` 构建并嵌入前端。生产构建通过 `go:embed` 把 Web 制品编译进 `opsseek-app`，同时保留非嵌入的 `opsseek-server` 和独立 `opsseek-frontend`。
 
-每个镜像只提供一个运行入口；App 镜像与 API、Worker、Scheduler 镜像由同一 Dockerfile 构建并使用同一版本标识。部署编排按工作负载选择独立服务或单进程 App。构建入口只由根 Makefile 暴露，Dockerfile 的 Builder 调用 Make 内部构建目标。
+主服务仅保留 `cmd/server` 源码入口，通过环境变量选择角色；App 与 Server 差异仅为嵌入前端。Worker、Scheduler 镜像复用 Server 制品，不维护独立程序。各镜像使用同一版本标识，部署编排按工作负载选择拆分角色或全角色 App。构建入口由根 Makefile 暴露：`Dockerfile` 复制本机制品，`Dockerfile.prd` 的 Builder 调用 Make 内部构建目标。
 
 ## 影响
 

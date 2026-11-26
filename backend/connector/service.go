@@ -20,6 +20,10 @@ type secretReader interface {
 	RevealSecret(context.Context, string) ([]byte, error)
 }
 
+type AgentHealthTester interface {
+	TestAgentHealth(context.Context, resource.Resource) error
+}
+
 type Service struct {
 	registry          *Registry
 	resources         ResourceReader
@@ -29,6 +33,7 @@ type Service struct {
 	now               func() time.Time
 	postgresPool      *pgxpool.Pool
 	repositoryStorage RepositoryStorageConfig
+	agentHealthTester AgentHealthTester
 }
 
 type RepositoryStorageConfig struct {
@@ -58,6 +63,8 @@ func NewService(registry *Registry, resources ResourceReader, args ...any) *Serv
 
 func (s *Service) SetPostgresPool(pool *pgxpool.Pool) { s.postgresPool = pool }
 
+func (s *Service) SetAgentHealthTester(tester AgentHealthTester) { s.agentHealthTester = tester }
+
 // SetRepositoryStorage applies the process-wide Bundle storage configuration
 // selected at API startup. Repository resources cannot override this choice.
 func (s *Service) SetRepositoryStorage(config RepositoryStorageConfig) {
@@ -84,7 +91,15 @@ func (s *Service) Test(ctx context.Context, actorID, resourceID string) (Check, 
 		check.CheckedBy = &actorID
 	}
 
-	if item.Kind == "Repository" && (strings.EqualFold(strings.TrimSpace(item.Subtype), "Bundle") || strings.EqualFold(strings.TrimSpace(item.Subtype), "Git")) {
+	if strings.EqualFold(strings.TrimSpace(item.Subtype), resource.AccessModeAgent) {
+		if s.agentHealthTester == nil {
+			err = connectorError(CategoryInternal, "test Agent resource connection", false, errors.New("Agent health tester is unavailable"))
+		} else {
+			err = s.executeForResource(ctx, item, func(runCtx context.Context) error {
+				return s.agentHealthTester.TestAgentHealth(runCtx, item)
+			})
+		}
+	} else if item.Kind == "Repository" && (strings.EqualFold(strings.TrimSpace(item.Subtype), "Bundle") || strings.EqualFold(strings.TrimSpace(item.Subtype), "Git")) {
 		backend := strings.ToLower(strings.TrimSpace(s.repositoryStorage.Backend))
 		if strings.EqualFold(item.Subtype, "Bundle") && (backend == "" || backend == "postgresql") {
 			backend = "postgres"

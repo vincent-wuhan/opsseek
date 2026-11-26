@@ -1,7 +1,6 @@
 <script lang="ts">
   import FormField from '../../components/FormField.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
-  import Switch from '../../components/Switch.svelte';
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import McpServerSelect from './McpServerSelect.svelte';
@@ -21,12 +20,12 @@
   export let skipTLSVerify = false;
   export let mcpServerResourceId = '';
   export let mcpServers: Resource[] = [];
-  export let allowAddMCPServer = true;
+  export let allowAddMCP = true;
   export let configurationAttempted = false;
   export let credentialLoading = false;
   export let credentialConfigured = false;
   export let onConfigurationChange: () => void = () => {};
-  export let onAddMCPServer: () => void = () => {};
+  export let onAddMCP: () => void = () => {};
 
   let selectedFileName = '';
   let fileError = '';
@@ -63,11 +62,11 @@
   $: if (mcpServerResourceId !== '__add_mcp_server__')
     lastMcpServerResourceId = mcpServerResourceId;
 
-  function selectMCPServer(event: CustomEvent<string>) {
+  function selectMCP(event: CustomEvent<string>) {
     const value = event.detail;
     if (value === '__add_mcp_server__') {
       mcpServerResourceId = lastMcpServerResourceId;
-      onAddMCPServer();
+      onAddMCP();
       return;
     }
     onConfigurationChange();
@@ -81,27 +80,20 @@
         <McpServerSelect
           bind:value={mcpServerResourceId}
           resources={mcpServers}
-          allowAdd={allowAddMCPServer}
+          allowAdd={allowAddMCP}
           invalid={configurationAttempted && !mcpServerResourceId}
-          ariaLabel="关联 MCPServer"
-          on:change={selectMCPServer}
+          ariaLabel="关联 MCP"
+          on:change={selectMCP}
         />
-        <label class="docker-agent-override-toggle">
-          <span>使用自定义 Kubernetes 连接</span>
-          <Switch
-            bind:checked={connectionOverride}
-            ariaLabel="使用自定义 Kubernetes 连接"
-            on:change={onConfigurationChange}
-          />
-        </label>
+        <button class="agent-advanced-link" type="button" on:click={() => { connectionOverride = !connectionOverride; onConfigurationChange(); }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button>
       </div>
       <p class="docker-field-help">
-        资源子类型已经决定 Agent 接入方式；MCPServer 只提供工具传输路径。
+        资源子类型已经决定 Agent 接入方式；MCP 只提供工具传输路径。
       </p>
       {#if !mcpServers.length}
         <div class="docker-agent-empty" role="status">
-          <strong>没有可用的 MCPServer</strong><span
-            >请先创建并启用一个 MCPServer。</span
+          <strong>没有可用的 MCP</strong><span
+            >请先创建并启用一个 MCP。</span
           >
         </div>
       {/if}

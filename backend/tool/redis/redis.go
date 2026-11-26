@@ -2,7 +2,9 @@ package redis
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -43,15 +45,24 @@ type DatabaseInfoOutput struct {
 	Keyspace map[string]any `json:"keyspace"`
 	Keys     int64          `json:"keys"`
 }
+type QueryInput struct {
+	Command   string   `json:"command"`
+	Arguments []string `json:"arguments"`
+}
+type QueryOutput struct {
+	Command string `json:"command"`
+	Value   any    `json:"value"`
+}
 type ToolInfo struct{ Name, Description string }
 
 var tools = []ToolInfo{
-	{Name: "redis_health", Description: "Check Redis connectivity and server health."},
-	{Name: "redis_memory", Description: "Read Redis memory statistics."},
-	{Name: "redis_clients", Description: "Read Redis client statistics."},
-	{Name: "redis_replication", Description: "Read Redis replication status."},
-	{Name: "redis_slowlog", Description: "Read the latest bounded Redis slowlog entries."},
-	{Name: "redis_database_info", Description: "Read Redis keyspace and selected database information."},
+	{Name: "redis_health", Description: "检查 Redis 的连接状态与服务健康状况。"},
+	{Name: "redis_memory", Description: "读取 Redis 内存统计。"},
+	{Name: "redis_clients", Description: "读取 Redis 客户端统计。"},
+	{Name: "redis_replication", Description: "读取 Redis 复制状态。"},
+	{Name: "redis_slowlog", Description: "读取数量受限的 Redis 最新慢日志条目。"},
+	{Name: "redis_database_info", Description: "读取 Redis 键空间和所选数据库信息。"},
+	{Name: "redis_query", Description: "执行一条有界且位于只读白名单中的 Redis 命令。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
@@ -193,4 +204,101 @@ func DatabaseInfo(ctx context.Context, in ConnectionInput) (DatabaseInfoOutput, 
 		}
 		return DatabaseInfoOutput{Database: in.Database, Keyspace: v, Keys: keys}, nil
 	})
+}
+
+func Query(ctx context.Context, in ConnectionInput, input QueryInput) (QueryOutput, error) {
+	command, arguments, err := ValidateReadOnlyCommand(input)
+	if err != nil {
+		return QueryOutput{}, err
+	}
+	return withClient(ctx, in, func(ctx context.Context, redisClient *client.Client) (QueryOutput, error) {
+		args := make([]any, 0, len(arguments)+1)
+		args = append(args, command)
+		for _, argument := range arguments {
+			args = append(args, argument)
+		}
+		value, err := redisClient.Do(ctx, args...).Result()
+		if err != nil {
+			if errors.Is(err, client.Nil) {
+				return QueryOutput{Command: command, Value: nil}, nil
+			}
+			return QueryOutput{}, err
+		}
+		value = normalizeCommandValue(value)
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return QueryOutput{}, err
+		}
+		if len(encoded) > 256*1024 {
+			return QueryOutput{}, errors.New("command response exceeds 262144 bytes")
+		}
+		return QueryOutput{Command: command, Value: value}, nil
+	})
+}
+
+func ValidateReadOnlyCommand(input QueryInput) (string, []string, error) {
+	command := strings.ToUpper(strings.TrimSpace(input.Command))
+	arguments := make([]string, 0, len(input.Arguments))
+	for _, argument := range input.Arguments {
+		argument = strings.TrimSpace(argument)
+		if argument == "" {
+			return "", nil, errors.New("command arguments must not be empty")
+		}
+		arguments = append(arguments, argument)
+	}
+	switch command {
+	case "GET", "HLEN", "SCARD", "ZCARD", "LLEN", "STRLEN", "TTL", "PTTL", "TYPE":
+		if len(arguments) != 1 {
+			return "", nil, fmt.Errorf("%s requires one argument", command)
+		}
+	case "HGET", "HEXISTS", "SISMEMBER", "ZSCORE", "LINDEX":
+		if len(arguments) != 2 {
+			return "", nil, fmt.Errorf("%s requires two arguments", command)
+		}
+	case "MGET", "EXISTS":
+		if len(arguments) < 1 || len(arguments) > 100 {
+			return "", nil, fmt.Errorf("%s requires between one and 100 arguments", command)
+		}
+	case "HMGET":
+		if len(arguments) < 2 || len(arguments) > 101 {
+			return "", nil, errors.New("HMGET requires one key and between one and 100 fields")
+		}
+	case "LRANGE", "ZRANGE":
+		if len(arguments) != 3 {
+			return "", nil, fmt.Errorf("%s requires key, start and stop", command)
+		}
+		start, startErr := strconv.Atoi(arguments[1])
+		stop, stopErr := strconv.Atoi(arguments[2])
+		if startErr != nil || stopErr != nil || start < -500 || start > 500 || stop < -500 || stop > 500 {
+			return "", nil, errors.New("range start and stop must be integers between -500 and 500")
+		}
+	default:
+		return "", nil, fmt.Errorf("Redis command %q is not an allowed read-only command", command)
+	}
+	return command, arguments, nil
+}
+
+func normalizeCommandValue(value any) any {
+	switch typed := value.(type) {
+	case []byte:
+		return string(typed)
+	case []any:
+		items := make([]any, len(typed))
+		for index, item := range typed {
+			items[index] = normalizeCommandValue(item)
+		}
+		return items
+	case []string:
+		items := make([]string, len(typed))
+		copy(items, typed)
+		return items
+	case map[string]any:
+		items := make(map[string]any, len(typed))
+		for key, item := range typed {
+			items[key] = normalizeCommandValue(item)
+		}
+		return items
+	default:
+		return value
+	}
 }

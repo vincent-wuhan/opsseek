@@ -102,6 +102,8 @@ type ExplainOutput struct {
 	Schema string `json:"schema,omitempty"`
 	Plan   any    `json:"plan"`
 }
+type ReadOnlyQueryInput = relational.ReadOnlyQueryInput
+type ReadOnlyQueryOutput = relational.ReadOnlyQueryOutput
 type ActiveQueryInfo = relational.ActiveQuery
 type ActiveQueriesOutput = relational.ActiveQueriesOutput
 type LockWaitInfo = relational.LockWait
@@ -170,28 +172,29 @@ type DatabaseInfoOutput struct {
 type ToolInfo struct{ Name, Description string }
 
 var tools = []ToolInfo{
-	{Name: "postgresql_health", Description: "Check PostgreSQL connectivity and server health."},
-	{Name: "postgresql_sessions", Description: "Read the number of active PostgreSQL sessions."},
-	{Name: "postgresql_long_running_queries", Description: "Read active PostgreSQL queries running longer than five seconds."},
-	{Name: "postgresql_locks", Description: "Read PostgreSQL locks waiting to be granted."},
-	{Name: "postgresql_replication", Description: "Read the number of connected PostgreSQL replicas."},
-	{Name: "postgresql_capacity", Description: "Read the current database size."},
-	{Name: "postgresql_tables", Description: "List user tables with size, row and scan/write statistics."},
-	{Name: "postgresql_performance", Description: "Read PostgreSQL performance counters and configuration parameters."},
-	{Name: "postgresql_vacuum", Description: "Read PostgreSQL VACUUM and autovacuum configuration."},
-	{Name: "postgresql_extensions", Description: "List installed and available PostgreSQL extensions and versions."},
-	{Name: "postgresql_database_info", Description: "Read PostgreSQL database identity and general information."},
-	{Name: "postgresql_table_columns", Description: "Read columns, types, defaults and comments for one user table."},
-	{Name: "postgresql_table_structure", Description: "Read constraints and indexes for one user table."},
-	{Name: "postgresql_table_schema_lookup", Description: "Find visible PostgreSQL schemas containing a table."},
-	{Name: "postgresql_slow_queries", Description: "Rank normalized PostgreSQL queries by execution cost using pg_stat_statements."},
-	{Name: "postgresql_explain", Description: "Read a safe, read-only PostgreSQL SELECT query plan."},
-	{Name: "postgresql_active_queries", Description: "Read bounded details about active PostgreSQL queries."},
-	{Name: "postgresql_lock_waits", Description: "Read blocked PostgreSQL sessions and their blockers."},
-	{Name: "postgresql_vacuum_table_stats", Description: "Read per-table PostgreSQL vacuum and dead-tuple statistics."},
-	{Name: "postgresql_connection_stats", Description: "Read PostgreSQL connection counts and utilization."},
-	{Name: "postgresql_connection_groups", Description: "Group PostgreSQL connections by state, user and client."},
-	{Name: "postgresql_idle_sessions", Description: "Read the oldest bounded PostgreSQL idle sessions."},
+	{Name: "postgresql_health", Description: "检查 PostgreSQL 的连接状态与服务健康状况。"},
+	{Name: "postgresql_sessions", Description: "读取当前 PostgreSQL 活跃会话数量。"},
+	{Name: "postgresql_long_running_queries", Description: "读取运行时间超过 5 秒的 PostgreSQL 活跃查询。"},
+	{Name: "postgresql_locks", Description: "读取正在等待授予的 PostgreSQL 锁。"},
+	{Name: "postgresql_replication", Description: "读取已连接的 PostgreSQL 副本数量。"},
+	{Name: "postgresql_capacity", Description: "读取当前数据库占用空间。"},
+	{Name: "postgresql_tables", Description: "列出用户表及其大小、行数和扫描/写入统计。"},
+	{Name: "postgresql_performance", Description: "读取 PostgreSQL 性能计数器和配置参数。"},
+	{Name: "postgresql_vacuum", Description: "读取 PostgreSQL VACUUM 与自动清理配置。"},
+	{Name: "postgresql_extensions", Description: "列出已安装和可用的 PostgreSQL 扩展及其版本。"},
+	{Name: "postgresql_database_info", Description: "读取 PostgreSQL 数据库标识和基本信息。"},
+	{Name: "postgresql_table_columns", Description: "读取指定用户表的列、类型、默认值和注释。"},
+	{Name: "postgresql_table_structure", Description: "读取指定用户表的约束和索引。"},
+	{Name: "postgresql_table_schema_lookup", Description: "查找当前账号可见且包含指定表的 PostgreSQL Schema。"},
+	{Name: "postgresql_slow_queries", Description: "使用 pg_stat_statements 按执行开销排列归一化后的 PostgreSQL 查询。"},
+	{Name: "postgresql_query", Description: "执行一条有界只读 PostgreSQL SELECT/WITH 查询或受支持的元数据 SHOW，并返回表格数据。"},
+	{Name: "postgresql_explain", Description: "读取安全、只读的 PostgreSQL SELECT 查询计划。"},
+	{Name: "postgresql_active_queries", Description: "读取有界的 PostgreSQL 活跃查询详情。"},
+	{Name: "postgresql_lock_waits", Description: "读取被阻塞的 PostgreSQL 会话及其阻塞会话。"},
+	{Name: "postgresql_vacuum_table_stats", Description: "读取各表的 VACUUM 和无效元组统计。"},
+	{Name: "postgresql_connection_stats", Description: "读取 PostgreSQL 连接数量及使用率。"},
+	{Name: "postgresql_connection_groups", Description: "按状态、用户和客户端汇总 PostgreSQL 连接。"},
+	{Name: "postgresql_idle_sessions", Description: "读取数量受限且空闲时间最长的 PostgreSQL 会话。"},
 }
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
@@ -259,6 +262,26 @@ func withConn[T any](ctx context.Context, input ConnectionInput, fn func(context
 		return zero, err
 	}
 	return fn(ctx, conn)
+}
+
+func Query(ctx context.Context, input ConnectionInput, queryInput ReadOnlyQueryInput) (ReadOnlyQueryOutput, error) {
+	query, maxRows, maxBytes, err := relational.NormalizeReadOnlyQuery(queryInput, relational.PostgreSQL)
+	if err != nil {
+		return ReadOnlyQueryOutput{}, err
+	}
+	return withConn(ctx, input, func(ctx context.Context, conn *pgx.Conn) (ReadOnlyQueryOutput, error) {
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer tx.Rollback(context.WithoutCancel(ctx))
+		rows, err := tx.Query(ctx, query)
+		if err != nil {
+			return ReadOnlyQueryOutput{}, err
+		}
+		defer rows.Close()
+		return relational.CollectPGXRows(rows, maxRows, maxBytes)
+	})
 }
 
 func Health(ctx context.Context, input ConnectionInput) (HealthOutput, error) {

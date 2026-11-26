@@ -31,13 +31,7 @@ func (s *Service) testRepositoryBundle(ctx context.Context, config map[string]an
 	if backend == "local" && s.repositoryStorage.Root != "" {
 		path = filepath.Join(s.repositoryStorage.Root, storageKey)
 	}
-	in := rt.ConnectionInput{
-		Path: path, StorageBackend: backend, StorageKey: storageKey,
-		S3Endpoint: s.repositoryStorage.Endpoint, S3Bucket: s.repositoryStorage.Bucket,
-		S3Prefix: s.repositoryStorage.Prefix, S3AccessKey: s.repositoryStorage.AccessKey,
-		S3SecretKey: s.repositoryStorage.SecretKey, S3UseSSL: s.repositoryStorage.UseSSL,
-		Postgres: s.postgresPool,
-	}
+	in := rt.ConnectionInput{Path: path, StorageBackend: backend, StorageKey: storageKey, S3Endpoint: s.repositoryStorage.Endpoint, S3Bucket: s.repositoryStorage.Bucket, S3Prefix: s.repositoryStorage.Prefix, S3AccessKey: s.repositoryStorage.AccessKey, S3SecretKey: s.repositoryStorage.SecretKey, S3UseSSL: s.repositoryStorage.UseSSL, Postgres: s.postgresPool}
 	endpoint := stringValue(config, "endpoint")
 	branch, commitID := rt.ParseEndpointSelection("Bundle", "", endpoint)
 	if endpoint != "" && branch == "" {
@@ -50,7 +44,6 @@ func (s *Service) testRepositoryBundle(ctx context.Context, config map[string]an
 	_, err := rt.ResolveBranchCommit(ctx, in, branch, commitID)
 	return err
 }
-
 func (s *Service) testRepositoryGit(ctx context.Context, item resource.Resource) error {
 	in := rt.ConnectionInput{URL: stringValue(item.Config, "url"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
 	if reader, ok := s.resources.(secretReader); ok {
@@ -96,8 +89,7 @@ func (s *Service) testRepositoryGit(ctx context.Context, item resource.Resource)
 	_, err = rt.ResolveBranchCommit(ctx, in, branch, commitID)
 	return err
 }
-
-func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextResource, add func(string, string, json.RawMessage, func(context.Context, map[string]any) (a.ToolResult, error)), setCleanup func(func() error)) error {
+func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextResource, add engineToolAdder, setCleanup func(func() error)) error {
 	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
 		return fmt.Errorf("Repository agent resources must use the MCP provider")
 	}
@@ -181,8 +173,8 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 	if setCleanup != nil {
 		setCleanup(snapshot.Close)
 	}
-	register := func(name, desc string, schema json.RawMessage, fn func(context.Context, map[string]any) (any, error)) {
-		add(name, desc, schema, func(c context.Context, args map[string]any) (a.ToolResult, error) {
+	register := func(name string, fn func(context.Context, map[string]any) (any, error)) {
+		add(name, func(c context.Context, args map[string]any) (a.ToolResult, error) {
 			v, e := fn(c, args)
 			if e != nil {
 				return a.ToolResult{}, fmt.Errorf("%s: %w", name, e)
@@ -193,11 +185,15 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 	for _, t := range rt.ListTools() {
 		switch t.Name {
 		case "repository_branches":
-			register(t.Name, t.Description, repoSchema(nil), func(c context.Context, _ map[string]any) (any, error) { return snapshot.Branches(c) })
+			register(t.Name, func(c context.Context, _ map[string]any) (any, error) {
+				return snapshot.Branches(c)
+			})
 		case "repository_status":
-			register(t.Name, t.Description, repoSchema(nil), func(c context.Context, _ map[string]any) (any, error) { return snapshot.Status(c) })
+			register(t.Name, func(c context.Context, _ map[string]any) (any, error) {
+				return snapshot.Status(c)
+			})
 		case "repository_tree":
-			register(t.Name, t.Description, repoSchema(map[string]any{"repository_path": map[string]any{"type": "string", "description": "Directory path relative to the repository root; omit or use an empty string for the whole repository."}, "start_offset": map[string]any{"type": "integer", "minimum": 0, "description": "Zero-based index of the first file to return; use the previous page's next_offset."}, "page_size": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000, "description": "Maximum files in this page; defaults to 1000."}, "revision": map[string]any{"type": "string", "description": "Resolved branch, tag, or commit to inspect; omit to use the execution-pinned revision."}}), func(c context.Context, a map[string]any) (any, error) {
+			register(t.Name, func(c context.Context, a map[string]any) (any, error) {
 				limit := int(int64Arg(a, "page_size"))
 				if limit <= 0 {
 					limit = 1000
@@ -205,31 +201,22 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 				return snapshot.TreePage(c, stringArg(a, "repository_path"), int(int64Arg(a, "start_offset")), limit, stringArg(a, "revision"))
 			})
 		case "repository_file":
-			register(t.Name, t.Description, repoSchema(map[string]any{"file_path": map[string]any{"type": "string", "description": "File path relative to the repository root."}, "byte_offset": map[string]any{"type": "integer", "minimum": 0, "description": "Zero-based byte offset to continue reading this file; use the previous range's next_offset."}, "max_bytes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Maximum UTF-8 text bytes to return, up to 1 MiB."}, "revision": map[string]any{"type": "string", "description": "Resolved branch, tag, or commit; omit to use the execution-pinned revision."}}), func(c context.Context, a map[string]any) (any, error) {
+			register(t.Name, func(c context.Context, a map[string]any) (any, error) {
 				return snapshot.FileRange(c, stringArg(a, "file_path"), int64Arg(a, "byte_offset"), int64Arg(a, "max_bytes"), stringArg(a, "revision"))
 			})
 		case "repository_search":
-			register(t.Name, t.Description, repoSchema(map[string]any{"search_pattern": map[string]any{"type": "string", "description": "Text or extended regular expression to search for, such as 'foo|bar', 'func[[:space:]]+Name', or 'TODO'."}, "repository_path": map[string]any{"type": "string", "description": "Optional repository-relative directory or file path to limit the search."}, "start_offset": map[string]any{"type": "integer", "minimum": 0, "description": "Zero-based match offset; use the previous page's next_offset."}, "page_size": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum matches in this page, up to 100."}, "regular_expression": map[string]any{"type": "boolean", "description": "When true, interpret search_pattern as a grep -E extended regular expression; false uses literal text."}, "ignore_case": map[string]any{"type": "boolean", "description": "When true, match letters case-insensitively."}, "revision": map[string]any{"type": "string", "description": "Resolved branch, tag, or commit; omit to use the execution-pinned revision."}}), func(c context.Context, a map[string]any) (any, error) {
+			register(t.Name, func(c context.Context, a map[string]any) (any, error) {
 				return snapshot.SearchPage(c, rt.SearchOptions{Pattern: stringArg(a, "search_pattern"), Path: stringArg(a, "repository_path"), Offset: int(int64Arg(a, "start_offset")), Limit: int(int64Arg(a, "page_size")), RegularExpression: boolValueArg(a, "regular_expression"), IgnoreCase: boolValueArg(a, "ignore_case"), Revision: stringArg(a, "revision")})
 			})
 		case "repository_metadata":
-			register(t.Name, t.Description, repoSchema(nil), func(c context.Context, _ map[string]any) (any, error) { return snapshot.Metadata(c) })
+			register(t.Name, func(c context.Context, _ map[string]any) (any, error) {
+				return snapshot.Metadata(c)
+			})
 		}
 	}
 	return nil
 }
-
 func boolValueArg(args map[string]any, key string) bool {
 	value, _ := args[key].(bool)
 	return value
-}
-
-func repoSchema(extra map[string]any) json.RawMessage {
-	schema := rt.InputSchema(extra)
-	properties := schema["properties"].(map[string]any)
-	for _, key := range []string{"path", "url", "branch", "username", "password", "timeout_seconds", "storage_backend", "storage_key", "s3_endpoint", "s3_bucket", "s3_prefix"} {
-		delete(properties, key)
-	}
-	b, _ := json.Marshal(schema)
-	return b
 }

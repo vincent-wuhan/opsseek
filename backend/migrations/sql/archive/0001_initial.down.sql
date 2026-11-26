@@ -21,7 +21,7 @@ DROP FUNCTION IF EXISTS protect_audit_rows();
 DROP TABLE IF EXISTS audit_retention_runs;
 
 -- <<< 0017_mcp_server_schema.down.sql
-DELETE FROM resource_schemas WHERE kind = 'MCPServer' AND version = 3;
+DELETE FROM resource_schemas WHERE kind = 'MCP' AND version = 3;
 
 -- <<< 0016_mcp_operations.down.sql
 DELETE FROM role_permissions WHERE permission = 'operation:approve';
@@ -93,7 +93,7 @@ DELETE FROM role_permissions
        'ProjectAdmin', 'ProjectOperator'
    ));
 
-DELETE FROM resource_schemas WHERE kind IN ('LLMProvider', 'Skill', 'MCPServer') AND version = 2;
+DELETE FROM resource_schemas WHERE kind IN ('LLMProvider', 'Skill', 'MCP') AND version = 2;
 
 DROP TRIGGER IF EXISTS skill_scope_defaults_validate ON skill_scope_defaults;
 DROP FUNCTION IF EXISTS validate_skill_scope_default();

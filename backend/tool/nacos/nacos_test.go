@@ -10,8 +10,11 @@ import (
 )
 
 func TestToolsAreFixedAndBounded(t *testing.T) {
-	if len(ListTools()) != 6 {
+	if len(ListTools()) != 7 {
 		t.Fatalf("tool count = %d", len(ListTools()))
+	}
+	if ListTools()[0].Name != "nacos_health" {
+		t.Fatalf("first tool = %q, want nacos_health", ListTools()[0].Name)
 	}
 	if InputSchema(nil)["additionalProperties"] != false {
 		t.Fatal("schema permits arbitrary fields")

@@ -148,6 +148,12 @@ func Info(ctx context.Context, input DockerInfoInput) (DockerInfoOutput, error) 
 	return DockerInfoOutput{Info: info, ConnectionFallback: warning}, err
 }
 
+// Health verifies the daemon connection through the same bounded read path as
+// docker_info while providing the common health-check tool contract.
+func Health(ctx context.Context, input DockerInfoInput) (DockerInfoOutput, error) {
+	return Info(ctx, input)
+}
+
 func Images(ctx context.Context, input ListImagesInput) (ImagesOutput, error) {
 	if strings.EqualFold(input.DaemonType, "containerd") {
 		return containerdImages(ctx, input)

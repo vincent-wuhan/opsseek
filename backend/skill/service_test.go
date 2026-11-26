@@ -47,10 +47,10 @@ type patchStore struct {
 
 func (s *patchStore) UpdateSkill(_ context.Context, id string, patch SkillPatch) (Skill, error) {
 	s.patch = patch
-	return Skill{ID: id, Identifier: *patch.Identifier, Category: *patch.Category, Tags: *patch.Tags, Status: *patch.Status}, nil
+	return Skill{ID: id, Identifier: *patch.Identifier, Tags: *patch.Tags, Status: *patch.Status}, nil
 }
 
-func (s *draftStore) UpdateDraftVersion(_ context.Context, skillID, versionID, sourceVersionID, releaseNote string, pkg Package) (Version, error) {
+func (s *draftStore) UpdateVersion(_ context.Context, skillID, versionID, sourceVersionID, releaseNote string, pkg Package) (Version, error) {
 	s.called = true
 	s.input = CreateVersionInput{SkillID: skillID, VersionID: versionID, SourceVersionID: sourceVersionID, ReleaseNote: releaseNote, Files: []FileInput{{Path: "SKILL.md", Content: pkg.Files[0].Content}}}
 	return Version{ID: versionID, SkillID: skillID, Status: "draft", ReleaseNote: releaseNote}, nil
@@ -90,17 +90,17 @@ func TestResolvePlanDistinguishesAbsentAndEmptyTools(t *testing.T) {
 }
 
 func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
-	doc, err := ParseDocument([]byte("---\nname: application-diagnosis\ndescription: Inspect an application.\n---\nUse application context."))
+	doc, err := ParseDocument([]byte("---\nname: application-operations\ndescription: Inspect an application.\n---\nUse application context."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	version := Version{ID: "version", SkillID: "builtin", Status: "published", Document: doc}
 	for _, source := range []string{"built-in", "user"} {
 		t.Run(source, func(t *testing.T) {
-			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Identifier: "application-diagnosis", Source: source, Status: "active", DefaultVersionID: "version"}}
+			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Identifier: "application-operations", Source: source, Status: "active", DefaultVersionID: "version"}}
 			service := NewService(planStore{version: version, builtin: catalog.item}, catalog, nil)
 			ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope"}})
-			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-diagnosis")
+			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-operations")
 			if source == "built-in" {
 				if resolveErr != nil || plan.SourceSkillID != "builtin" || plan.Instruction != "Use application context." {
 					t.Fatalf("plan=%+v err=%v", plan, resolveErr)
@@ -114,24 +114,28 @@ func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
 	}
 }
 
-func TestUpdateDraftVersionReplacesTheExistingDraft(t *testing.T) {
+func TestUpdateVersionReplacesTheExistingDraft(t *testing.T) {
 	store := &draftStore{}
 	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
 	service := NewService(store, catalog, nil)
-	updated, err := service.UpdateDraftVersion(context.Background(), "actor", CreateVersionInput{SkillID: "skill", VersionID: "draft", ReleaseNote: "补充边界", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
+	updated, err := service.UpdateVersion(context.Background(), "actor", CreateVersionInput{SkillID: "skill", VersionID: "draft", ReleaseNote: "补充边界", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
 	if err != nil || !store.called || updated.ID != "draft" || store.input.ReleaseNote != "补充边界" || len(store.input.Files) != 1 {
-		t.Fatalf("UpdateDraftVersion() = %#v, %v; store=%#v", updated, err, store)
+		t.Fatalf("UpdateVersion() = %#v, %v; store=%#v", updated, err, store)
 	}
+}
+
+func (s *draftStore) GetVersion(_ context.Context, id string) (Version, error) {
+	return Version{ID: id, SkillID: "skill", Status: "draft"}, nil
 }
 
 func TestUpdateSkillNormalizesPlatformMetadata(t *testing.T) {
 	store := &patchStore{}
 	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
 	service := NewService(store, catalog, nil)
-	identifier, category, status := " demo-skill ", " diagnosis ", " active "
+	identifier, status := " demo-skill ", " active "
 	tags := []string{" database ", "database", "", "incident "}
-	updated, err := service.Update(context.Background(), "skill", SkillPatch{Identifier: &identifier, Category: &category, Tags: &tags, Status: &status})
-	if err != nil || updated.Identifier != "demo-skill" || updated.Category != "diagnosis" || updated.Status != "active" || len(updated.Tags) != 2 || store.patch.Identifier == nil || *store.patch.Identifier != "demo-skill" {
+	updated, err := service.Update(context.Background(), "skill", SkillPatch{Identifier: &identifier, Tags: &tags, Status: &status})
+	if err != nil || updated.Identifier != "demo-skill" || updated.Status != "active" || len(updated.Tags) != 2 || store.patch.Identifier == nil || *store.patch.Identifier != "demo-skill" {
 		t.Fatalf("Update() = %#v, %v; patch=%#v", updated, err, store.patch)
 	}
 }

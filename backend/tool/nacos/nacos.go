@@ -52,7 +52,7 @@ type JSONOutput struct {
 }
 type ToolInfo struct{ Name, Description string }
 
-var tools = []ToolInfo{{"nacos_server_state", "Read Nacos server state and metrics."}, {"nacos_namespaces", "List Nacos namespaces."}, {"nacos_services", "List registered Nacos services."}, {"nacos_service_instances", "List instances of one Nacos service."}, {"nacos_configs", "List Nacos configuration metadata."}, {"nacos_config_detail", "Read one Nacos configuration value."}}
+var tools = []ToolInfo{{"nacos_health", "检查 Nacos 服务状态和可用性。"}, {"nacos_server_state", "读取 Nacos 服务状态和指标。"}, {"nacos_namespaces", "列出 Nacos 命名空间。"}, {"nacos_services", "列出已注册的 Nacos 服务。"}, {"nacos_service_instances", "列出指定 Nacos 服务的实例。"}, {"nacos_configs", "列出 Nacos 配置元数据。"}, {"nacos_config_detail", "读取一项 Nacos 配置值。"}}
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {

@@ -46,19 +46,22 @@ type Target struct {
 }
 
 type Message struct {
-	ID                   string       `json:"id"`
-	SessionID            string       `json:"session_id"`
-	Role                 string       `json:"role"`
-	Content              string       `json:"content"`
-	SkillID              string       `json:"skill_id,omitempty"`
-	SkillVersionID       string       `json:"skill_version_id,omitempty"`
-	ExpertID             string       `json:"expert_id,omitempty"`
-	ExpertVersionID      string       `json:"expert_version_id,omitempty"`
-	ExpertGroupID        string       `json:"expert_group_id,omitempty"`
-	ExpertGroupVersionID string       `json:"expert_group_version_id,omitempty"`
-	Links                []string     `json:"links,omitempty"`
-	Attachments          []Attachment `json:"attachments,omitempty"`
-	CreatedAt            time.Time    `json:"created_at"`
+	ID                        string       `json:"id"`
+	SessionID                 string       `json:"session_id"`
+	Role                      string       `json:"role"`
+	Content                   string       `json:"content"`
+	SkillID                   string       `json:"skill_id,omitempty"`
+	SkillVersionID            string       `json:"skill_version_id,omitempty"`
+	SkillVersionDefault       bool         `json:"skill_version_default,omitempty"`
+	ExpertVersionDefault      bool         `json:"expert_version_default,omitempty"`
+	ExpertGroupVersionDefault bool         `json:"expert_group_version_default,omitempty"`
+	ExpertID                  string       `json:"expert_id,omitempty"`
+	ExpertVersionID           string       `json:"expert_version_id,omitempty"`
+	ExpertGroupID             string       `json:"expert_group_id,omitempty"`
+	ExpertGroupVersionID      string       `json:"expert_group_version_id,omitempty"`
+	Links                     []string     `json:"links,omitempty"`
+	Attachments               []Attachment `json:"attachments,omitempty"`
+	CreatedAt                 time.Time    `json:"created_at"`
 }
 
 type Attachment struct {

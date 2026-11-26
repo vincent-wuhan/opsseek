@@ -1,5 +1,6 @@
 {{- $root := . -}}
-{{- range $component := list "api" "worker" "scheduler" }}
+{{- range $component := list "server" "worker" "scheduler" }}
+{{- if (index $root.Values $component).enabled }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -21,7 +22,7 @@ spec:
         app.kubernetes.io/component: {{ $component }}
         {{- with $root.Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
       annotations:
-        checksum/config: {{ toJson (dict "basePath" $root.Values.basePath "logHealthIgnore" $root.Values.logHealthIgnore "trustedProxies" $root.Values.trustedProxies "otel" $root.Values.otelExporterEndpoint) | sha256sum }}
+        checksum/config: {{ toJson (dict "basePath" $root.Values.basePath "roles" (index $root.Values $component).roles "logHealthIgnore" $root.Values.logHealthIgnore "trustedProxies" $root.Values.trustedProxies "otel" $root.Values.otelExporterEndpoint) | sha256sum }}
         {{- with $root.Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
     spec:
       serviceAccountName: {{ include "opsseek.fullname" $root }}
@@ -35,17 +36,23 @@ spec:
         - name: {{ $component }}
           image: {{ include "opsseek.image" (dict "root" $root "component" $component) }}
           imagePullPolicy: {{ $root.Values.image.pullPolicy }}
-          command: ["/app/opsseek-{{ if eq $component "api" }}app{{ else }}{{ $component }}{{ end }}"]
+          command: ["/app/opsseek-app"]
           securityContext:
             {{- include "opsseek.containerSecurityContext" $root | nindent 12 }}
           env:
+            - name: OPSK_SERVICE_ROLES
+              value: {{ (index $root.Values $component).roles | quote }}
+            - name: OPSK_LISTEN_PORT
+              value: "8080"
             {{- include "opsseek.commonEnv" $root | nindent 12 }}
           envFrom:
             - secretRef:
                 name: {{ $root.Values.existingSecret | required "existingSecret is required" }}
           resources:
             {{- toYaml (index $root.Values $component).resources | nindent 12 }}
-          {{- if eq $component "api" }}
+          volumeMounts:
+            - name: temporary
+              mountPath: /tmp
           ports:
             - name: http
               containerPort: 8080
@@ -60,7 +67,9 @@ spec:
           readinessProbe:
             httpGet: {path: {{ printf "%s/health/ready" (trimSuffix "/" $root.Values.basePath) }}, port: http}
             periodSeconds: 5
-          {{- end }}
+      volumes:
+        - name: temporary
+          emptyDir: {}
       {{- with $root.Values.nodeSelector }}
       nodeSelector: {{ toYaml . | nindent 8 }}
       {{- end }}
@@ -70,4 +79,5 @@ spec:
       {{- with $root.Values.tolerations }}
       tolerations: {{ toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}
 {{- end }}

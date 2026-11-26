@@ -2,8 +2,13 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"opsseek/backend/authorization"
 	"opsseek/backend/resource"
 )
@@ -18,7 +23,7 @@ func (fakeSnapshots) Save(_ context.Context, item Snapshot) (Snapshot, error) { 
 func (fakeSnapshots) List(context.Context, string, int) ([]Snapshot, error)   { return nil, nil }
 
 func TestServerRejectsMCPResourceOutsideResourceFilter(t *testing.T) {
-	service := NewService(fakeResources{item: resource.Resource{ID: "server", ScopeID: "scope", Kind: "MCPServer", Config: map[string]any{"transport": "streamable_http", "url": "https://example.com/mcp", "tool_allowlist": []string{"read"}}}}, fakeSnapshots{})
+	service := NewService(fakeResources{item: resource.Resource{ID: "server", ScopeID: "scope", Kind: "MCP", Config: map[string]any{"transport": "streamable_http", "url": "https://example.com/mcp", "tool_allowlist": []string{"read"}}}}, fakeSnapshots{})
 	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{ScopeIDs: []string{"other"}})
 	if _, _, err := service.server(ctx, "server"); err != authorization.ErrForbidden {
 		t.Fatalf("error=%v, want forbidden", err)
@@ -68,5 +73,85 @@ func TestConfigHonorsEnhancedSecurityURLPolicy(t *testing.T) {
 	}
 	if _, err := configFromWithSecurity(input, false); err != nil {
 		t.Fatalf("HTTP endpoint rejected with enhanced security disabled: %v", err)
+	}
+}
+
+func TestAgentHealthDiscoversAndCallsCanonicalHealthTool(t *testing.T) {
+	called := false
+	type healthInput struct {
+		URL      string `json:"url"`
+		Username string `json:"username"`
+	}
+	server := gomcp.NewServer(&gomcp.Implementation{Name: "test", Version: "1"}, nil)
+	gomcp.AddTool(server, &gomcp.Tool{Name: "nats_health", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}}, func(_ context.Context, _ *gomcp.CallToolRequest, input healthInput) (*gomcp.CallToolResult, map[string]any, error) {
+		called = true
+		if input.URL != "nats://example.test:4222" || input.Username != "opsseek" {
+			return nil, nil, errors.New("resource connection was not injected")
+		}
+		return nil, map[string]any{"status": "healthy"}, nil
+	})
+	handler := gomcp.NewStreamableHTTPHandler(func(*http.Request) *gomcp.Server { return server }, nil)
+	httpServer := httptest.NewServer(handler)
+	defer httpServer.Close()
+
+	mcpID := "mcp-1"
+	service := NewService(fakeResources{item: resource.Resource{ID: mcpID, ScopeID: "scope", Kind: "MCP", Config: map[string]any{
+		"transport": "streamable_http", "url": httpServer.URL, "tool_allowlist": []string{"nats_health"},
+	}}}, fakeSnapshots{})
+	if err := service.TestAgentHealth(context.Background(), resource.Resource{ID: "nats-1", ScopeID: "scope", Kind: "NATS", Subtype: "Agent", AgentRef: &mcpID, Config: map[string]any{"url": "nats://example.test:4222", "username": "opsseek"}}); err != nil {
+		t.Fatalf("TestAgentHealth() error = %v", err)
+	}
+	if !called {
+		t.Fatal("health tool was not called")
+	}
+}
+
+func TestDraftAgentHealthUsesSameTransientConnectionParameters(t *testing.T) {
+	type healthInput struct {
+		Host     string `json:"host"`
+		Database string `json:"database"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	server := gomcp.NewServer(&gomcp.Implementation{Name: "test", Version: "1"}, nil)
+	gomcp.AddTool(server, &gomcp.Tool{Name: "postgresql_health", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}}, func(_ context.Context, _ *gomcp.CallToolRequest, input healthInput) (*gomcp.CallToolResult, map[string]any, error) {
+		if input.Host != "db.example.test" || input.Database != "opsseek" || input.Username != "reader" || input.Password != "secret" {
+			return nil, nil, errors.New("draft connection was not injected")
+		}
+		return nil, map[string]any{"healthy": true}, nil
+	})
+	httpServer := httptest.NewServer(gomcp.NewStreamableHTTPHandler(func(*http.Request) *gomcp.Server { return server }, nil))
+	defer httpServer.Close()
+
+	mcpID := "mcp-1"
+	service := NewService(fakeResources{item: resource.Resource{ID: mcpID, ScopeID: "scope", Kind: "MCP", Config: map[string]any{
+		"transport": "streamable_http", "url": httpServer.URL, "tool_allowlist": []string{"postgresql_health"},
+	}}}, fakeSnapshots{})
+	_, err := service.TestDraftAgentHealth(context.Background(), DraftAgentHealthInput{
+		Kind:          "PostgreSQL",
+		MCPResourceID: mcpID,
+		Config:        map[string]any{"host": "db.example.test", "database": "opsseek", "timeout_seconds": 10},
+		Secret:        map[string]any{"username": "reader", "password": "secret"},
+	})
+	if err != nil {
+		t.Fatalf("TestDraftAgentHealth() error = %v", err)
+	}
+}
+
+func TestAgentHealthRejectsMCPHealthToolFailure(t *testing.T) {
+	server := gomcp.NewServer(&gomcp.Implementation{Name: "test", Version: "1"}, nil)
+	gomcp.AddTool(server, &gomcp.Tool{Name: "nats_health", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}}, func(context.Context, *gomcp.CallToolRequest, struct{}) (*gomcp.CallToolResult, map[string]any, error) {
+		return &gomcp.CallToolResult{IsError: true}, nil, nil
+	})
+	httpServer := httptest.NewServer(gomcp.NewStreamableHTTPHandler(func(*http.Request) *gomcp.Server { return server }, nil))
+	defer httpServer.Close()
+
+	mcpID := "mcp-1"
+	service := NewService(fakeResources{item: resource.Resource{ID: mcpID, ScopeID: "scope", Kind: "MCP", Config: map[string]any{
+		"transport": "streamable_http", "url": httpServer.URL, "tool_allowlist": []string{"nats_health"},
+	}}}, fakeSnapshots{})
+	err := service.TestAgentHealth(context.Background(), resource.Resource{ID: "nats-1", ScopeID: "scope", Kind: "NATS", Subtype: "Agent", AgentRef: &mcpID, Config: map[string]any{}})
+	if err == nil || !strings.Contains(err.Error(), "MCP tool reported failure") {
+		t.Fatalf("TestAgentHealth() error = %v, want MCP tool failure", err)
 	}
 }

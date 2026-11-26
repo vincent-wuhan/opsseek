@@ -1,0 +1,21 @@
+package diagnosis
+
+import "testing"
+
+func TestDefaultCapabilitySelectionResolvesAgain(t *testing.T) {
+	messages := []Message{{Role: "user", SkillID: "skill", SkillVersionID: "old", SkillVersionDefault: true, ExpertID: "expert", ExpertVersionID: "old-expert", ExpertVersionDefault: true}, {Role: "assistant"}, {Role: "user", Content: "继续"}}
+	if id, version := effectiveUserSkillSelection(messages); id != "skill" || version != "" {
+		t.Fatalf("default pinned stale version: %s %s", id, version)
+	}
+	if id, version, _, _ := effectiveExpertSelection(messages); id != "expert" || version != "" {
+		t.Fatalf("default expert pinned: %s %s", id, version)
+	}
+	messages[0].SkillVersionDefault = false
+	messages[0].ExpertVersionDefault = false
+	if _, version := effectiveUserSkillSelection(messages); version != "old" {
+		t.Fatal("explicit skill version lost")
+	}
+	if _, version, _, _ := effectiveExpertSelection(messages); version != "old-expert" {
+		t.Fatal("explicit expert version lost")
+	}
+}

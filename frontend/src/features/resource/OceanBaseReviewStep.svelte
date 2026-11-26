@@ -27,14 +27,14 @@
         : 'Direct · 直接连接'}</strong
     ><small
       >{accessMode === 'agent'
-        ? mcpServerName || '未选择 MCPServer'
+        ? mcpServerName || '未选择 MCP'
         : `${host || '未设置主机'} · ${mode === 'mysql' ? database || '未设置数据库' : serviceName || '自动探测端口'}`}</small
     >
   </div>
   <div>
     <span>凭据</span><strong
       >{accessMode === 'agent'
-        ? '由 MCPServer 管理'
+        ? '由 MCP 管理'
         : credentialConfigured
           ? '已配置'
           : '未配置'}</strong

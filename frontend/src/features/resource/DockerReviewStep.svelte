@@ -43,7 +43,7 @@
       <small>{host || '本机默认 Unix Socket'}</small>
     {:else}
       <small
-        >{mcpServerName || '未选择 MCPServer'}{connectionOverride
+        >{mcpServerName || '未选择 MCP'}{connectionOverride
           ? ' · 自定义 Docker 连接'
           : ''}</small
       >
@@ -56,7 +56,7 @@
         ? credentialConfigured
           ? 'TLS Base64 已加密保存'
           : '未配置 TLS 凭据'
-        : '由 MCPServer 管理'}</strong
+        : '由 MCP 管理'}</strong
     >
     {#if (accessMode === 'direct' || connectionOverride) && skipTLSVerify}<small
         class="warning">已启用跳过 TLS 校验</small

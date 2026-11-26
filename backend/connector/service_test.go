@@ -121,6 +121,16 @@ type memoryCheckStore struct {
 	err    error
 }
 
+type stubAgentHealthTester struct {
+	called resource.Resource
+	err    error
+}
+
+func (s *stubAgentHealthTester) TestAgentHealth(_ context.Context, item resource.Resource) error {
+	s.called = item
+	return s.err
+}
+
 func (s *memoryCheckStore) Save(_ context.Context, check Check) (Check, error) {
 	if s.err != nil {
 		return Check{}, s.err
@@ -170,6 +180,25 @@ func TestServiceConnectionTestPersistsSuccess(t *testing.T) {
 	latest, err := service.Latest(context.Background(), "resource-1")
 	if err != nil || latest.ID != check.ID {
 		t.Fatalf("Latest() = %#v, %v", latest, err)
+	}
+}
+
+func TestServiceConnectionTestUsesSharedAgentHealthTester(t *testing.T) {
+	checks := &memoryCheckStore{}
+	tester := &stubAgentHealthTester{}
+	item := resource.Resource{ID: "resource-1", Kind: "NATS", Subtype: "Agent", SchemaVersion: 1}
+	service := NewService(NewRegistry(), stubResourceReader{item: item}, checks, DefaultLimits())
+	service.SetAgentHealthTester(tester)
+
+	check, err := service.Test(context.Background(), "actor-1", item.ID)
+	if err != nil {
+		t.Fatalf("Test() error = %v", err)
+	}
+	if tester.called.ID != item.ID {
+		t.Fatalf("tested resource = %#v, want %#v", tester.called, item)
+	}
+	if check.Status != "succeeded" || check.Message != "连接测试通过" {
+		t.Fatalf("Test() check = %#v", check)
 	}
 }
 

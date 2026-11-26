@@ -14,11 +14,11 @@ import (
 
 type stubInspectionHTTPService struct{ createCalls int }
 
-func (s *stubInspectionHTTPService) CreatePolicy(_ context.Context, policy inspection.Policy, _ string) (inspection.Policy, error) {
+func (s *stubInspectionHTTPService) CreateTask(_ context.Context, task inspection.Task, _ string) (inspection.Task, error) {
 	s.createCalls++
-	return policy, nil
+	return task, nil
 }
-func (*stubInspectionHTTPService) ListPolicies(context.Context, string) ([]inspection.Policy, error) {
+func (*stubInspectionHTTPService) ListTasks(context.Context, string) ([]inspection.Task, error) {
 	return nil, nil
 }
 func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string, time.Time) (string, error) {
@@ -27,37 +27,25 @@ func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string
 func (*stubInspectionHTTPService) ListRuns(context.Context, string, int) ([]inspection.Run, error) {
 	return nil, nil
 }
-func (*stubInspectionHTTPService) ListFindings(context.Context, string, int) ([]inspection.Finding, error) {
-	return nil, nil
-}
-func (*stubInspectionHTTPService) CreateChannel(context.Context, inspection.NotificationChannel) (inspection.NotificationChannel, error) {
-	return inspection.NotificationChannel{}, nil
-}
 func (*stubInspectionHTTPService) ListChannels(context.Context, string) ([]inspection.NotificationChannel, error) {
 	return nil, nil
 }
-func (*stubInspectionHTTPService) SetPolicyStatus(context.Context, string, string, string) error {
+func (*stubInspectionHTTPService) SetTaskStatus(context.Context, string, string, string) error {
 	return nil
 }
 
 func TestInspectionRejectsExplicitSelectionWithoutUsePermission(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		body string
-	}{
-		{name: "skill", body: `{"scope_id":"scope-1","name":"health","cron":"0 * * * *","timezone":"UTC","skill_id":"skill-1"}`},
-		{name: "expert", body: `{"scope_id":"scope-1","name":"health","cron":"0 * * * *","timezone":"UTC","expert_id":"expert-1"}`},
-		{name: "expert group", body: `{"scope_id":"scope-1","name":"health","cron":"0 * * * *","timezone":"UTC","expert_group_id":"group-1"}`},
+	for _, test := range []struct{ name, body string }{
+		{"skill", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","timezone":"UTC","skill_id":"skill-1"}`},
+		{"expert", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","timezone":"UTC","expert_id":"expert-1"}`},
+		{"expert group", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","timezone":"UTC","expert_group_id":"group-1"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service := &stubInspectionHTTPService{}
 			handler := inspectionHandler{service: service, authorization: selectiveUseAuthorization{allowed: map[authorization.Permission]bool{}}}
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/inspection-policies", strings.NewReader(test.body))
-			request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser))
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/inspection-tasks", strings.NewReader(test.body)).WithContext(context.WithValue(context.Background(), authenticatedUserContextKey{}, testDiagnosisHTTPUser))
 			response := httptest.NewRecorder()
-
-			handler.createPolicy(response, request)
-
+			handler.createTask(response, request)
 			if response.Code != http.StatusForbidden || service.createCalls != 0 {
 				t.Fatalf("response=%d createCalls=%d body=%s", response.Code, service.createCalls, response.Body.String())
 			}

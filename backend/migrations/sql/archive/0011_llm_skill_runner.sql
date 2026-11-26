@@ -169,7 +169,7 @@ VALUES
 ('Skill', 2,
  '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"properties":{"summary":{"title":"用途说明","type":"string"},"owner":{"title":"维护者","type":"string"}}}'::jsonb,
  '诊断技能', '声明式、版本化并由受控 ADK Runner 执行的技能。', 'skill'),
-('MCPServer', 2,
+('MCP', 2,
  '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["transport"],"properties":{"transport":{"title":"传输方式","type":"string","enum":["stdio","streamable_http"]},"url":{"title":"服务 URL","type":"string"},"command":{"title":"启动命令","type":"string"}}}'::jsonb,
  'MCP 服务', '提供受控工具能力的 MCP 服务；运行时接入在 T14 实施。', 'mcp')
 ON CONFLICT (kind, version) DO NOTHING;

@@ -1865,7 +1865,7 @@ npm run test:e2e
 
 #### 5. 本阶段边界
 
-T10 不包含完整诊断会话、证据链、内置中间件 Skill、MCP 调用、自定义代码执行和定期巡检。MCPServer 仅登记 v2 Schema；MCP 运行时按 ADR-0011 在 T14 使用官方 `modelcontextprotocol/go-sdk` 实施。
+T10 不包含完整诊断会话、证据链、内置中间件 Skill、MCP 调用、自定义代码执行和定期巡检。MCP 仅登记 v2 Schema；MCP 运行时按 ADR-0011 在 T14 使用官方 `modelcontextprotocol/go-sdk` 实施。
 
 ---
 
@@ -2066,7 +2066,7 @@ T11 不实现写操作、MCP、自定义 Skill 代码或周期巡检。缺少默
 | 2 | `go test -count=1 ./mcp` | 通过。HTTPS/stdio/非法地址被拒绝；官方 SDK 内存传输完成初始化、`tools/list`、`tools/call`，外部恶意文本按原始数据返回。 |
 | 3 | `go test -count=1 ./operation ./sandbox ./httpapi` | 通过。覆盖 Scope/Resource Filter、操作目录、Medium/High 审批要求、参数哈希、审批重放、自批、过期、dry-run 计划和沙箱安全默认值。 |
 | 4 | `go test -count=1 -tags=integration ./migrations ./operation` | 通过。迁移链包含 0016/0017；隔离 schema 验证迁移应用、重复应用、回滚重放、并发互斥，以及五张 T14 核心表。 |
-| 5 | 检查迁移及资源 Schema | 通过。`MCPServer` v3 强制 `streamable_http`、HTTPS URL、非空精确工具白名单、超时和响应大小；操作请求、审批、执行和快照均有外键、状态约束和索引。 |
+| 5 | 检查迁移及资源 Schema | 通过。`MCP` v3 强制 `streamable_http`、HTTPS URL、非空精确工具白名单、超时和响应大小；操作请求、审批、执行和快照均有外键、状态约束和索引。 |
 | 6 | `make quality` | 通过。前端格式、`go vet`、Shell 静态检查、全部 Go 单元测试、前端测试、前端构建、嵌入式 WebUI 测试和五个 Go 制品构建均成功。 |
 | 7 | `make run-front-api` 后请求 `/opsseek/health/live` | 通过。返回 `200` 和 `status=alive`；页面从嵌入式制品提供。 |
 | 8 | 请求未认证的 `/opsseek/api/v1/operation-requests` | 通过。返回 `401`，没有绕过身份认证进入操作服务。 |

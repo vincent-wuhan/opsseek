@@ -4,8 +4,8 @@ import "testing"
 
 func TestListToolsIsFixedReadOnlyCatalog(t *testing.T) {
 	items := ListTools()
-	if len(items) != 22 {
-		t.Fatalf("tool count = %d, want 22", len(items))
+	if len(items) != 23 {
+		t.Fatalf("tool count = %d, want 23", len(items))
 	}
 	for _, item := range items {
 		if item.Name == "" || item.Description == "" {

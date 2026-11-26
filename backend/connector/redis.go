@@ -10,12 +10,23 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-type redisAdapter struct{ client *redis.Client }
+type redisAdapter struct {
+	client *redis.Client
+	kind   string
+}
 
 func newRedisAdapter(target Target, limits Limits) (Adapter, error) {
+	return newRedisCompatibleAdapter("Redis", target, limits)
+}
+
+func newTongRDSAdapter(target Target, limits Limits) (Adapter, error) {
+	return newRedisCompatibleAdapter("TongRDS", target, limits)
+}
+
+func newRedisCompatibleAdapter(kind string, target Target, limits Limits) (Adapter, error) {
 	host := configString(target.Resource.Config, "host")
 	if host == "" {
-		return nil, connectorError(CategoryConfiguration, "configure Redis", false, errors.New("host is required"))
+		return nil, connectorError(CategoryConfiguration, "configure "+kind, false, errors.New("host is required"))
 	}
 	secret := secretFields(target.Secret)
 	database := 0
@@ -24,10 +35,10 @@ func newRedisAdapter(target Target, limits Limits) (Adapter, error) {
 	}
 	timeout := resourceTimeout(target.Resource, limits.Timeout)
 	client := redis.NewClient(&redis.Options{Addr: net.JoinHostPort(host, strconv.Itoa(configPort(target.Resource.Config, 6379))), DB: database, Username: secret["username"], Password: secret["password"], DialTimeout: timeout, ReadTimeout: timeout, WriteTimeout: timeout})
-	return &redisAdapter{client: client}, nil
+	return &redisAdapter{client: client, kind: kind}, nil
 }
 
-func (a *redisAdapter) Kind() string               { return "Redis" }
+func (a *redisAdapter) Kind() string               { return a.kind }
 func (a *redisAdapter) Capabilities() []Capability { return []Capability{CapabilityRedisInspect} }
 func (a *redisAdapter) Test(ctx context.Context) error {
 	defer a.client.Close()

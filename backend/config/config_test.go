@@ -3,10 +3,44 @@ package config
 import (
 	"net/netip"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestServiceRoles(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want []string
+	}{
+		{"", []string{"server", "scheduler", "worker"}},
+		{"  ", []string{"server", "scheduler", "worker"}},
+		{"server", []string{"server"}},
+		{"worker, scheduler,worker", []string{"worker", "scheduler"}},
+		{"server,scheduler, worker", []string{"server", "scheduler", "worker"}},
+	} {
+		t.Setenv("OPSK_SERVICE_ROLES", tc.raw)
+		cfg, err := Load()
+		if err != nil || !reflect.DeepEqual(cfg.ServiceRoles, tc.want) {
+			t.Fatalf("%q: %v %v", tc.raw, cfg.ServiceRoles, err)
+		}
+		for _, role := range tc.want {
+			if !cfg.HasRole(role) {
+				t.Fatalf("missing %s", role)
+			}
+		}
+		if cfg.HasRole("api") {
+			t.Fatal("obsolete role accepted")
+		}
+	}
+	for _, raw := range []string{"api", "server,", "SERVER", ",", "worker,,scheduler", "server,unknown"} {
+		t.Setenv("OPSK_SERVICE_ROLES", raw)
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted invalid roles %q", raw)
+		}
+	}
+}
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("OPSK_BASE_PATH", "/test-ops")
@@ -34,7 +68,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.StorageS3Provider != "minio" {
 		t.Fatalf("Load() S3 provider = %q, want minio", cfg.StorageS3Provider)
 	}
-	if cfg.NotificationQueueBackend != "postgres" || cfg.NotificationQueuePollInterval != 5*time.Second {
+	if cfg.NotificationQueueBackend != "postgres" || cfg.NotificationQueuePollInterval != 5*time.Second || cfg.NATSPrefix != "opsseek" {
 		t.Fatalf("Load() notification queue config = %q, %s", cfg.NotificationQueueBackend, cfg.NotificationQueuePollInterval)
 	}
 	if !cfg.LogHealthIgnore {
@@ -137,6 +171,28 @@ func TestLoadRequiresRedisURLOnlyForRedisCache(t *testing.T) {
 	t.Setenv("OPSK_REDIS_URL", "")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil, want Redis URL validation")
+	}
+}
+
+func TestLoadRequiresNATSURLForNATSQueue(t *testing.T) {
+	t.Setenv("OPSK_MQ_BACKEND", "nats")
+	t.Setenv("OPSK_NATS_URL", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want NATS URL validation")
+	}
+	t.Setenv("OPSK_NATS_URL", "nats://localhost:4222")
+	cfg, err := Load()
+	if err != nil || cfg.NotificationQueueBackend != "nats" || cfg.NATSURL != "nats://localhost:4222" || cfg.NATSPrefix != "opsseek" {
+		t.Fatalf("Load() NATS config = %#v, err=%v", cfg, err)
+	}
+	t.Setenv("OPSK_NATS_PREFIX", "team-a")
+	cfg, err = Load()
+	if err != nil || cfg.NATSPrefix != "team-a" {
+		t.Fatalf("Load() NATS prefix = %#v, err=%v", cfg, err)
+	}
+	t.Setenv("OPSK_NATS_PREFIX", "team_a")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() accepted invalid NATS prefix")
 	}
 }
 

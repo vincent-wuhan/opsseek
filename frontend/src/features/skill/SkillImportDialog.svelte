@@ -15,6 +15,7 @@
   import TextArea from '../../components/TextArea.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
+  import SkillToolCatalog from './SkillToolCatalog.svelte';
 
   export let scopeId = '';
   export let scopes: ScopeChoice[] = [];
@@ -201,14 +202,19 @@
         error={fieldError}
         asLabel={false}
       >
-        {#if create}<TextArea
-            bind:value={source}
-            rows={14}
-            ariaLabel="SKILL.md 内容"
-            placeholder="包含 name、description 的 YAML frontmatter 和 Markdown 指令"
-            disabled={previewing}
-            on:input={() => (fieldError = '')}
-          />
+        {#if create}<div class="skill-create-layout">
+            <div>
+              <TextArea
+                bind:value={source}
+                rows={14}
+                ariaLabel="SKILL.md 内容"
+                placeholder="包含 name、description 的 YAML frontmatter 和 Markdown 指令"
+                disabled={previewing}
+                on:input={() => (fieldError = '')}
+              />
+            </div>
+            <SkillToolCatalog />
+          </div>
         {:else}<FileUpload
             bind:file
             accept=".md,.zip,.tar.gz,.tgz,.skill"

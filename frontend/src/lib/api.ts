@@ -376,6 +376,7 @@ export interface EngineCatalogItem {
 }
 
 export interface SkillCatalogItem {
+  reference_count?: number;
   id: string;
   scope_id: string;
   name: string;
@@ -383,10 +384,40 @@ export interface SkillCatalogItem {
   description: string;
   source: 'built-in' | 'imported' | 'user';
   default_version_id: string;
-  category: string;
   tags: string[];
   maintainer: string;
   status: string;
+}
+
+export interface SkillToolParameter {
+  type?: string;
+  format?: string;
+  description?: string;
+  enum?: unknown[];
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  minItems?: number;
+  maxItems?: number;
+}
+
+export interface SkillToolCatalogItem {
+  name: string;
+  short_description: string;
+  description: string;
+  input_schema: {
+    type?: string;
+    required?: string[];
+    properties?: Record<string, SkillToolParameter>;
+    anyOf?: Array<{ required?: string[] }>;
+  };
+  read_only: boolean;
+}
+
+export interface SkillToolCatalogGroup {
+  object: string;
+  tools: SkillToolCatalogItem[];
 }
 
 export interface ExpertCatalogItem {
@@ -494,10 +525,11 @@ export interface ExpertGroupVersion {
   published_at?: string;
 }
 
-export interface InspectionPolicy {
+export interface InspectionTask {
   id: string;
   scope_id: string;
   name: string;
+  description?: string;
   cron: string;
   timezone: string;
   status: string;
@@ -510,37 +542,30 @@ export interface InspectionPolicy {
   expert_group_version_id?: string;
   skill_id?: string;
   skill_version_id?: string;
+  notification_mode: 'none' | 'always' | 'by_instruction';
+  notification_channel_ids?: string[];
   timeout: number;
   timeout_seconds?: number;
   retries: number;
-  max_concurrent: number;
   max_tool_calls: number;
   max_tokens: number;
 }
 export interface InspectionRun {
   id: string;
-  policy_id: string;
+  task_id: string;
   scope_id: string;
   trigger: string;
   status: string;
   window_start: string;
   window_end: string;
-  score?: number;
-  deterministic_completed: boolean;
-  llm_status: string;
-  error_message: string;
-}
-export interface InspectionFinding {
-  id: string;
-  policy_id: string;
-  target_resource_id: string;
-  rule: string;
-  severity: string;
-  message: string;
-  status: string;
-  first_observed_at: string;
-  last_observed_at: string;
-  resolved_at?: string;
+  report_markdown?: string;
+  notification_decision?: 'send' | 'skip' | 'indeterminate';
+  notification_reason?: string;
+  tool_call_count?: number;
+  total_tokens?: number;
+  partial?: boolean;
+  error_code?: string;
+  error_message?: string;
 }
 export interface NotificationChannel {
   id: string;
@@ -570,85 +595,6 @@ export interface NotificationProvider {
   fields: NotificationProviderField[];
   max_payload_bytes: number;
   rate_limiting: boolean;
-}
-export interface NotificationTemplateVariable {
-  name: string;
-  type?: string;
-  required?: boolean;
-}
-export interface NotificationTemplateDraft {
-  format: 'text' | 'markdown' | 'json';
-  title_template: string;
-  body_template: string;
-  payload_template?: unknown;
-  variables: NotificationTemplateVariable[];
-}
-export interface NotificationTemplateVersion {
-  id: string;
-  template_id: string;
-  scope_id: string;
-  version: number;
-  draft: NotificationTemplateDraft;
-  content_hash: string;
-  status: string;
-  created_at: string;
-  published_at?: string;
-}
-export interface NotificationTemplate {
-  id: string;
-  scope_id: string;
-  name: string;
-  share_with_children: boolean;
-  inherited?: boolean;
-  versions: NotificationTemplateVersion[];
-}
-export interface NotificationRuleRoute {
-  channel_id: string;
-  template_version_id: string;
-}
-export interface NotificationRule {
-  id: string;
-  scope_id: string;
-  name: string;
-  status: string;
-  event_types: string[];
-  minimum_severity: string;
-  filters: { resource_ids?: string[]; finding_rules?: string[] };
-  cooldown: number;
-  aggregation: number;
-  max_batch_size: number;
-  silence: {
-    timezone?: string;
-    start?: string;
-    end?: string;
-    weekdays?: number[];
-  };
-  routes: NotificationRuleRoute[];
-  share_with_children: boolean;
-  inherited?: boolean;
-}
-export interface NotificationDeliveryAttempt {
-  attempt: number;
-  status: string;
-  response_status?: number;
-  error_code?: string;
-  error_message?: string;
-  started_at: string;
-  completed_at?: string;
-}
-export interface NotificationDelivery {
-  id: string;
-  scope_id: string;
-  event_type: string;
-  status: string;
-  channel_id: string;
-  rule_id: string;
-  attempt: number;
-  max_attempts: number;
-  available_at: string;
-  created_at: string;
-  payload: Record<string, unknown>;
-  attempts: NotificationDeliveryAttempt[];
 }
 export interface MCPSnapshot {
   id: string;
@@ -1416,6 +1362,44 @@ export const api = {
   }) => request<AIConnectionResult>('api/v1/providers/test-draft', json(body)),
   skillVersions: (skillId: string) =>
     request<SkillVersion[]>(`api/v1/skills/${skillId}/versions`),
+  skillToolCatalog: () =>
+    request<{ items: SkillToolCatalogGroup[] }>('api/v1/skill-tool-catalog'),
+  capabilityReferences: (
+    kind: 'skills' | 'experts' | 'expert-groups',
+    id: string,
+    versionId = ''
+  ) =>
+    request<{ kind: string; id: string; name: string }[]>(
+      `api/v1/${kind}/${id}/references?version_id=${encodeURIComponent(versionId)}`
+    ),
+  deleteCapability: (
+    kind: 'skills' | 'experts' | 'expert-groups',
+    id: string,
+    versionId = ''
+  ) =>
+    request<void>(
+      `api/v1/${kind}/${id}${versionId ? `/versions/${versionId}` : ''}`,
+      { method: 'DELETE' }
+    ),
+  updateExpertVersion: (
+    id: string,
+    versionId: string,
+    config: Record<string, unknown>
+  ) =>
+    request<ExpertVersion>(`api/v1/experts/${id}/versions/${versionId}`, {
+      ...json({ config }),
+      method: 'PUT'
+    }),
+  updateExpertGroupVersion: (
+    id: string,
+    versionId: string,
+    config: Record<string, unknown>,
+    members: ExpertGroupMember[]
+  ) =>
+    request<ExpertGroupVersion>(
+      `api/v1/expert-groups/${id}/versions/${versionId}`,
+      { ...json({ config, members }), method: 'PUT' }
+    ),
   skillVersion: (versionId: string) =>
     request<SkillVersion>(`api/v1/skill-versions/${versionId}`),
   skillFile: (versionId: string, path: string, signal?: AbortSignal) =>
@@ -1453,7 +1437,6 @@ export const api = {
     skillId: string,
     body: {
       identifier?: string;
-      category?: string;
       tags?: string[];
       status?: string;
     }
@@ -1469,7 +1452,7 @@ export const api = {
     ),
   createSkillVersion: (skillId: string, body: Record<string, unknown>) =>
     request<SkillVersion>(`api/v1/skills/${skillId}/versions`, json(body)),
-  updateSkillDraftVersion: (
+  updateSkillVersion: (
     skillId: string,
     versionId: string,
     body: Record<string, unknown>
@@ -1737,9 +1720,14 @@ export const api = {
     appURL(
       `api/v1/diagnosis-sessions/${sessionId}/events?after=${encodeURIComponent(String(after))}`
     ),
-  inspectionPolicies: (scopeId: string) =>
-    request<InspectionPolicy[]>(
-      `api/v1/inspection-policies?scope_id=${encodeURIComponent(scopeId)}`
+  inspectionTasks: (scopeId: string) =>
+    request<InspectionTask[]>(
+      `api/v1/inspection-tasks?scope_id=${encodeURIComponent(scopeId)}`
+    ),
+  deleteInspectionTask: (id: string, scopeId: string) =>
+    request<void>(
+      `api/v1/inspection-tasks/${id}?scope_id=${encodeURIComponent(scopeId)}`,
+      { method: 'DELETE' }
     ),
   inspectionApplications: (scopeId: string) =>
     request<Application[]>(
@@ -1749,22 +1737,14 @@ export const api = {
     request<InspectionRun[]>(
       `api/v1/inspection-runs?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  inspectionFindings: (scopeId: string) =>
-    request<InspectionFinding[]>(
-      `api/v1/inspection-findings?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  startInspectionRun: (policyId: string, scopeId: string) =>
+  startInspectionRun: (taskId: string, scopeId: string) =>
     request<{ run_id: string }>(
-      `api/v1/inspection-policies/${policyId}/runs?scope_id=${encodeURIComponent(scopeId)}`,
+      `api/v1/inspection-tasks/${taskId}/runs?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST' }
     ),
-  setInspectionPolicyStatus: (
-    policyId: string,
-    scopeId: string,
-    status: string
-  ) =>
+  setInspectionTaskStatus: (taskId: string, scopeId: string, status: string) =>
     request<void>(
-      `api/v1/inspection-policies/${policyId}/status`,
+      `api/v1/inspection-tasks/${taskId}/status`,
       patch({ scope_id: scopeId, status })
     ),
   notificationChannels: (scopeId: string) =>
@@ -1795,110 +1775,30 @@ export const api = {
       `api/v1/notification-channels/${encodeURIComponent(id)}/test?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST' }
     ),
-  notificationTemplates: (scopeId: string) =>
-    request<NotificationTemplate[]>(
-      `api/v1/notification-templates?scope_id=${encodeURIComponent(scopeId)}`
+  createInspectionTask: (body: Record<string, unknown>) =>
+    request<InspectionTask>('api/v1/inspection-tasks', json(body)),
+  updateInspectionTask: (id: string, body: Record<string, unknown>) =>
+    request<InspectionTask>(
+      `api/v1/inspection-tasks/${encodeURIComponent(id)}`,
+      { ...json(body), method: 'PUT' }
     ),
-  createNotificationTemplate: (body: Record<string, unknown>) =>
-    request<NotificationTemplate>('api/v1/notification-templates', json(body)),
-  createNotificationTemplateVersion: (
-    templateId: string,
-    body: Record<string, unknown>
-  ) =>
-    request<NotificationTemplateVersion>(
-      `api/v1/notification-templates/${encodeURIComponent(templateId)}/versions`,
-      json(body)
-    ),
-  previewNotificationTemplate: (
-    templateId: string,
-    versionId: string,
-    body: Record<string, unknown>
-  ) =>
-    request<{ title?: string; body?: string; payload?: unknown }>(
-      `api/v1/notification-templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(versionId)}/preview`,
-      json(body)
-    ),
-  publishNotificationTemplate: (
-    templateId: string,
-    versionId: string,
-    scopeId: string
-  ) =>
-    request<NotificationTemplateVersion>(
-      `api/v1/notification-templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(versionId)}/publish`,
-      json({ scope_id: scopeId })
-    ),
-  deleteNotificationTemplate: (templateId: string, scopeId: string) =>
-    request<void>(
-      `api/v1/notification-templates/${encodeURIComponent(templateId)}?scope_id=${encodeURIComponent(scopeId)}`,
-      { method: 'DELETE' }
-    ),
-  setNotificationTemplateSharing: (
-    templateId: string,
-    scopeId: string,
-    shareWithChildren: boolean
-  ) =>
-    request<void>(
-      `api/v1/notification-templates/${encodeURIComponent(templateId)}/sharing`,
-      patch({ scope_id: scopeId, share_with_children: shareWithChildren })
-    ),
-  notificationRules: (scopeId: string) =>
-    request<NotificationRule[]>(
-      `api/v1/notification-rules?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  createNotificationRule: (body: Record<string, unknown>) =>
-    request<NotificationRule>('api/v1/notification-rules', json(body)),
-  updateNotificationRule: (id: string, body: Record<string, unknown>) =>
-    request<NotificationRule>(
-      `api/v1/notification-rules/${encodeURIComponent(id)}`,
-      patch(body)
-    ),
-  deleteNotificationRule: (id: string, scopeId: string) =>
-    request<void>(
-      `api/v1/notification-rules/${encodeURIComponent(id)}?scope_id=${encodeURIComponent(scopeId)}`,
-      { method: 'DELETE' }
-    ),
-  testNotificationRule: (id: string, scopeId: string) =>
-    request<{ routes_tested: number }>(
-      `api/v1/notification-rules/${encodeURIComponent(id)}/test?scope_id=${encodeURIComponent(scopeId)}`,
-      { method: 'POST' }
-    ),
-  notificationDeliveries: (
-    scopeId: string,
-    options: { status?: string; eventType?: string; limit?: number } = {}
-  ) => {
-    const query = new URLSearchParams({
-      scope_id: scopeId,
-      ...(options.status ? { status: options.status } : {}),
-      ...(options.eventType ? { event_type: options.eventType } : {}),
-      limit: String(options.limit ?? 50)
-    });
-    return request<NotificationDelivery[]>(
-      `api/v1/notification-deliveries?${query.toString()}`
-    );
-  },
-  retryNotificationDelivery: (id: string, scopeId: string) =>
-    request<void>(
-      `api/v1/notification-deliveries/${encodeURIComponent(id)}/retry`,
-      json({ scope_id: scopeId })
-    ),
-  inspectionPolicyNotificationRules: (policyId: string, scopeId: string) =>
-    request<{ rule_ids: string[] }>(
-      `api/v1/inspection-policies/${encodeURIComponent(policyId)}/notification-rules?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  setInspectionPolicyNotificationRules: (
-    policyId: string,
-    body: { scope_id: string; rule_ids: string[] }
-  ) =>
-    request<{ rule_ids: string[] }>(
-      `api/v1/inspection-policies/${encodeURIComponent(policyId)}/notification-rules`,
-      { method: 'PUT', body: JSON.stringify(body) }
-    ),
-  createInspectionPolicy: (body: Record<string, unknown>) =>
-    request<InspectionPolicy>('api/v1/inspection-policies', json(body)),
+  debugInspectionTask: (body: Record<string, unknown>) =>
+    request<{ run_id: string }>('api/v1/inspection-tasks/debug', json(body)),
   discoverMCP: (resourceId: string) =>
     request<MCPSnapshot>(`api/v1/mcp-servers/${resourceId}/discover`, {
       method: 'POST'
     }),
+  testDraftAgentResourceHealth: (body: {
+    kind: string;
+    mcp_resource_id: string;
+    resource_id?: string;
+    config?: Record<string, unknown>;
+    credential?: Record<string, unknown>;
+  }) =>
+    request<{ status: string; message: string; latency_ms: number }>(
+      'api/v1/mcp-servers/agent-health-tests',
+      json(body)
+    ),
   mcpSnapshots: (resourceId: string) =>
     request<MCPSnapshot[]>(
       `api/v1/mcp-servers/${resourceId}/snapshots?limit=20`
@@ -1938,6 +1838,18 @@ export const api = {
   }) =>
     request<{ status: string; message: string; latency_ms: number }>(
       'api/v1/redis/connection-tests',
+      json(body)
+    ),
+  testDraftTongRDS: (body: {
+    host: string;
+    port: number;
+    database: number;
+    username: string;
+    password: string;
+    timeout_seconds?: number;
+  }) =>
+    request<{ status: string; message: string; latency_ms: number }>(
+      'api/v1/tongrds/connection-tests',
       json(body)
     ),
   testDraftNacos: (body: {
@@ -2003,6 +1915,19 @@ export const api = {
   }) =>
     request<{ status: string; message: string; latency_ms: number }>(
       'api/v1/rabbitmq/connection-tests',
+      json(body)
+    ),
+  testDraftNATS: (body: {
+    url: string;
+    monitoring_url?: string;
+    username?: string;
+    password?: string;
+    token?: string;
+    timeout_seconds?: number;
+    tls_insecure?: boolean;
+  }) =>
+    request<{ status: string; message: string; latency_ms: number }>(
+      'api/v1/nats/connection-tests',
       json(body)
     ),
   testDraftMinIO: (body: {

@@ -128,7 +128,21 @@ describe('resource workflow helpers', () => {
         namespace: 'k8s.io',
         connectionOverride: false
       })
-    ).toEqual({ daemon_type: 'containerd', namespace: 'k8s.io' });
+    ).toEqual({});
+    expect(
+      dockerConfigForSave({
+        ...direct,
+        accessMode: 'agent',
+        daemonType: 'containerd',
+        namespace: 'k8s.io',
+        connectionOverride: true
+      })
+    ).toEqual({
+      daemon_type: 'containerd',
+      namespace: 'k8s.io',
+      host: 'tcp://docker.example.com:2376',
+      timeout: 10
+    });
     expect(
       dockerCredentialForSave({
         ...direct,
@@ -195,6 +209,11 @@ describe('resource workflow helpers', () => {
     expect(resourceAddStepDescription(2, 'Repository', 'Bundle')).toContain(
       '上传 Git Bundle'
     );
+  });
+
+  it('uses the Redis-compatible workflow for TongRDS', () => {
+    expect(resourceAddStepTitle(2, 'TongRDS')).toBe('TongRDS 配置');
+    expect(resourceAddStepDescription(3, 'TongRDS')).toContain('TongRDS');
   });
 
   it('separates Kubernetes API connection modes and stores kubeconfig as Base64', () => {
