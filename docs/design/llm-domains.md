@@ -50,7 +50,7 @@ Engine 内置能力词条使用中文 Agent 能力术语：智能体循环、上
 
 后续如果需要多引擎，建议保持上层 `engine.Engine` 契约不变，增加 Engine Adapter/Factory：每个实际框架实现统一的 `Runner` 和 `StreamingRunner`，由 Engine 配置选择 `adk`、`eino`、`ingenimax` 或其他适配器；工具策略、Scope 权限、上下文解析、预算、审计和事件格式仍由 OpsSeek 外层控制，避免被某个框架重新接管。四个候选框架、整体迁移与双引擎共存的详细评估见 [Engine 多 Agent Runtime 候选方案](ai-engine.md#19-多-agent-runtime-候选方案)。
 
-该多引擎方案已经完成设计确认，但当前暂缓实施：不新增 Runtime Adapter，不引入候选框架依赖，不修改执行数据库结构，也不改变现有 ADK 执行链路。启动实施时应先完成契约冻结和 ADK Adapter 化，再进行 Ingenimax 验证。
+该多引擎方案已经完成设计确认，实施规划由 [I0010 统一运行时协议与双引擎验证](../iterations/I0010-runtime-protocol/iteration.md) 跟踪。当前仍未新增 Runtime Adapter、候选框架依赖或执行数据库结构；I0010 必须先完成质量基线和必要性判断，再冻结契约、进行 ADK Adapter 化，并以 Ingenimax 实验性验证决定是否继续。
 
 ## Go 生态候选
 
