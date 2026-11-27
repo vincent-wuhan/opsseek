@@ -37,6 +37,7 @@ import (
 	"opsseek/backend/secret"
 	"opsseek/backend/skill"
 	skillbuiltin "opsseek/backend/skill/builtin"
+	repositorytool "opsseek/backend/tool/repository"
 	"opsseek/backend/version"
 	"opsseek/backend/webui"
 )
@@ -188,7 +189,8 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	if cfg.StorageBackend == "s3" {
 		logger.Warn("S3-compatible object storage backend configured", "kind", "object-storage", "provider", cfg.StorageS3Provider)
 	}
-	repositoryService := repositorysvc.NewServiceWithStorage(repositorysvc.StorageConfig{Backend: cfg.StorageBackend, Root: cfg.RepositoryLocalRoot, Endpoint: cfg.StorageS3Endpoint, Bucket: cfg.StorageS3Bucket, Prefix: cfg.StorageS3Prefix, AccessKey: cfg.StorageS3AccessKey, SecretKey: cfg.StorageS3SecretKey, UseSSL: cfg.StorageS3UseSSL, Postgres: pool}, cfg.RepositoryMaxBundleBytes, resourceService)
+	repositoryCache := repositorytool.NewBundleCache(cfg.RepositoryCacheRoot, cfg.RepositoryCacheMaxBytes)
+	repositoryService := repositorysvc.NewServiceWithStorage(repositorysvc.StorageConfig{Backend: cfg.StorageBackend, Root: cfg.RepositoryLocalRoot, Endpoint: cfg.StorageS3Endpoint, Bucket: cfg.StorageS3Bucket, Prefix: cfg.StorageS3Prefix, AccessKey: cfg.StorageS3AccessKey, SecretKey: cfg.StorageS3SecretKey, UseSSL: cfg.StorageS3UseSSL, Postgres: pool, Cache: repositoryCache, Timeout: cfg.RepositoryTimeout}, cfg.RepositoryMaxBundleBytes, resourceService)
 	connectorLimits := connector.DefaultLimits()
 	connectorLimits.Timeout = cfg.ConnectorTimeout
 	connectorLimits.MaxConcurrent = cfg.ConnectorMaxConcurrency
@@ -199,7 +201,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	}
 	connectorService := connector.NewService(connectorRegistry, resourceService, connector.NewStore(pool), connectorLimits)
 	connectorService.SetPostgresPool(pool)
-	connectorService.SetRepositoryStorage(connector.RepositoryStorageConfig{Backend: cfg.StorageBackend, Root: cfg.RepositoryLocalRoot, Endpoint: cfg.StorageS3Endpoint, Bucket: cfg.StorageS3Bucket, Prefix: cfg.StorageS3Prefix, AccessKey: cfg.StorageS3AccessKey, SecretKey: cfg.StorageS3SecretKey, UseSSL: cfg.StorageS3UseSSL})
+	connectorService.SetRepositoryStorage(connector.RepositoryStorageConfig{Backend: cfg.StorageBackend, Root: cfg.RepositoryLocalRoot, Endpoint: cfg.StorageS3Endpoint, Bucket: cfg.StorageS3Bucket, Prefix: cfg.StorageS3Prefix, AccessKey: cfg.StorageS3AccessKey, SecretKey: cfg.StorageS3SecretKey, UseSSL: cfg.StorageS3UseSSL, Cache: repositoryCache, Timeout: cfg.RepositoryTimeout})
 	applicationService.SetBindingValidator(connectorService)
 	applicationService.SetListenerResolver(connectorService)
 	llmService := llm.NewService(llm.NewStore(pool), llm.NewProviderStore(pool, credentialEncryptor))
@@ -261,7 +263,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	if cfg.HasRole("worker") {
 		host, _ := os.Hostname()
 		owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())
-		worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration)
+		worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration)
 		notifier := inspection.NewNotificationWorker(inspectionStore, credentialEncryptor, inspection.NotifySender{}, owner+":notification", cfg.InspectionLeaseDuration)
 		if natsDispatcher == nil {
 			loops.start(ctx, "inspection", cfg.InspectionWorkerPollInterval, time.Hour+30*time.Second, true, worker.RunOnce)

@@ -37,17 +37,20 @@ func normalizeTask(input Task) (Task, error) {
 		return Task{}, invalid("task status must be draft, active or disabled")
 	}
 	input.TargetResourceIDs = distinctIDs(input.TargetResourceIDs)
-	if input.TargetLabels == nil {
-		input.TargetLabels = map[string]string{}
+	input.TargetScopeIDs = distinctIDs(input.TargetScopeIDs)
+	var err error
+	if input.TargetLabels, err = normalizeLabels(input.TargetLabels); err != nil {
+		return Task{}, err
+	}
+	if input.Labels, err = normalizeLabels(input.Labels); err != nil {
+		return Task{}, err
 	}
 	input.TargetApplicationIDs = distinctIDs(input.TargetApplicationIDs)
-	if input.Status != TaskDraft && len(input.TargetResourceIDs) == 0 && len(input.TargetApplicationIDs) == 0 && len(input.TargetLabels) == 0 {
-		return Task{}, invalid("task requires resource, application or label targets")
+	if input.Status != TaskDraft && len(input.TargetScopeIDs) == 0 && len(input.TargetResourceIDs) == 0 && len(input.TargetApplicationIDs) == 0 && len(input.TargetLabels) == 0 {
+		return Task{}, invalid("task requires team, project, resource, application or label targets")
 	}
 	input.Description = strings.TrimSpace(input.Description)
 	input.SkillID = strings.TrimSpace(input.SkillID)
-	input.NotificationMode = strings.TrimSpace(input.NotificationMode)
-	input.NotificationChannelIDs = distinctIDs(input.NotificationChannelIDs)
 	if len([]rune(input.Description)) > 20000 {
 		return Task{}, invalid("task description must not exceed 20000 characters")
 	}
@@ -61,14 +64,146 @@ func normalizeTask(input Task) (Task, error) {
 	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1 || input.MaxTokens > 200000 {
 		return Task{}, invalid("task retries or budget is out of range")
 	}
-	if input.NotificationMode == "" {
-		input.NotificationMode = NotifyNone
+	return input, nil
+}
+
+func normalizeLabels(values map[string]string) (map[string]string, error) {
+	if len(values) == 0 {
+		return map[string]string{}, nil
 	}
-	if input.NotificationMode != NotifyNone && input.NotificationMode != NotifyAlways && input.NotificationMode != NotifyByInstruction {
-		return Task{}, invalid("task notification mode is invalid")
+	if len(values) > 64 {
+		return nil, invalid("labels must not exceed 64 entries")
 	}
-	if input.Status != TaskDraft && input.NotificationMode != NotifyNone && len(input.NotificationChannelIDs) == 0 {
-		return Task{}, invalid("notifying tasks require at least one channel")
+	normalized := make(map[string]string, len(values))
+	for key, value := range values {
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if key == "" || value == "" || len([]rune(key)) > 120 || len([]rune(value)) > 500 {
+			return nil, invalid("label keys and values must be non-empty and within length limits")
+		}
+		normalized[key] = value
+	}
+	return normalized, nil
+}
+
+func normalizeNotificationRule(input NotificationRule) (NotificationRule, error) {
+	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
+	input.Status, input.ConditionMatch = strings.TrimSpace(input.Status), strings.TrimSpace(input.ConditionMatch)
+	input.ActiveStart, input.ActiveEnd, input.Timezone = strings.TrimSpace(input.ActiveStart), strings.TrimSpace(input.ActiveEnd), strings.TrimSpace(input.Timezone)
+	input.SubjectTemplate, input.BodyTemplate = strings.TrimSpace(input.SubjectTemplate), strings.TrimSpace(input.BodyTemplate)
+	if input.ScopeID == "" || input.Name == "" || len([]rune(input.Name)) > 120 {
+		return NotificationRule{}, invalid("rule scope_id and name are required; name must not exceed 120 characters")
+	}
+	if input.Status == "" {
+		input.Status = "active"
+	}
+	if input.Status != "active" && input.Status != "disabled" {
+		return NotificationRule{}, invalid("rule status is invalid")
+	}
+	if input.ConditionMatch == "" {
+		input.ConditionMatch = "all"
+	}
+	if input.ConditionMatch != "all" && input.ConditionMatch != "any" {
+		return NotificationRule{}, invalid("rule condition_match is invalid")
+	}
+	if (input.ActiveStart == "") != (input.ActiveEnd == "") {
+		return NotificationRule{}, invalid("rule active_start and active_end must be set together")
+	}
+	if input.ActiveStart != "" {
+		if _, err := time.Parse("15:04", input.ActiveStart); err != nil {
+			return NotificationRule{}, invalid("rule active_start is invalid")
+		}
+		if _, err := time.Parse("15:04", input.ActiveEnd); err != nil {
+			return NotificationRule{}, invalid("rule active_end is invalid")
+		}
+		if input.ActiveStart == input.ActiveEnd {
+			return NotificationRule{}, invalid("rule active_start and active_end must differ")
+		}
+		if input.Timezone == "" {
+			input.Timezone = "UTC"
+		}
+		if _, err := time.LoadLocation(input.Timezone); err != nil {
+			return NotificationRule{}, invalid("rule timezone is invalid")
+		}
+	} else {
+		input.Timezone = ""
+	}
+	if len(input.Conditions) > 16 {
+		return NotificationRule{}, invalid("rule must not exceed 16 conditions")
+	}
+	for i := range input.Conditions {
+		condition, err := normalizeRuleCondition(input.Conditions[i])
+		if err != nil {
+			return NotificationRule{}, err
+		}
+		input.Conditions[i] = condition
+	}
+	input.ChannelIDs = distinctIDs(input.ChannelIDs)
+	if len(input.ChannelIDs) == 0 {
+		return NotificationRule{}, invalid("rule requires at least one notification channel")
+	}
+	if input.Priority < -1000 || input.Priority > 1000 {
+		return NotificationRule{}, invalid("rule priority must be between -1000 and 1000")
+	}
+	if input.SubjectTemplate == "" {
+		input.SubjectTemplate = "OpsSeek 巡检 · {{ .Task.Name }} · {{ .Result.LevelLabel }}"
+	}
+	if input.BodyTemplate == "" {
+		input.BodyTemplate = "# {{ .Task.Name }}\n\n结果级别：{{ .Result.LevelLabel }}\n\n{{ .Result.Reason }}\n\n{{ .Result.Content }}"
+	}
+	if len([]rune(input.SubjectTemplate)) > 500 || len([]rune(input.BodyTemplate)) > 20000 {
+		return NotificationRule{}, invalid("rule template exceeds length limit")
+	}
+	if err := validateNotificationTemplate("subject", input.SubjectTemplate); err != nil {
+		return NotificationRule{}, invalid("rule subject_template is invalid")
+	}
+	if err := validateNotificationTemplate("body", input.BodyTemplate); err != nil {
+		return NotificationRule{}, invalid("rule body_template is invalid")
 	}
 	return input, nil
+}
+
+func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
+	input.Field, input.LabelKey, input.Operator, input.ValueMatch = strings.TrimSpace(input.Field), strings.TrimSpace(input.LabelKey), strings.TrimSpace(input.Operator), strings.TrimSpace(input.ValueMatch)
+	if input.Field != "scope_type" && input.Field != "result_level" && input.Field != "task_label" {
+		return RuleCondition{}, invalid("rule condition field is invalid")
+	}
+	if input.Field == "task_label" && (input.LabelKey == "" || len([]rune(input.LabelKey)) > 120) {
+		return RuleCondition{}, invalid("task_label conditions require a label key")
+	}
+	if input.Field != "task_label" {
+		input.LabelKey = ""
+	}
+	if input.Operator != "equals" && input.Operator != "not_equals" && input.Operator != "contains" && input.Operator != "not_contains" && input.Operator != "prefix" && input.Operator != "suffix" {
+		return RuleCondition{}, invalid("rule condition operator is invalid")
+	}
+	input.Values = distinctIDs(input.Values)
+	if len(input.Values) == 0 || len(input.Values) > 32 {
+		return RuleCondition{}, invalid("rule condition requires 1 to 32 values")
+	}
+	for _, value := range input.Values {
+		if len([]rune(value)) > 500 {
+			return RuleCondition{}, invalid("rule condition value exceeds length limit")
+		}
+		if input.Field == "scope_type" && value != "platform" && value != "team" && value != "project" {
+			return RuleCondition{}, invalid("scope_type condition value is invalid")
+		}
+		if input.Field == "result_level" && !validResultLevel(value) {
+			return RuleCondition{}, invalid("result_level condition value is invalid")
+		}
+	}
+	if input.ValueMatch == "" {
+		if input.Operator == "not_equals" || input.Operator == "not_contains" {
+			input.ValueMatch = "all"
+		} else {
+			input.ValueMatch = "any"
+		}
+	}
+	if input.ValueMatch != "all" && input.ValueMatch != "any" {
+		return RuleCondition{}, invalid("rule condition value_match is invalid")
+	}
+	return input, nil
+}
+
+func validResultLevel(value string) bool {
+	return value == ResultNormal || value == ResultReminder || value == ResultWarning || value == ResultCritical
 }

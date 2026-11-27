@@ -221,7 +221,7 @@ func requestBodyLimit(maxBytes, repositoryBundleMaxBytes int64) func(http.Handle
 		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			if request.Body != nil {
 				limit := maxBytes
-				if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/bundle") {
+				if request.Method == http.MethodPost && (strings.HasSuffix(request.URL.Path, "/bundle") || strings.HasSuffix(request.URL.Path, "/repository/bundles")) {
 					limit = bundleMaxBytes
 				}
 				if request.Method == http.MethodPost && (strings.HasSuffix(request.URL.Path, "/skills/import") || strings.HasSuffix(request.URL.Path, "/skills/import/preview")) {

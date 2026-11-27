@@ -45,24 +45,6 @@ func TestCancelledNotificationStillFinishesLease(t *testing.T) {
 	}
 }
 
-func TestShouldNotifyOnlyUsesTaskModeAndDecision(t *testing.T) {
-	tests := []struct {
-		mode, decision string
-		want           bool
-	}{
-		{NotifyNone, "send", false},
-		{NotifyAlways, "skip", false},
-		{NotifyByInstruction, "send", true},
-		{NotifyByInstruction, "skip", false},
-		{NotifyByInstruction, "indeterminate", false},
-	}
-	for _, test := range tests {
-		if got := shouldNotify(Task{NotificationMode: test.mode}, test.decision); got != test.want {
-			t.Errorf("shouldNotify(%q, %q) = %t, want %t", test.mode, test.decision, got, test.want)
-		}
-	}
-}
-
 func TestNotificationMessagePreservesReport(t *testing.T) {
 	message := notificationMessage(Run{Status: RunFailed, NotificationReason: "任务说明要求通知", ReportMarkdown: "## 已获得证据\n查询超时"}, Task{Name: "数据库状态"})
 	for _, expected := range []string{"# 数据库状态", "执行状态：failed", "任务说明要求通知", "## 已获得证据"} {

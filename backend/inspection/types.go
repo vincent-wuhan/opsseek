@@ -1,9 +1,11 @@
 // Package inspection owns scheduled, read-only AI inspection tasks.
 package inspection
 
-import "time"
+import (
+	"time"
 
-import "opsseek/backend/notification"
+	"opsseek/backend/notification"
+)
 
 const (
 	TaskDraft    = "draft"
@@ -16,59 +18,62 @@ const (
 	RunFailed    = "failed"
 	RunCancelled = "cancelled"
 
-	NotifyNone          = "none"
-	NotifyAlways        = "always"
-	NotifyByInstruction = "by_instruction"
+	ResultNormal   = "normal"
+	ResultReminder = "reminder"
+	ResultWarning  = "warning"
+	ResultCritical = "critical"
 )
 
 // Task defines a scheduled AI inspection. Description is optional, but when
 // present it is the highest-priority business instruction for the execution.
 type Task struct {
-	ID                     string            `json:"id"`
-	ScopeID                string            `json:"scope_id"`
-	Name                   string            `json:"name"`
-	Description            string            `json:"description,omitempty"`
-	Cron                   string            `json:"cron"`
-	Timezone               string            `json:"timezone"`
-	Status                 string            `json:"status"`
-	TargetResourceIDs      []string          `json:"target_resource_ids"`
-	TargetApplicationIDs   []string          `json:"target_application_ids"`
-	TargetLabels           map[string]string `json:"target_labels"`
-	ExpertID               string            `json:"expert_id,omitempty"`
-	ExpertVersionID        string            `json:"expert_version_id,omitempty"`
-	ExpertGroupID          string            `json:"expert_group_id,omitempty"`
-	ExpertGroupVersionID   string            `json:"expert_group_version_id,omitempty"`
-	SkillID                string            `json:"skill_id,omitempty"`
-	SkillVersionID         string            `json:"skill_version_id,omitempty"`
-	NotificationMode       string            `json:"notification_mode"`
-	NotificationChannelIDs []string          `json:"notification_channel_ids,omitempty"`
-	Timeout                time.Duration     `json:"timeout"`
-	TimeoutSeconds         int               `json:"timeout_seconds"`
-	Retries                int               `json:"retries"`
-	MaxToolCalls           int               `json:"max_tool_calls"`
-	MaxTokens              int64             `json:"max_tokens"`
-	CreatedBy              string            `json:"created_by,omitempty"`
+	ID                   string            `json:"id"`
+	ScopeID              string            `json:"scope_id"`
+	Name                 string            `json:"name"`
+	Description          string            `json:"description,omitempty"`
+	Cron                 string            `json:"cron"`
+	Timezone             string            `json:"timezone"`
+	Status               string            `json:"status"`
+	TargetScopeIDs       []string          `json:"target_scope_ids"`
+	TargetResourceIDs    []string          `json:"target_resource_ids"`
+	TargetApplicationIDs []string          `json:"target_application_ids"`
+	TargetLabels         map[string]string `json:"target_labels"`
+	Labels               map[string]string `json:"labels"`
+	ExpertID             string            `json:"expert_id,omitempty"`
+	ExpertVersionID      string            `json:"expert_version_id,omitempty"`
+	ExpertGroupID        string            `json:"expert_group_id,omitempty"`
+	ExpertGroupVersionID string            `json:"expert_group_version_id,omitempty"`
+	SkillID              string            `json:"skill_id,omitempty"`
+	SkillVersionID       string            `json:"skill_version_id,omitempty"`
+	Timeout              time.Duration     `json:"timeout"`
+	TimeoutSeconds       int               `json:"timeout_seconds"`
+	Retries              int               `json:"retries"`
+	MaxToolCalls         int               `json:"max_tool_calls"`
+	MaxTokens            int64             `json:"max_tokens"`
+	CreatedBy            string            `json:"created_by,omitempty"`
 }
 
 type Run struct {
-	Attempt              int        `json:"-"`
-	ID                   string     `json:"id"`
-	TaskID               string     `json:"task_id"`
-	ScopeID              string     `json:"scope_id"`
-	Trigger              string     `json:"trigger"`
-	Status               string     `json:"status"`
-	WindowStart          time.Time  `json:"window_start"`
-	WindowEnd            time.Time  `json:"window_end"`
-	ReportMarkdown       string     `json:"report_markdown,omitempty"`
-	NotificationDecision string     `json:"notification_decision,omitempty"`
-	NotificationReason   string     `json:"notification_reason,omitempty"`
-	ToolCallCount        int        `json:"tool_call_count,omitempty"`
-	TotalTokens          int64      `json:"total_tokens,omitempty"`
-	Partial              bool       `json:"partial,omitempty"`
-	ErrorCode            string     `json:"error_code,omitempty"`
-	ErrorMessage         string     `json:"error_message,omitempty"`
-	StartedAt            *time.Time `json:"started_at,omitempty"`
-	CompletedAt          *time.Time `json:"completed_at,omitempty"`
+	Attempt               int        `json:"-"`
+	ID                    string     `json:"id"`
+	TaskID                string     `json:"task_id"`
+	TaskName              string     `json:"task_name,omitempty"`
+	ScopeID               string     `json:"scope_id"`
+	Trigger               string     `json:"trigger"`
+	Status                string     `json:"status"`
+	WindowStart           time.Time  `json:"window_start"`
+	WindowEnd             time.Time  `json:"window_end"`
+	ReportMarkdown        string     `json:"report_markdown,omitempty"`
+	ResultLevel           string     `json:"result_level"`
+	NotificationRequested bool       `json:"notification_requested"`
+	NotificationReason    string     `json:"notification_reason,omitempty"`
+	ToolCallCount         int        `json:"tool_call_count,omitempty"`
+	TotalTokens           int64      `json:"total_tokens,omitempty"`
+	Partial               bool       `json:"partial,omitempty"`
+	ErrorCode             string     `json:"error_code,omitempty"`
+	ErrorMessage          string     `json:"error_message,omitempty"`
+	StartedAt             *time.Time `json:"started_at,omitempty"`
+	CompletedAt           *time.Time `json:"completed_at,omitempty"`
 }
 
 type Job struct {
@@ -77,10 +82,40 @@ type Job struct {
 }
 
 type ExecutionResult struct {
-	ReportMarkdown, NotificationDecision, NotificationReason string
-	ToolCallCount                                            int
-	TotalTokens                                              int64
-	Partial                                                  bool
+	ReportMarkdown        string
+	ResultLevel           string
+	NotificationRequested bool
+	NotificationReason    string
+	ToolCallCount         int
+	TotalTokens           int64
+	Partial               bool
+	Alerts                []AlertInput
+}
+
+type AlertInput struct {
+	Severity string
+	Title    string
+}
+
+type Alert struct {
+	ID        string    `json:"id"`
+	RunID     string    `json:"run_id"`
+	TaskID    string    `json:"task_id"`
+	TaskName  string    `json:"task_name"`
+	ScopeID   string    `json:"scope_id"`
+	Severity  string    `json:"severity"`
+	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Summary struct {
+	TaskCount          int `json:"task_count"`
+	ActiveTaskCount    int `json:"active_task_count"`
+	TodayQueuedRuns    int `json:"today_queued_runs"`
+	TodayRunCount      int `json:"today_run_count"`
+	TodaySucceededRuns int `json:"today_succeeded_runs"`
+	TodayFailedRuns    int `json:"today_failed_runs"`
+	TodayAlertCount    int `json:"today_alert_count"`
 }
 
 type NotificationChannel struct {
@@ -100,6 +135,34 @@ type NotificationChannel struct {
 
 type NotificationProvider = notification.ProviderDescriptor
 
+// NotificationRule routes requested inspection notifications. The most specific
+// matching rule wins, preventing one run from being sent by several scopes.
+type NotificationRule struct {
+	ID              string          `json:"id"`
+	ScopeID         string          `json:"scope_id"`
+	Name            string          `json:"name"`
+	Status          string          `json:"status"`
+	Conditions      []RuleCondition `json:"conditions"`
+	ConditionMatch  string          `json:"condition_match"`
+	ActiveStart     string          `json:"active_start,omitempty"`
+	ActiveEnd       string          `json:"active_end,omitempty"`
+	Timezone        string          `json:"timezone,omitempty"`
+	Priority        int             `json:"priority"`
+	SubjectTemplate string          `json:"subject_template"`
+	BodyTemplate    string          `json:"body_template"`
+	ChannelIDs      []string        `json:"channel_ids"`
+}
+
+// RuleCondition applies an operator to task scope type, task label, or result
+// level. Values match either any or all entries according to ValueMatch.
+type RuleCondition struct {
+	Field      string   `json:"field"`
+	LabelKey   string   `json:"label_key,omitempty"`
+	Operator   string   `json:"operator"`
+	Values     []string `json:"values"`
+	ValueMatch string   `json:"value_match"`
+}
+
 // NotificationJob is a durable delivery request generated by one inspection
 // run. It contains no report content or credentials; both stay in their
 // authoritative stores until the worker sends the notification.
@@ -108,6 +171,8 @@ type NotificationJob struct {
 	RunID       string
 	ScopeID     string
 	ChannelID   string
+	Subject     string
+	Message     string
 	Attempt     int
 	MaxAttempts int
 }

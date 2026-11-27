@@ -2581,12 +2581,16 @@
     z-index: 2;
     top: 50%;
     left: 50%;
-    width: min(680px, calc(100% - 160px));
+    display: grid;
+    width: fit-content;
+    max-width: min(680px, calc(100% - 160px));
+    place-items: center;
     transform: translate(-50%, -50%);
   }
   .drawer-heading-message :global(.message-banner),
   .editor-heading-message :global(.message-banner) {
-    width: 100%;
+    width: fit-content;
+    max-width: 100%;
   }
   .drawer-title {
     display: flex;

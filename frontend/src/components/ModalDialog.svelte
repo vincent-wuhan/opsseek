@@ -153,7 +153,8 @@
     top: 50%;
     left: 50%;
     z-index: 1;
-    width: min(680px, calc(100% - 160px));
+    width: fit-content;
+    max-width: min(680px, calc(100% - 160px));
     transform: translate(-50%, -50%);
     cursor: auto;
     user-select: text;
@@ -272,8 +273,9 @@
       padding: 0;
     }
     .modal-dialog-header :global(.message-banner) {
-      width: calc(100% - 32px);
-      top: calc(100% + 8px);
+      width: fit-content;
+      max-width: calc(100% - 32px);
+      top: 50%;
     }
     :global(.dialog.modal-dialog) {
       width: min(100%, calc(100vw - 40px));

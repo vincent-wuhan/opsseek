@@ -42,22 +42,30 @@ func TestNormalizeTaskRequiresTargetAndBusinessInstruction(t *testing.T) {
 	}
 }
 
-func TestNormalizeTaskAllowsSkillWithoutDescriptionAndValidatesNotification(t *testing.T) {
+func TestNormalizeTaskAcceptsDistinctScopeTargets(t *testing.T) {
 	task := validTask()
-	task.Description = ""
-	task.SkillID = "skill-1"
-	task.NotificationMode = NotifyByInstruction
-	task.NotificationChannelIDs = []string{"channel-1", "channel-1"}
+	task.TargetResourceIDs = nil
+	task.TargetScopeIDs = []string{"project-1", "project-1"}
+
 	normalized, err := normalizeTask(task)
 	if err != nil {
 		t.Fatalf("normalizeTask() error = %v", err)
 	}
-	if len(normalized.NotificationChannelIDs) != 1 {
-		t.Fatalf("notification channels = %v, want one distinct channel", normalized.NotificationChannelIDs)
+	if len(normalized.TargetScopeIDs) != 1 || normalized.TargetScopeIDs[0] != "project-1" {
+		t.Fatalf("scope targets = %#v, want one project target", normalized.TargetScopeIDs)
 	}
+}
 
-	task.NotificationChannelIDs = nil
-	if _, err := normalizeTask(task); !errors.As(err, new(*ValidationError)) {
-		t.Fatalf("notifying task without channel error = %v", err)
+func TestNormalizeTaskAllowsSkillWithoutDescriptionAndNormalizesTaskLabels(t *testing.T) {
+	task := validTask()
+	task.Description = ""
+	task.SkillID = "skill-1"
+	task.Labels = map[string]string{" env ": " prod "}
+	normalized, err := normalizeTask(task)
+	if err != nil {
+		t.Fatalf("normalizeTask() error = %v", err)
+	}
+	if normalized.Labels["env"] != "prod" {
+		t.Fatalf("labels = %#v", normalized.Labels)
 	}
 }

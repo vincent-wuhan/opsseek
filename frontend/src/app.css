@@ -401,6 +401,7 @@ textarea:focus {
   --theme-focus: rgba(231, 96, 27, 0.14);
   --theme-focus-strong: rgba(231, 96, 27, 0.24);
   --theme-overlay: rgb(47 41 38 / 48%);
+  --theme-overlay-subtle: rgb(47 41 38 / 14%);
   --theme-shadow: 0 8px 24px rgba(47, 41, 38, 0.08);
   --theme-shadow-soft: 0 8px 20px rgba(47, 41, 38, 0.12);
   --theme-shadow-card: rgba(58, 52, 49, 0.08);
@@ -638,6 +639,7 @@ textarea:focus {
   --theme-focus: rgba(24, 162, 125, 0.18);
   --theme-focus-strong: rgba(24, 162, 125, 0.3);
   --theme-overlay: rgb(10 8 7 / 62%);
+  --theme-overlay-subtle: rgb(10 8 7 / 26%);
   --theme-shadow: 0 8px 24px rgb(0 0 0 / 28%);
   --theme-shadow-soft: 0 8px 20px rgb(0 0 0 / 28%);
   --theme-shadow-card: rgba(238, 228, 223, 0.08);

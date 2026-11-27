@@ -75,6 +75,9 @@ type Config struct {
 	StorageS3UseSSL               bool
 	StorageS3Provider             string
 	RepositoryMaxBundleBytes      int64
+	RepositoryCacheRoot           string
+	RepositoryCacheMaxBytes       int64
+	RepositoryTimeout             time.Duration
 }
 
 func Load() (Config, error) {
@@ -106,6 +109,7 @@ func Load() (Config, error) {
 		StorageS3AccessKey:   strings.TrimSpace(os.Getenv("OPSK_STORAGE_S3_ACCESS_KEY")),
 		StorageS3SecretKey:   strings.TrimSpace(os.Getenv("OPSK_STORAGE_S3_SECRET_KEY")),
 		StorageS3Provider:    envOrDefault("OPSK_STORAGE_S3_PROVIDER", "minio"),
+		RepositoryCacheRoot:  envOrDefault("OPSK_REPOSITORY_CACHE_ROOT", "/tmp/opsseek-repository-cache"),
 	}
 	var databaseErr error
 	cfg.DatabaseURL, databaseErr = databaseURLFromEnv()
@@ -147,10 +151,10 @@ func Load() (Config, error) {
 	if cfg.HTTPRateLimitPerMinute, err = intFromEnv("OPSK_HTTP_RATE_LIMIT_PER_MINUTE", 600, 1, 100000); err != nil {
 		return Config{}, err
 	}
-	if cfg.SessionAccessTTL, err = durationFromEnv("OPSK_SESSION_ACCESS_TTL", 15*time.Minute); err != nil {
+	if cfg.SessionAccessTTL, err = durationFromEnv("OPSK_SESSION_ACCESS_TTL", 30*time.Minute); err != nil {
 		return Config{}, err
 	}
-	if cfg.SessionRefreshTTL, err = durationFromEnv("OPSK_SESSION_REFRESH_TTL", 7*24*time.Hour); err != nil {
+	if cfg.SessionRefreshTTL, err = durationFromEnv("OPSK_SESSION_REFRESH_TTL", 30*24*time.Hour); err != nil {
 		return Config{}, err
 	}
 	if cfg.ConnectorTimeout, err = durationFromEnv("OPSK_CONNECTOR_TIMEOUT", 10*time.Second); err != nil {
@@ -178,6 +182,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.RepositoryMaxBundleBytes, err = byteSizeFromEnv("OPSK_REPOSITORY_MAX_BUNDLE_SIZE", 512<<20, 1<<20, 4<<30); err != nil {
+		return Config{}, err
+	}
+	if cfg.RepositoryCacheMaxBytes, err = byteSizeFromEnv("OPSK_REPOSITORY_CACHE_MAX_SIZE", 4<<30, 64<<20, 64<<30); err != nil {
+		return Config{}, err
+	}
+	if cfg.RepositoryTimeout, err = durationFromEnv("OPSK_REPOSITORY_TIMEOUT", 5*time.Minute); err != nil {
 		return Config{}, err
 	}
 	if cfg.CacheBackend != "memory" && cfg.CacheBackend != "postgres" && cfg.CacheBackend != "redis" {

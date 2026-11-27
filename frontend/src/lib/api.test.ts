@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, request } from './api';
+import {
+  api,
+  ApiError,
+  request,
+  uploadWithProgress,
+  uploadWithProgressEvents
+} from './api';
 
 describe('request', () => {
   beforeEach(() => {
@@ -140,6 +146,104 @@ describe('request', () => {
       message:
         '无法连接到 OpsSeek API，请确认后端服务已启动且代理或网络配置正确。'
     });
+    document.querySelector('base')?.remove();
+  });
+
+  it('reports multipart upload progress and returns the JSON response', async () => {
+    class UploadRequest {
+      static latest: UploadRequest | undefined;
+      upload: { onprogress?: (event: ProgressEvent) => void } = {};
+      withCredentials = false;
+      status = 201;
+      responseText = JSON.stringify({ ok: true });
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      open = vi.fn();
+      setRequestHeader = vi.fn();
+
+      constructor() {
+        UploadRequest.latest = this;
+      }
+
+      send = vi.fn(() => {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 45,
+          total: 100
+        } as ProgressEvent);
+        this.onload?.();
+      });
+    }
+
+    vi.stubGlobal('XMLHttpRequest', UploadRequest);
+    const progress: number[] = [];
+    await expect(
+      uploadWithProgress<{ ok: boolean }>(
+        'api/v1/resources/resource-1/bundle',
+        new FormData(),
+        (percent) => progress.push(percent)
+      )
+    ).resolves.toEqual({ ok: true });
+
+    expect(progress).toEqual([45]);
+    expect(UploadRequest.latest?.withCredentials).toBe(true);
+    expect(UploadRequest.latest?.open).toHaveBeenCalledWith(
+      'POST',
+      'http://localhost:5173/opsseek/api/v1/resources/resource-1/bundle'
+    );
+    vi.unstubAllGlobals();
+    document.querySelector('base')?.remove();
+  });
+
+  it('reports streamed Bundle processing phases before returning the result', async () => {
+    class UploadRequest {
+      static latest: UploadRequest | undefined;
+      upload: { onprogress?: (event: ProgressEvent) => void } = {};
+      withCredentials = false;
+      status = 201;
+      responseText = '';
+      onprogress: (() => void) | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      open = vi.fn();
+      setRequestHeader = vi.fn();
+
+      constructor() {
+        UploadRequest.latest = this;
+      }
+
+      send = vi.fn(() => {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 100,
+          total: 100
+        } as ProgressEvent);
+        this.responseText = '{"phase":"validating"}\n{"phase":"merging"}\n';
+        this.onprogress?.();
+        this.responseText += '{"phase":"previewing"}\n{"result":{"ok":true}}\n';
+        this.onload?.();
+      });
+    }
+
+    vi.stubGlobal('XMLHttpRequest', UploadRequest);
+    const progress: number[] = [];
+    const phases: string[] = [];
+    await expect(
+      uploadWithProgressEvents<{ ok: boolean }>(
+        'api/v1/resources/resource-1/bundle',
+        new FormData(),
+        (percent) => progress.push(percent),
+        (phase) => phases.push(phase)
+      )
+    ).resolves.toEqual({ ok: true });
+
+    expect(progress).toEqual([100]);
+    expect(phases).toEqual(['validating', 'merging', 'previewing']);
+    expect(UploadRequest.latest?.setRequestHeader).toHaveBeenCalledWith(
+      'Accept',
+      'application/x-ndjson'
+    );
+    vi.unstubAllGlobals();
     document.querySelector('base')?.remove();
   });
 

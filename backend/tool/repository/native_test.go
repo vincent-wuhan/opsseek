@@ -273,3 +273,57 @@ func TestSnapshotAndToolsWithoutExecutables(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNativeTreePreviewListsAllDirectEntries(t *testing.T) {
+	root := t.TempDir()
+	repo, err := git.PlainInit(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fileCount = 1001
+	for i := 0; i < fileCount; i++ {
+		name := fmt.Sprintf("file-%04d.txt", i)
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := worktree.Add(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "nested", "child.txt"), []byte("child"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worktree.Add("nested/child.txt"); err != nil {
+		t.Fatal(err)
+	}
+	commit, err := worktree.Commit("initial", &git.CommitOptions{Author: &object.Signature{Name: "Test", Email: "test@example.test", When: time.Now()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, truncated, err := nativeTreePreviewFromRepository(context.Background(), repo, commit.String(), "", "")
+	if err != nil || len(entries) != fileCount+1 || truncated {
+		t.Fatalf("preview entries=%d truncated=%t err=%v", len(entries), truncated, err)
+	}
+	for _, entry := range entries {
+		if entry.Type == "directory" {
+			if entry.Path != "nested" {
+				t.Fatalf("preview directory = %+v", entry)
+			}
+			continue
+		}
+		if entry.Size == 0 {
+			t.Fatalf("preview entry is missing file size: %+v", entry)
+		}
+	}
+	nested, truncated, err := nativeTreePreviewFromRepository(context.Background(), repo, commit.String(), "nested", "")
+	if err != nil || truncated || len(nested) != 1 || nested[0].Path != "nested/child.txt" || nested[0].Size == 0 {
+		t.Fatalf("nested preview entries=%+v truncated=%t err=%v", nested, truncated, err)
+	}
+}

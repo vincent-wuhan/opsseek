@@ -60,7 +60,7 @@ func TestUploadBundleRecordsLatestCommitInEndpoint(t *testing.T) {
 	service := NewService(filepath.Join(root, "storage"), 1<<20, resources)
 	// The API container's working directory is not itself a Git repository.
 	t.Chdir(root)
-	out, err := service.UploadBundle(ctx, resources.item.ID, bytes.NewReader(bundle), int64(len(bundle)))
+	out, err := service.UploadBundle(ctx, resources.item.ID, bytes.NewReader(bundle))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestUploadBundleRecordsLatestCommitInEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := service.UploadBundle(ctx, resources.item.ID, bytes.NewReader(incremental), int64(len(incremental)))
+	updated, err := service.UploadBundle(ctx, resources.item.ID, bytes.NewReader(incremental))
 	if err != nil {
 		t.Fatalf("upload incremental bundle to existing repository: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestUploadBundleRecordsLatestCommitInEndpoint(t *testing.T) {
 	}
 	t.Setenv("OPSK_STORAGE_BACKEND", "local")
 	t.Setenv("OPSK_REPOSITORY_LOCAL_ROOT", filepath.Join(root, "storage"))
-	preview, err := service.PreviewRevision(ctx, resources.item.ID, updated.DefaultBranch, updated.CommitID)
+	preview, err := service.PreviewRevision(ctx, resources.item.ID, updated.DefaultBranch, updated.CommitID, "")
 	if err != nil || preview.CommitID != nextCommit {
 		t.Fatalf("uploaded revision preview = %+v, err=%v", preview, err)
 	}
@@ -105,15 +105,24 @@ func TestUploadBundleRecordsLatestCommitInEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := service.UploadBundle(ctx, resources.item.ID, bytes.NewReader(releaseBundle), int64(len(releaseBundle)))
+	var phases []BundleUploadPhase
+	release, err := service.UploadBundleWithProgress(ctx, resources.item.ID, bytes.NewReader(releaseBundle), func(phase BundleUploadPhase) {
+		phases = append(phases, phase)
+	})
 	if err != nil || release.DefaultBranch != "release" || release.CommitID != releaseCommit {
 		t.Fatalf("new branch upload = %+v, err=%v", release, err)
+	}
+	if len(phases) != 3 || phases[0] != BundleUploadPhaseValidating || phases[1] != BundleUploadPhaseMerging || phases[2] != BundleUploadPhasePreviewing {
+		t.Fatalf("upload phases = %v", phases)
+	}
+	if release.Preview.CommitID != releaseCommit || len(release.Preview.Entries) == 0 {
+		t.Fatalf("upload preview = %+v", release.Preview)
 	}
 	if resources.updated.Config["endpoint"] != wantEndpoint || resources.updated.Config["default_branch"] != "main" {
 		t.Fatalf("new branch upload changed saved selection: %#v", resources.updated.Config)
 	}
 	invalid := []byte("invalid bundle")
-	if _, err := service.UploadBundle(ctx, resources.item.ID, bytes.NewReader(invalid), int64(len(invalid))); err == nil {
+	if _, err := service.UploadBundle(ctx, resources.item.ID, bytes.NewReader(invalid)); err == nil {
 		t.Fatal("invalid bundle must be rejected")
 	}
 	if current := string(runGitTest(t, filepath.Join(root, "storage", resources.item.ID), "rev-parse", "main")); current != nextCommit {
@@ -162,7 +171,7 @@ func TestFirstBundleUploadOutsideGitRepository(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := service.UploadBundle(context.Background(), resources.item.ID, bytes.NewReader(bundle), int64(len(bundle)))
+			out, err := service.UploadBundle(context.Background(), resources.item.ID, bytes.NewReader(bundle))
 			if test.wantError {
 				if err == nil || !strings.Contains(err.Error(), "prerequisite") {
 					t.Fatalf("first incremental upload should report missing prerequisites: %v", err)
@@ -176,6 +185,13 @@ func TestFirstBundleUploadOutsideGitRepository(t *testing.T) {
 				t.Fatalf("first complete upload = %+v, err=%v", out, err)
 			}
 		})
+	}
+}
+
+func TestCopyBundleEnforcesConfiguredLimit(t *testing.T) {
+	var target bytes.Buffer
+	if _, err := copyBundle(&target, strings.NewReader("1234"), 3); err == nil {
+		t.Fatal("oversized stream must be rejected")
 	}
 }
 
@@ -218,14 +234,14 @@ func TestPreviewRevisionDoesNotPersistBundleSelection(t *testing.T) {
 		Config: map[string]any{"storage_key": "repository-id"},
 	}}
 	service := NewServiceWithStorage(StorageConfig{Backend: "local", Root: root}, 1<<20, resources)
-	preview, err := service.PreviewRevision(context.Background(), "repository-id", "main", commitID)
+	preview, err := service.PreviewRevision(context.Background(), "repository-id", "main", commitID, "")
 	if err != nil || preview.CommitID != commitID {
 		t.Fatalf("temporary preview = %+v, %v", preview, err)
 	}
 	if resources.updated.ID != "" {
 		t.Fatal("preview persisted the selection")
 	}
-	if _, err := service.PreviewRevision(context.Background(), "repository-id", "missing", commitID); err == nil {
+	if _, err := service.PreviewRevision(context.Background(), "repository-id", "missing", commitID, ""); err == nil {
 		t.Fatal("preview accepted missing branch")
 	}
 	if resources.updated.ID != "" {

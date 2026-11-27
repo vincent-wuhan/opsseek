@@ -929,11 +929,11 @@ CREATE TABLE inspection_tasks (
     timezone text DEFAULT 'UTC'::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     target_labels jsonb DEFAULT '{}'::jsonb NOT NULL,
+    labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     timeout_seconds integer DEFAULT 120 NOT NULL,
     retries integer DEFAULT 1 NOT NULL,
     max_tool_calls integer DEFAULT 12 NOT NULL,
     max_tokens bigint DEFAULT 20000 NOT NULL,
-    notification_mode text DEFAULT 'none'::text NOT NULL,
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -950,7 +950,7 @@ CREATE TABLE inspection_tasks (
     CONSTRAINT inspection_tasks_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT inspection_tasks_retries_check CHECK (((retries >= 0) AND (retries <= 10))),
     CONSTRAINT inspection_tasks_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'active'::text, 'disabled'::text]))),
-    CONSTRAINT inspection_tasks_notification_mode_check CHECK ((notification_mode = ANY (ARRAY['none'::text, 'always'::text, 'by_instruction'::text]))),
+    CONSTRAINT inspection_tasks_labels_check CHECK ((jsonb_typeof(labels) = 'object'::text)),
     CONSTRAINT inspection_tasks_target_labels_check CHECK ((jsonb_typeof(target_labels) = 'object'::text)),
     CONSTRAINT inspection_tasks_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 3600))),
     CONSTRAINT inspection_tasks_timezone_check CHECK (((length(btrim(timezone)) >= 1) AND (length(btrim(timezone)) <= 100))),
@@ -959,16 +959,12 @@ CREATE TABLE inspection_tasks (
     CONSTRAINT inspection_tasks_skill_version_check CHECK (skill_version_id IS NULL OR skill_id IS NOT NULL)
 );
 
-CREATE TABLE inspection_task_notification_channels (
-    task_id uuid NOT NULL,
-    channel_id uuid NOT NULL
-);
-
 CREATE TABLE inspection_task_targets (
     task_id uuid NOT NULL,
     resource_id uuid,
     application_id uuid,
-    CONSTRAINT inspection_task_targets_exactly_one_target CHECK (((resource_id IS NOT NULL) <> (application_id IS NOT NULL)))
+    scope_id uuid,
+    CONSTRAINT inspection_task_targets_exactly_one_target CHECK ((num_nonnulls(resource_id, application_id, scope_id) = 1))
 );
 
 CREATE TABLE inspection_runs (
@@ -982,7 +978,8 @@ CREATE TABLE inspection_runs (
     task_snapshot jsonb NOT NULL,
     target_snapshot jsonb DEFAULT '[]'::jsonb NOT NULL,
     report_markdown text DEFAULT ''::text NOT NULL,
-    notification_decision text DEFAULT ''::text NOT NULL,
+    result_level text DEFAULT 'normal'::text NOT NULL,
+    notification_requested boolean DEFAULT false NOT NULL,
     notification_reason text DEFAULT ''::text NOT NULL,
     tool_call_count integer DEFAULT 0 NOT NULL,
     total_tokens bigint DEFAULT 0 NOT NULL,
@@ -995,9 +992,21 @@ CREATE TABLE inspection_runs (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT inspection_runs_task_snapshot_check CHECK ((jsonb_typeof(task_snapshot) = 'object'::text)),
     CONSTRAINT inspection_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text]))),
-    CONSTRAINT inspection_runs_notification_decision_check CHECK ((notification_decision = ANY (ARRAY[''::text, 'send'::text, 'skip'::text, 'indeterminate'::text]))),
+    CONSTRAINT inspection_runs_result_level_check CHECK ((result_level = ANY (ARRAY['normal'::text, 'reminder'::text, 'warning'::text, 'critical'::text]))),
     CONSTRAINT inspection_runs_target_snapshot_check CHECK ((jsonb_typeof(target_snapshot) = 'array'::text)),
     CONSTRAINT inspection_runs_trigger_check CHECK ((trigger = ANY (ARRAY['schedule'::text, 'manual'::text, 'debug'::text, 'retry'::text])))
+);
+
+CREATE TABLE inspection_alerts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    run_id uuid NOT NULL,
+    task_id uuid,
+    scope_id uuid NOT NULL,
+    severity text NOT NULL,
+    title text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT inspection_alerts_severity_check CHECK ((severity = ANY (ARRAY['critical'::text, 'warning'::text, 'reminder'::text]))),
+    CONSTRAINT inspection_alerts_title_check CHECK (((length(btrim(title)) >= 1) AND (length(title) <= 500)))
 );
 
 CREATE TABLE mcp_server_snapshots (
@@ -1059,11 +1068,45 @@ CREATE TABLE notification_channels (
     CONSTRAINT notification_channels_webhook_url_check CHECK (((length(btrim(webhook_url)) >= 1) AND (length(btrim(webhook_url)) <= 2000)))
 );
 
+CREATE TABLE inspection_notification_rules (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    scope_id uuid NOT NULL,
+    name text NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
+    conditions jsonb DEFAULT '[]'::jsonb NOT NULL,
+    condition_match text DEFAULT 'all'::text NOT NULL,
+    active_start text DEFAULT ''::text NOT NULL,
+    active_end text DEFAULT ''::text NOT NULL,
+    timezone text DEFAULT ''::text NOT NULL,
+    priority integer DEFAULT 0 NOT NULL,
+    subject_template text NOT NULL,
+    body_template text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT inspection_notification_rules_active_window_check CHECK (((active_start = ''::text AND active_end = ''::text AND timezone = ''::text) OR (active_start ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text AND active_end ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text AND length(btrim(timezone)) >= 1))),
+    CONSTRAINT inspection_notification_rules_conditions_check CHECK ((jsonb_typeof(conditions) = 'array'::text)),
+    CONSTRAINT inspection_notification_rules_condition_match_check CHECK ((condition_match = ANY (ARRAY['all'::text, 'any'::text]))),
+    CONSTRAINT inspection_notification_rules_name_check CHECK (((length(btrim(name)) >= 1) AND (length(name) <= 120))),
+    CONSTRAINT inspection_notification_rules_priority_check CHECK (((priority >= '-1000'::integer) AND (priority <= 1000))),
+    CONSTRAINT inspection_notification_rules_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
+    CONSTRAINT inspection_notification_rules_subject_check CHECK (((length(btrim(subject_template)) >= 1) AND (length(subject_template) <= 500))),
+    CONSTRAINT inspection_notification_rules_body_check CHECK (((length(btrim(body_template)) >= 1) AND (length(body_template) <= 20000)))
+);
+
+CREATE TABLE inspection_notification_rule_channels (
+    rule_id uuid NOT NULL,
+    channel_id uuid NOT NULL
+);
+
 CREATE TABLE inspection_run_notifications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     run_id uuid NOT NULL,
     scope_id uuid NOT NULL,
+    rule_id uuid,
     channel_id uuid NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    message text DEFAULT ''::text NOT NULL,
     status text DEFAULT 'queued'::text NOT NULL,
     attempt integer DEFAULT 0 NOT NULL,
     max_attempts integer DEFAULT 3 NOT NULL,
@@ -1606,13 +1649,13 @@ INSERT INTO resource_roles VALUES ('3b78297e-d41a-4911-84ef-e68a66f73440', 'Reso
 INSERT INTO resource_roles VALUES ('6007eec6-9c72-4670-9222-59093c573681', 'ResourceViewer', true, '2026-10-22 01:22:31.617466+00');
 
 INSERT INTO resource_schemas VALUES ('ad0acccf-1d89-46ba-9569-3ee348c67f65', 'GenericMiddleware', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '通用中间件', '无法归入具体类型的中间件或平台服务。', 'lucide:Workflow');
-INSERT INTO resource_schemas VALUES ('700df82f-4aca-4624-a6ea-138881c1863b', 'Tempo', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Tempo', 'Tempo 链路追踪服务连接配置。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('21af89e3-2e89-4b18-9574-7df4d6c7c459', 'Jaeger', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Jaeger', 'Jaeger 链路追踪服务连接配置。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('700df82f-4aca-4624-a6ea-138881c1863b', 'Tempo', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Tempo', 'Tempo 链路追踪服务连接配置。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('21af89e3-2e89-4b18-9574-7df4d6c7c459', 'Jaeger', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Jaeger', 'Jaeger 链路追踪服务连接配置。', 'lucide:Activity');
 INSERT INTO resource_schemas VALUES ('cbaac967-24cb-4a03-8f71-250e2c8365ba', 'Elastic', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', 'Elastic Observability', 'Elastic 可观测性服务连接配置。', 'iconify:simple-icons:elasticsearch');
 INSERT INTO resource_schemas VALUES ('70bfed51-bd3a-4bf2-8b43-30fb68054868', 'Pod', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
 INSERT INTO resource_schemas VALUES ('48c80d07-04e0-4ba8-8743-03986df4c4f4', 'Endpoint', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '服务端点', '业务应用对外提供的访问端点。', 'lucide:ArrowLeftRight');
-INSERT INTO resource_schemas VALUES ('52de74a8-a528-41cb-ad07-117ab1a28559', 'Prometheus', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Prometheus', 'Prometheus 指标查询和告警来源。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('1eeeff00-3fb1-4caa-bb9f-799def2404df', 'Loki', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tenant_id": {"type": "string", "title": "租户 ID"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Loki', 'Loki 日志查询来源。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('52de74a8-a528-41cb-ad07-117ab1a28559', 'Prometheus', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Prometheus', 'Prometheus 指标查询和告警来源。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('1eeeff00-3fb1-4caa-bb9f-799def2404df', 'Loki', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tenant_id": {"type": "string", "title": "租户 ID"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Loki', 'Loki 日志查询来源。', 'lucide:Activity');
 INSERT INTO resource_schemas VALUES ('27625acc-687a-447c-9169-68982682b1cb', 'KnowledgeBase', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["documents"], "properties": {"documents": {"type": "array", "items": {"type": "object", "required": ["id", "content"], "properties": {"id": {"type": "string", "maxLength": 200, "minLength": 1}, "title": {"type": "string", "maxLength": 500}, "content": {"type": "string", "maxLength": 200000, "minLength": 1}, "metadata": {"type": "object"}, "source_uri": {"type": "string", "maxLength": 2000}}, "additionalProperties": false}, "maxItems": 10000}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:35.732849+00', '知识库', '按 Scope 管理、可检索并提供引用的知识文档集合。', 'lucide:BookOpen');
 INSERT INTO resource_schemas VALUES ('733f64fd-8296-4002-98a3-f938c1c5d081', 'OceanBase', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "mode": {"enum": ["mysql", "oracle"], "type": "string", "title": "兼容模式", "default": "mysql"}, "port": {"type": "integer", "title": "端口", "default": 2883, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库名"}, "service_name": {"type": "string", "title": "Service Name"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'OceanBase', 'OceanBase database resource with unified MySQL and Oracle mode access.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('c4531680-54f3-4d8a-96ba-b8bc76bca495', 'Host', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'Host', 'Host connection resource.', 'lucide:Server');
@@ -1629,7 +1672,7 @@ INSERT INTO resource_schemas VALUES ('0b0d572a-f707-4edc-bb7f-afdc8cdbb554', 'In
 INSERT INTO resource_schemas VALUES ('ce4780eb-602c-4263-9a15-4a845e87d45f', 'Model', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
 INSERT INTO resource_schemas VALUES ('758d1deb-b625-4899-995e-d5bbb5bb1ff9', 'GenericAPI', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '通用 API', '可通过 HTTP 访问的外部 API。', 'lucide:ArrowLeftRight');
 INSERT INTO resource_schemas VALUES ('9e58deb0-bb72-4a72-9873-eb6828f2b90c', 'Redis', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 6379, "maximum": 65535, "minimum": 1}, "database": {"type": "integer", "title": "数据库编号", "default": 0, "minimum": 0}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Redis', 'Redis resource with unified Direct/Agent read-only tools.', 'iconify:simple-icons:redis');
-INSERT INTO resource_schemas VALUES ('4553e23c-dedf-42b7-81c2-beab20cb7ba6', 'Kubernetes', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"server": {"type": "string"}, "connection_mode": {"enum": ["kubeconfig", "endpoint"], "type": "string"}, "skip_tls_verify": {"type": "boolean"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Kubernetes', 'Kubernetes cluster resource.', 'iconify:simple-icons:kubernetes');
+INSERT INTO resource_schemas VALUES ('4553e23c-dedf-42b7-81c2-beab20cb7ba6', 'Kubernetes', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"server": {"type": "string"}, "connection_mode": {"enum": ["kubeconfig", "endpoint"], "type": "string"}, "skip_tls_verify": {"type": "boolean"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Kubernetes', 'Kubernetes cluster resource.', 'iconify:simple-icons:kubernetes');
 INSERT INTO resource_schemas VALUES ('61fc92cd-9c8e-42f5-b09e-26cf2448cd39', 'Workflow', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["version", "nodes", "edges", "enabled"], "properties": {"edges": {"type": "array", "items": {"type": "object", "required": ["from", "to"], "properties": {"to": {"type": "string"}, "from": {"type": "string"}, "condition": {"type": "string", "maxLength": 2000}}, "additionalProperties": false}, "maxItems": 1000}, "nodes": {"type": "array", "items": {"type": "object", "required": ["id", "type", "name"], "properties": {"id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,119}$"}, "name": {"type": "string", "maxLength": 200, "minLength": 1}, "type": {"enum": ["agent", "skill", "tool", "retrieval", "condition", "parallel", "approval"], "type": "string"}, "retry": {"type": "object", "properties": {"max_attempts": {"type": "integer", "maximum": 10, "minimum": 0}, "backoff_seconds": {"type": "integer", "maximum": 3600, "minimum": 0}}, "additionalProperties": false}, "config": {"type": "object"}, "timeout_seconds": {"type": "integer", "maximum": 3600, "minimum": 0}}, "additionalProperties": false}, "maxItems": 200, "minItems": 1}, "enabled": {"type": "boolean"}, "version": {"type": "integer", "minimum": 1}, "description": {"type": "string", "maxLength": 2000}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:35.732849+00', 'AI 工作流', '由 Agent、Skill、Tool、检索、条件、并行和审批节点组成的版本化 DAG。', 'lucide:Circle');
 INSERT INTO resource_schemas VALUES ('60d47c8f-b618-4b8c-853c-34b28099d0cd', 'Kafka', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"tls": {"type": "boolean", "title": "启用 TLS", "default": false}, "brokers": {"type": "array", "items": {"type": "string", "minLength": 1}, "title": "Broker 地址", "minItems": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}, "tls_server_name": {"type": "string", "title": "TLS Server Name"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '消息队列', 'Kafka resource with unified Direct/Agent access.', 'iconify:simple-icons:apache-kafka');
 INSERT INTO resource_schemas VALUES ('d4af3cce-4312-449d-9a63-45a2986e45a9', 'PostgreSQL', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 5432, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库", "minLength": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'PostgreSQL', 'PostgreSQL database resource with Direct/Agent access.', 'iconify:simple-icons:postgresql');
@@ -1646,8 +1689,8 @@ INSERT INTO resource_schemas VALUES ('b03332f0-36e8-4e1d-93b7-8ddac0ceb302', 'Ra
 INSERT INTO resource_schemas VALUES ('0468a3c9-98ac-4450-9f7f-21b71f76a9ef', 'NATS', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "NATS 地址", "minLength": 1}, "monitoring_url": {"type": "string", "title": "监控地址"}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-26 03:30:00+00', '消息队列', 'NATS resource with Direct and Agent access.', 'iconify:simple-icons:natsdotio');
 INSERT INTO resource_schemas VALUES ('3d8ed7ab-62f3-4bc5-843e-e0907c6ae6c4', 'MinIO', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"region": {"type": "string"}, "secure": {"type": "boolean", "default": false}, "endpoint": {"type": "string", "minLength": 1}, "timeout_seconds": {"type": "integer", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:38.285744+00', '对象存储', 'MinIO object storage resource with unified Direct/Agent access.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('97eaf9fc-7736-45d8-94ff-2d6e5d1aa5a9', 'Repository', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "Git 仓库 URL"}, "path": {"type": "string", "title": "Bundle 工作副本路径", "readOnly": true}, "endpoint": {"type": "string", "title": "仓库端点（分支:commit ID）", "readOnly": true}, "provider": {"type": "string", "title": "代码托管平台"}, "s3_bucket": {"type": "string", "title": "S3 Bucket", "readOnly": true}, "s3_prefix": {"type": "string", "title": "S3 Prefix", "readOnly": true}, "s3_endpoint": {"type": "string", "title": "S3 Endpoint", "readOnly": true}, "storage_key": {"type": "string", "title": "Bundle 存储键", "readOnly": true}, "default_branch": {"type": "string", "title": "默认分支"}, "storage_backend": {"enum": ["local", "postgres", "s3"], "type": "string", "title": "Bundle 存储后端", "readOnly": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '代码仓库', '支持实时 Git 仓库和上传 Bundle 仓库的代码上下文资源。', 'lucide:FolderGit2');
-INSERT INTO resource_schemas VALUES ('85ec4ec7-01f5-4b66-b7f4-8f08697c7c3a', 'Skywalking', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-11-16 05:39:31.517241+00', 'Skywalking', 'Skywalking distributed tracing resource.', 'lucide:Route');
-INSERT INTO resource_schemas VALUES ('a2b641d9-1e8b-4f21-965d-8b4c01ad7a7c', 'Alertmanager', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}}, "additionalProperties": false}', 'active', '2026-11-26 00:00:00+00', 'Alertmanager', 'Alertmanager 告警服务连接配置。', 'lucide:Siren');
+INSERT INTO resource_schemas VALUES ('85ec4ec7-01f5-4b66-b7f4-8f08697c7c3a', 'Skywalking', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-16 05:39:31.517241+00', 'Skywalking', 'Skywalking distributed tracing resource.', 'lucide:Route');
+INSERT INTO resource_schemas VALUES ('a2b641d9-1e8b-4f21-965d-8b4c01ad7a7c', 'Alertmanager', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-26 00:00:00+00', 'Alertmanager', 'Alertmanager 告警服务连接配置。', 'lucide:Siren');
 
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'audit:read');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'inspection:execute');
@@ -1960,9 +2003,6 @@ ALTER TABLE ONLY inspection_tasks
 ALTER TABLE ONLY inspection_tasks
     ADD CONSTRAINT inspection_tasks_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY inspection_task_notification_channels
-    ADD CONSTRAINT inspection_task_notification_channels_pkey PRIMARY KEY (task_id, channel_id);
-
 ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_id_scope_unique UNIQUE (id, scope_id);
 
@@ -1971,6 +2011,12 @@ ALTER TABLE ONLY inspection_runs
 
 ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_task_id_window_start_key UNIQUE (task_id, window_start);
+
+ALTER TABLE ONLY inspection_alerts
+    ADD CONSTRAINT inspection_alerts_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY inspection_alerts
+    ADD CONSTRAINT inspection_alerts_run_id_severity_title_key UNIQUE (run_id, severity, title);
 
 ALTER TABLE ONLY mcp_server_snapshots
     ADD CONSTRAINT mcp_server_snapshots_pkey PRIMARY KEY (id);
@@ -1995,6 +2041,12 @@ ALTER TABLE ONLY notification_channels
 
 ALTER TABLE ONLY notification_channels
     ADD CONSTRAINT notification_channels_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY inspection_notification_rules
+    ADD CONSTRAINT inspection_notification_rules_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY inspection_notification_rule_channels
+    ADD CONSTRAINT inspection_notification_rule_channels_pkey PRIMARY KEY (rule_id, channel_id);
 
 ALTER TABLE ONLY inspection_run_notifications
     ADD CONSTRAINT inspection_run_notifications_pkey PRIMARY KEY (id);
@@ -2245,15 +2297,27 @@ CREATE UNIQUE INDEX inspection_task_targets_application_unique ON inspection_tas
 
 CREATE UNIQUE INDEX inspection_task_targets_resource_unique ON inspection_task_targets USING btree (task_id, resource_id) WHERE (resource_id IS NOT NULL);
 
-CREATE INDEX inspection_task_notification_channels_channel_idx ON inspection_task_notification_channels USING btree (channel_id);
+CREATE INDEX inspection_task_targets_scope_idx ON inspection_task_targets USING btree (scope_id) WHERE (scope_id IS NOT NULL);
+
+CREATE UNIQUE INDEX inspection_task_targets_scope_unique ON inspection_task_targets USING btree (task_id, scope_id) WHERE (scope_id IS NOT NULL);
 
 CREATE INDEX inspection_runs_task_window_idx ON inspection_runs USING btree (task_id, window_start DESC);
 
 CREATE INDEX inspection_runs_scope_created_idx ON inspection_runs USING btree (scope_id, created_at DESC);
 
+CREATE INDEX inspection_alerts_scope_created_idx ON inspection_alerts USING btree (scope_id, created_at DESC);
+
+CREATE INDEX inspection_alerts_severity_created_idx ON inspection_alerts USING btree (severity, created_at DESC);
+
 CREATE INDEX mcp_server_snapshots_server_created_idx ON mcp_server_snapshots USING btree (server_resource_id, created_at DESC);
 
 CREATE UNIQUE INDEX notification_channels_scope_name_unique ON notification_channels USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
+
+CREATE INDEX inspection_notification_rules_scope_idx ON inspection_notification_rules USING btree (scope_id, priority DESC) WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX inspection_notification_rules_scope_name_unique ON inspection_notification_rules USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
+
+CREATE INDEX inspection_notification_rule_channels_channel_idx ON inspection_notification_rule_channels USING btree (channel_id);
 
 CREATE INDEX inspection_run_notifications_claim_idx ON inspection_run_notifications USING btree (status, available_at) WHERE (status = ANY (ARRAY['queued'::text, 'leased'::text]));
 
@@ -2594,12 +2658,6 @@ ALTER TABLE ONLY inspection_tasks
 ALTER TABLE ONLY inspection_tasks
     ADD CONSTRAINT inspection_tasks_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
-ALTER TABLE ONLY inspection_task_notification_channels
-    ADD CONSTRAINT inspection_task_notification_channels_task_id_fkey FOREIGN KEY (task_id) REFERENCES inspection_tasks(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY inspection_task_notification_channels
-    ADD CONSTRAINT inspection_task_notification_channels_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE RESTRICT;
-
 ALTER TABLE ONLY inspection_task_targets
     ADD CONSTRAINT inspection_task_targets_application_id_fkey FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE RESTRICT;
 
@@ -2609,11 +2667,23 @@ ALTER TABLE ONLY inspection_task_targets
 ALTER TABLE ONLY inspection_task_targets
     ADD CONSTRAINT inspection_task_targets_resource_id_fkey FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE RESTRICT;
 
+ALTER TABLE ONLY inspection_task_targets
+    ADD CONSTRAINT inspection_task_targets_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id) ON DELETE RESTRICT;
+
 ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_task_id_fkey FOREIGN KEY (task_id) REFERENCES inspection_tasks(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+
+ALTER TABLE ONLY inspection_alerts
+    ADD CONSTRAINT inspection_alerts_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY inspection_alerts
+    ADD CONSTRAINT inspection_alerts_task_id_fkey FOREIGN KEY (task_id) REFERENCES inspection_tasks(id) ON DELETE RESTRICT;
+
+ALTER TABLE ONLY inspection_alerts
+    ADD CONSTRAINT inspection_alerts_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
 ALTER TABLE ONLY mcp_server_snapshots
     ADD CONSTRAINT mcp_server_snapshots_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
@@ -2636,6 +2706,15 @@ ALTER TABLE ONLY notification_channel_versions
 ALTER TABLE ONLY notification_channels
     ADD CONSTRAINT notification_channels_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
+ALTER TABLE ONLY inspection_notification_rules
+    ADD CONSTRAINT inspection_notification_rules_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+
+ALTER TABLE ONLY inspection_notification_rule_channels
+    ADD CONSTRAINT inspection_notification_rule_channels_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES inspection_notification_rules(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY inspection_notification_rule_channels
+    ADD CONSTRAINT inspection_notification_rule_channels_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE RESTRICT;
+
 ALTER TABLE ONLY inspection_run_notifications
     ADD CONSTRAINT inspection_run_notifications_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE RESTRICT;
 
@@ -2644,6 +2723,9 @@ ALTER TABLE ONLY inspection_run_notifications
 
 ALTER TABLE ONLY inspection_run_notifications
     ADD CONSTRAINT inspection_run_notifications_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
+
+ALTER TABLE ONLY inspection_run_notifications
+    ADD CONSTRAINT inspection_run_notifications_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES inspection_notification_rules(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY expert_versions
     ADD CONSTRAINT expert_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;

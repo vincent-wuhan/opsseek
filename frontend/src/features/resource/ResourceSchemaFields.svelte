@@ -21,7 +21,7 @@
 {#if schema?.schema.properties && Object.keys(schema.schema.properties).length > 0}
   <div class="schema-inputs">
     <p class="eyebrow">SCHEMA FIELDS</p>
-    {#each Object.entries(schema.schema.properties) as [key, field]}
+    {#each Object.entries(schema.schema.properties).filter(([key]) => key !== 'timeout_seconds') as [key, field]}
       {@const fieldInvalid =
         configurationAttempted &&
         isRequired(key) &&
@@ -93,7 +93,7 @@
         >
       {/if}
     {/each}
-    {#if showTimeout && !schema.schema.properties.timeout_seconds}
+    {#if showTimeout}
       <FormField label="超时时间（秒）"
         ><TextInput
           bind:value={timeoutSeconds}

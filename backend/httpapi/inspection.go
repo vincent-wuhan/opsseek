@@ -20,6 +20,8 @@ type inspectionService interface {
 	ListTasks(context.Context, string) ([]inspection.Task, error)
 	StartManualRun(context.Context, string, string, time.Time) (string, error)
 	ListRuns(context.Context, string, int) ([]inspection.Run, error)
+	ListAlerts(context.Context, string, int) ([]inspection.Alert, error)
+	Summary(context.Context, string) (inspection.Summary, error)
 	ListChannels(context.Context, string) ([]inspection.NotificationChannel, error)
 	SetTaskStatus(context.Context, string, string, string) error
 }
@@ -34,6 +36,10 @@ type notificationAdminService interface {
 	UpdateConfiguredChannel(context.Context, string, string, inspection.NotificationChannel, map[string]string) (inspection.NotificationChannel, error)
 	DeleteConfiguredChannel(context.Context, string, string) error
 	TestConfiguredChannel(context.Context, string, string) error
+	CreateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
+	UpdateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
+	ListNotificationRules(context.Context, string) ([]inspection.NotificationRule, error)
+	DeleteNotificationRule(context.Context, string, string) error
 }
 
 type inspectionHandler struct {
@@ -43,27 +49,27 @@ type inspectionHandler struct {
 }
 
 type taskRequest struct {
-	Status                 string            `json:"status"`
-	ScopeID                string            `json:"scope_id"`
-	Name                   string            `json:"name"`
-	Description            string            `json:"description"`
-	Cron                   string            `json:"cron"`
-	Timezone               string            `json:"timezone"`
-	TargetResourceIDs      []string          `json:"target_resource_ids"`
-	TargetApplicationIDs   []string          `json:"target_application_ids"`
-	ExpertID               string            `json:"expert_id"`
-	ExpertVersionID        string            `json:"expert_version_id"`
-	ExpertGroupID          string            `json:"expert_group_id"`
-	ExpertGroupVersionID   string            `json:"expert_group_version_id"`
-	SkillID                string            `json:"skill_id"`
-	SkillVersionID         string            `json:"skill_version_id"`
-	TargetLabels           map[string]string `json:"target_labels"`
-	TimeoutSeconds         int               `json:"timeout_seconds"`
-	Retries                int               `json:"retries"`
-	MaxToolCalls           int               `json:"max_tool_calls"`
-	MaxTokens              int64             `json:"max_tokens"`
-	NotificationMode       string            `json:"notification_mode"`
-	NotificationChannelIDs []string          `json:"notification_channel_ids"`
+	Status               string            `json:"status"`
+	ScopeID              string            `json:"scope_id"`
+	Name                 string            `json:"name"`
+	Description          string            `json:"description"`
+	Cron                 string            `json:"cron"`
+	Timezone             string            `json:"timezone"`
+	TargetScopeIDs       []string          `json:"target_scope_ids"`
+	TargetResourceIDs    []string          `json:"target_resource_ids"`
+	TargetApplicationIDs []string          `json:"target_application_ids"`
+	ExpertID             string            `json:"expert_id"`
+	ExpertVersionID      string            `json:"expert_version_id"`
+	ExpertGroupID        string            `json:"expert_group_id"`
+	ExpertGroupVersionID string            `json:"expert_group_version_id"`
+	SkillID              string            `json:"skill_id"`
+	SkillVersionID       string            `json:"skill_version_id"`
+	TargetLabels         map[string]string `json:"target_labels"`
+	Labels               map[string]string `json:"labels"`
+	TimeoutSeconds       int               `json:"timeout_seconds"`
+	Retries              int               `json:"retries"`
+	MaxToolCalls         int               `json:"max_tool_calls"`
+	MaxTokens            int64             `json:"max_tokens"`
 }
 type channelRequest struct {
 	ScopeID            string            `json:"scope_id"`
@@ -74,6 +80,20 @@ type channelRequest struct {
 	Status             string            `json:"status"`
 	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
 	ShareWithChildren  *bool             `json:"share_with_children,omitempty"`
+}
+type notificationRuleRequest struct {
+	ScopeID         string                     `json:"scope_id"`
+	Name            string                     `json:"name"`
+	Status          string                     `json:"status"`
+	Conditions      []inspection.RuleCondition `json:"conditions"`
+	ConditionMatch  string                     `json:"condition_match"`
+	ActiveStart     string                     `json:"active_start"`
+	ActiveEnd       string                     `json:"active_end"`
+	Timezone        string                     `json:"timezone"`
+	Priority        int                        `json:"priority"`
+	SubjectTemplate string                     `json:"subject_template"`
+	BodyTemplate    string                     `json:"body_template"`
+	ChannelIDs      []string                   `json:"channel_ids"`
 }
 
 func registerInspectionRoutes(router chi.Router, service inspectionService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler, authorizationServices ...authorizationService) {
@@ -109,6 +129,8 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 	router.With(guard(authorization.InspectionManage)).Put("/inspection-tasks/{taskID}", h.createTask)
 	router.With(guard(authorization.InspectionManage), guard(authorization.InspectionExecute)).Post("/inspection-tasks/debug", h.createTask)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-tasks", h.listTasks)
+	router.With(guard(authorization.InspectionManage)).Get("/inspection-summary", h.summary)
+	router.With(guard(authorization.InspectionManage)).Get("/inspection-alerts", h.listAlerts)
 	if _, ok := service.(inspectionApplicationService); ok {
 		router.With(guard(authorization.InspectionManage)).Get("/inspection-applications", h.listApplications)
 	}
@@ -122,6 +144,10 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 		router.With(guard(authorization.NotificationManage)).Patch("/notification-channels/{channelID}", h.updateConfiguredChannel)
 		router.With(guard(authorization.NotificationManage)).Delete("/notification-channels/{channelID}", h.deleteConfiguredChannel)
 		router.With(guard(authorization.NotificationTest)).Post("/notification-channels/{channelID}/test", h.testConfiguredChannel)
+		router.With(guard(authorization.NotificationRead)).Get("/inspection-notification-rules", h.listNotificationRules)
+		router.With(guard(authorization.NotificationManage)).Post("/inspection-notification-rules", h.createNotificationRule)
+		router.With(guard(authorization.NotificationManage)).Put("/inspection-notification-rules/{ruleID}", h.updateNotificationRule)
+		router.With(guard(authorization.NotificationManage)).Delete("/inspection-notification-rules/{ruleID}", h.deleteNotificationRule)
 	}
 }
 func (h inspectionHandler) createTask(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +160,7 @@ func (h inspectionHandler) createTask(w http.ResponseWriter, r *http.Request) {
 		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
 		return
 	}
-	input := inspection.Task{ID: chi.URLParam(r, "taskID"), ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Timezone: body.Timezone, Status: body.Status, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, NotificationMode: body.NotificationMode, NotificationChannelIDs: body.NotificationChannelIDs, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
+	input := inspection.Task{ID: chi.URLParam(r, "taskID"), ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Timezone: body.Timezone, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, Labels: body.Labels, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
 	if r.URL.Path == "/api/v1/inspection-tasks/debug" || strings.HasSuffix(r.URL.Path, "/inspection-tasks/debug") {
 		service, ok := h.service.(interface {
 			DebugTask(context.Context, inspection.Task, string, time.Time) (string, error)
@@ -223,6 +249,22 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, items)
 }
+func (h inspectionHandler) listAlerts(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.ListAlerts(r.Context(), r.URL.Query().Get("scope_id"), 100)
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+func (h inspectionHandler) summary(w http.ResponseWriter, r *http.Request) {
+	item, err := h.service.Summary(r.Context(), r.URL.Query().Get("scope_id"))
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
 func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) {
 	items, err := h.service.ListChannels(r.Context(), r.URL.Query().Get("scope_id"))
 	if err != nil {
@@ -294,6 +336,53 @@ func (h inspectionHandler) testConfiguredChannel(w http.ResponseWriter, r *http.
 	}
 	h.recordNotificationAudit(r, "notification.channel.test", "notification_channel", chi.URLParam(r, "channelID"), scopeID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+func (h inspectionHandler) listNotificationRules(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.(notificationAdminService).ListNotificationRules(r.Context(), r.URL.Query().Get("scope_id"))
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http.Request) {
+	var body notificationRuleRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := h.service.(notificationAdminService).CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Timezone: body.Timezone, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	h.recordNotificationAudit(r, "notification.rule.create", "inspection_notification_rule", item.ID, item.ScopeID)
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (h inspectionHandler) updateNotificationRule(w http.ResponseWriter, r *http.Request) {
+	var body notificationRuleRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := h.service.(notificationAdminService).UpdateNotificationRule(r.Context(), inspection.NotificationRule{ID: chi.URLParam(r, "ruleID"), ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Timezone: body.Timezone, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	h.recordNotificationAudit(r, "notification.rule.update", "inspection_notification_rule", item.ID, item.ScopeID)
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h inspectionHandler) deleteNotificationRule(w http.ResponseWriter, r *http.Request) {
+	scopeID, id := r.URL.Query().Get("scope_id"), chi.URLParam(r, "ruleID")
+	if err := h.service.(notificationAdminService).DeleteNotificationRule(r.Context(), scopeID, id); err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	h.recordNotificationAudit(r, "notification.rule.delete", "inspection_notification_rule", id, scopeID)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h inspectionHandler) recordNotificationAudit(r *http.Request, action, targetType, targetID, scopeID string) {

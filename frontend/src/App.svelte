@@ -57,6 +57,7 @@
     usersAtScopes
   } from './features/access/accessUtils';
   import { formatDate } from './lib/format';
+  import { fetchLiveness, type BuildInfo } from './lib/health';
   import MessageBanner from './components/MessageBanner.svelte';
   import OpsSeekLogo from './components/OpsSeekLogo.svelte';
   import TooltipPortal from './components/TooltipPortal.svelte';
@@ -217,6 +218,17 @@
   let applicationResourceResult: ApplicationResourceCreationResult | null =
     null;
   let applicationResourceCancelledId = '';
+  const frontendBuild: BuildInfo = {
+    version: import.meta.env.VITE_OPSK_VERSION || 'dev',
+    commit: import.meta.env.VITE_OPSK_COMMIT || 'unknown',
+    build_time: import.meta.env.VITE_OPSK_BUILD_TIME || 'unknown'
+  };
+  let backendBuild: BuildInfo = {
+    version: '加载中',
+    commit: '—',
+    build_time: '—'
+  };
+  let brandTooltip = '';
 
   $: scopeChoices = buildScopeChoices(platform, teams, projects);
   $: activeScope =
@@ -229,6 +241,17 @@
   $: selectedProject =
     selectedTeamProjects.find((project) => project.id === selectedProjectId) ??
     null;
+  $: brandTooltip = [
+    '前端',
+    `版本：${frontendBuild.version}`,
+    `Commit：${frontendBuild.commit}`,
+    `构建时间：${frontendBuild.build_time}`,
+    '',
+    '后端',
+    `版本：${backendBuild.version}`,
+    `Commit：${backendBuild.commit}`,
+    `构建时间：${backendBuild.build_time}`
+  ].join('\n');
   $: visibleProjects = selectedScopeId
     ? activeScope?.type === 'platform'
       ? projects
@@ -388,8 +411,21 @@
     const sessionContext = await api.sessionContext();
     isPlatformAdmin = sessionContext.platform_admin;
     hasPlatformRole = sessionContext.platform_role;
+    void loadBackendBuild();
     await loadWorkspace();
     if (sessionNotice) notice = sessionNotice;
+  }
+
+  async function loadBackendBuild() {
+    try {
+      backendBuild = await fetchLiveness();
+    } catch {
+      backendBuild = {
+        version: '不可用',
+        commit: '—',
+        build_time: '—'
+      };
+    }
   }
 
   async function loadWorkspace() {
@@ -975,11 +1011,17 @@
       on:mouseenter={() => (sidebarHovered = true)}
       on:mouseleave={() => (sidebarHovered = false)}
     >
-      <div class="brand">
+      <button
+        type="button"
+        class="brand"
+        aria-label="返回总览"
+        data-tooltip={brandTooltip}
+        on:click={() => chooseView('overview')}
+      >
         <OpsSeekLogo size={30} /><span class="brand-copy"
           >OpsSeek<small>智能诊断平台</small></span
         >
-      </div>
+      </button>
       <button
         type="button"
         class="workspace-label"
@@ -1424,6 +1466,8 @@
         {#if InspectionPage}<InspectionPage
           scopeId={selectedScopeId}
           {executableTargets}
+          {teams}
+          {projects}
           {experts}
           {expertGroups}
           {skills}

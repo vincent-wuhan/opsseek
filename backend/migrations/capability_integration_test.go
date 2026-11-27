@@ -240,7 +240,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)
-	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Timezone: "UTC", Status: inspection.TaskActive, Timeout: time.Minute, TargetLabels: map[string]string{}, NotificationMode: inspection.NotifyNone, MaxTokens: 100, MaxToolCalls: 2}, "")
+	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Timezone: "UTC", Status: inspection.TaskActive, Timeout: time.Minute, TargetLabels: map[string]string{}, MaxTokens: 100, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if run, _, _, err := store.GetRun(ctx, second); err != nil || run.Status != inspection.RunCancelled {
 		t.Fatalf("queued run not cancelled %v %v", run, err)
 	}
-	if err = store.CompleteRun(ctx, first, job.ID, "worker", inspection.ExecutionResult{ReportMarkdown: "已完成", NotificationDecision: "skip"}, nil); err != nil {
+	if err = store.CompleteRun(ctx, first, job.ID, "worker", inspection.ExecutionResult{ReportMarkdown: "已完成", ResultLevel: inspection.ResultNormal}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.FinishJob(ctx, job.ID, "worker", nil); err != nil {

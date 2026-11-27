@@ -13,6 +13,9 @@ otelExporterEndpoint: ""
 cacheBackend: postgres
 storageBackend: postgres
 storageS3Provider: minio
+repositoryCacheRoot: /tmp/opsseek-repository-cache
+repositoryCacheMaxSize: 4GiB
+repositoryTimeout: 5m
 messageQueue:
   backend: postgres
 nats:

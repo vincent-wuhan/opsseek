@@ -360,6 +360,12 @@ func TestRepositoryRevisionsMarksDefaultAndResolvesCommitOnBranch(t *testing.T) 
 	if err != nil || resolved != first {
 		t.Fatalf("ResolveBranchCommit() = %q, %v; want %q", resolved, err, first)
 	}
+	if err := ValidateRepositorySelection(context.Background(), ConnectionInput{Path: d}, "main", first); err != nil {
+		t.Fatalf("ValidateRepositorySelection() error = %v", err)
+	}
+	if err := ValidateRepositorySelection(context.Background(), ConnectionInput{Path: d}, "", ""); err != nil {
+		t.Fatalf("ValidateRepositorySelection() default selection error = %v", err)
+	}
 	preview, err := PreviewRepository(context.Background(), ConnectionInput{Path: d}, "main", first)
 	if err != nil || preview.Branch != "main" || preview.CommitID != first || len(preview.Branches) != 1 || len(preview.Entries) != 1 {
 		t.Fatalf("PreviewRepository() = %+v, %v", preview, err)

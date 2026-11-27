@@ -362,7 +362,7 @@
   .dialog-target-mask {
     position: fixed;
     z-index: 0;
-    background: var(--theme-overlay);
+    background: var(--theme-overlay-subtle);
     pointer-events: auto;
   }
 </style>

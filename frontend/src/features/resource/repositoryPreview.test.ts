@@ -55,6 +55,18 @@ describe('repository preview tree', () => {
     ).toEqual(['src', 'src/main.ts', 'src/lib', 'README.md']);
   });
 
+  it('keeps an unloaded directory expandable', () => {
+    const tree = buildRepositoryPreviewTree([
+      { path: 'src', type: 'directory' },
+      { path: 'README.md', type: 'file', size: 5 }
+    ]);
+
+    expect(tree[0]).toMatchObject({ path: 'src', type: 'directory', children: [] });
+    expect(
+      visibleRepositoryPreviewNodes(tree, new Set(['src'])).map(({ path }) => path)
+    ).toEqual(['src', 'README.md']);
+  });
+
   it('formats file sizes with readable units', () => {
     expect(formatFileSize(0)).toBe('0 B');
     expect(formatFileSize(512)).toBe('512 B');

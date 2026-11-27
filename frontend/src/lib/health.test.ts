@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { appURL, toStatusRows, type HealthReport } from './health';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  appURL,
+  fetchLiveness,
+  toStatusRows,
+  type HealthReport
+} from './health';
 
 describe('toStatusRows', () => {
   it('maps dependency health to stable status rows', () => {
@@ -46,6 +51,35 @@ describe('appURL', () => {
       'http://localhost:5173/api/v1/teams'
     );
 
+    base.remove();
+  });
+});
+
+describe('fetchLiveness', () => {
+  it('loads backend build metadata from the lightweight liveness endpoint', async () => {
+    const base = document.createElement('base');
+    base.href = 'http://localhost:5173/opsseek/';
+    document.head.append(base);
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            version: 'v1.2.3',
+            commit: 'abc123',
+            build_time: '2026-11-27T00:00:00Z'
+          })
+        )
+      );
+
+    await expect(fetchLiveness()).resolves.toEqual({
+      version: 'v1.2.3',
+      commit: 'abc123',
+      build_time: '2026-11-27T00:00:00Z'
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      'http://localhost:5173/opsseek/health/live'
+    );
     base.remove();
   });
 });

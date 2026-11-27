@@ -27,13 +27,13 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)
-	task := inspection.Task{ScopeID: scope, Name: "草稿", Status: inspection.TaskDraft, Timezone: "UTC", TargetLabels: map[string]string{}, NotificationMode: inspection.NotifyNone, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2, NotificationChannelIDs: []string{channel}}
+	task := inspection.Task{ScopeID: scope, Name: "草稿", Status: inspection.TaskDraft, Timezone: "UTC", TargetLabels: map[string]string{}, Labels: map[string]string{"env": "test"}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}
 	saved, err := store.CreateTask(ctx, task, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	items, err := store.ListTasks(ctx, scope)
-	if err != nil || len(items) != 1 || len(items[0].NotificationChannelIDs) != 1 {
+	if err != nil || len(items) != 1 || items[0].Labels["env"] != "test" {
 		t.Fatalf("task readback: %#v %v", items, err)
 	}
 	if n, err := store.ScheduleDue(ctx, time.Now()); err != nil || n != 0 {
@@ -46,7 +46,6 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved.ID = ""
-	saved.NotificationChannelIDs = nil
 	saved.Retries = 1
 	targets, err := store.ResolveTargets(ctx, saved)
 	if err != nil || len(targets) != 1 {

@@ -60,6 +60,33 @@ func TestMongoDBResourceSchema(t *testing.T) {
 	}
 }
 
+func TestEndpointResourceSchemasAllowTimeoutSeconds(t *testing.T) {
+	items, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := items[0].sql
+	for _, kind := range []string{
+		"Kubernetes", "Nacos", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager",
+		"PostgreSQL", "Oracle", "RabbitMQ", "NATS", "MinIO", "MySQL", "Redis", "Kafka",
+	} {
+		var schema string
+		for _, line := range strings.Split(sql, "\n") {
+			if strings.Contains(line, "INSERT INTO resource_schemas") && strings.Contains(line, "'"+kind+"', 1,") {
+				schema = line
+				break
+			}
+		}
+		if schema == "" {
+			t.Errorf("%s schema missing", kind)
+			continue
+		}
+		if !strings.Contains(schema, "\"timeout_seconds\"") {
+			t.Errorf("%s schema does not allow timeout_seconds", kind)
+		}
+	}
+}
+
 func TestBaselineDefinesLatestColumnsWithoutIncrementalChanges(t *testing.T) {
 	items, err := load()
 	if err != nil {

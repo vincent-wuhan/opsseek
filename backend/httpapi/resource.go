@@ -159,11 +159,7 @@ func (h resourceHandler) createResource(writer http.ResponseWriter, request *htt
 	if !decodeRequest(writer, request, &body) {
 		return
 	}
-	input := resource.CreateInput{ScopeID: body.ScopeID, Kind: body.Kind, Subtype: body.Subtype, AgentRef: body.AgentRef, SchemaVersion: body.SchemaVersion, Name: body.Name, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
-	if body.Credential != nil {
-		input.Credential = &resource.CredentialInput{Purpose: valueOrEmpty(body.Credential.Purpose), Secret: body.Credential.Secret}
-	}
-	item, err := h.resources.Create(request.Context(), input)
+	item, err := h.resources.Create(request.Context(), resourceCreateInput(body))
 	if err != nil {
 		writeResourceError(writer, request, err)
 		return
@@ -171,6 +167,14 @@ func (h resourceHandler) createResource(writer http.ResponseWriter, request *htt
 	h.record(request, "resource.create", "resource", item.ID, item.ScopeID)
 	writer.Header().Set("Location", request.URL.Path+"/"+item.ID)
 	writeJSON(writer, http.StatusCreated, item)
+}
+
+func resourceCreateInput(body createResourceRequest) resource.CreateInput {
+	input := resource.CreateInput{ScopeID: body.ScopeID, Kind: body.Kind, Subtype: body.Subtype, AgentRef: body.AgentRef, SchemaVersion: body.SchemaVersion, Name: body.Name, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
+	if body.Credential != nil {
+		input.Credential = &resource.CredentialInput{Purpose: valueOrEmpty(body.Credential.Purpose), Secret: body.Credential.Secret}
+	}
+	return input
 }
 
 func (h resourceHandler) getResource(writer http.ResponseWriter, request *http.Request) {

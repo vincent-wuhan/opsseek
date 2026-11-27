@@ -108,11 +108,12 @@
     {@const resourceCheck = resourceConnectionChecks[resource.id]}
     {#if column.key === 'resource'}
       <span class="entity-summary"
-        ><span class="entity-icon resource-icon"
+        ><span class="catalog-icon"
           ><ResourceBrandIcon
             {resource}
             fallback={resourceCategoryIcon(resource.kind) ||
               resourceIcon(resource.kind)}
+            size={20}
             brandOnly
             monochrome
           /></span

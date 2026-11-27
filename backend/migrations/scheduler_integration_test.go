@@ -27,7 +27,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := inspection.NewStore(pool), inspection.NewStore(pool)
-	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, Cron: "* * * * *", Timezone: "UTC", TargetLabels: map[string]string{}, TargetResourceIDs: []string{resource}, NotificationMode: inspection.NotifyNone, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
+	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, Cron: "* * * * *", Timezone: "UTC", TargetLabels: map[string]string{}, TargetResourceIDs: []string{resource}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

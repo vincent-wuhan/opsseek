@@ -123,7 +123,7 @@ func cloneRepository(ctx context.Context, in ConnectionInput, source, target str
 	if ep.Protocol == "ssh" {
 		auth = timedSSHAuth{auth.(gitSSH.AuthMethod), ctx, time.Duration(timeout) * time.Second}
 	}
-	options := &git.CloneOptions{URL: source, Auth: auth, Tags: git.NoTags, Mirror: bare}
+	options := &git.CloneOptions{URL: source, Auth: auth, Tags: git.NoTags, Mirror: bare, Depth: in.CloneDepth}
 	if in.Branch != "" {
 		options.ReferenceName = plumbing.NewBranchReferenceName(in.Branch)
 	}
@@ -247,13 +247,57 @@ func nativeRevisions(ctx context.Context, r *git.Repository, limit int) ([]Branc
 }
 
 func nativeTreeFromRepository(ctx context.Context, r *git.Repository, revision, path, directory string) ([]TreeEntry, error) {
+	entries, _, err := nativeTreeFromRepositoryLimit(ctx, r, revision, path, directory, 0, true)
+	return entries, err
+}
+
+func nativeTreePreviewFromRepository(ctx context.Context, r *git.Repository, revision, path, directory string) ([]TreeEntry, bool, error) {
 	c, err := resolveCommit(r, revision)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	tree, err := c.Tree()
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if path != "" && path != "." {
+		tree, err = tree.Tree(path)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	entries := make([]TreeEntry, 0, len(tree.Entries))
+	for _, entry := range tree.Entries {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		entryPath := entry.Name
+		if path != "" && path != "." {
+			entryPath = path + "/" + entry.Name
+		}
+		item := TreeEntry{Path: displayScopedPath(directory, entryPath), Type: "file"}
+		if entry.Mode == filemode.Dir {
+			item.Type = "directory"
+		} else if entry.Mode != filemode.Submodule {
+			blob, err := r.BlobObject(entry.Hash)
+			if err != nil {
+				return nil, false, err
+			}
+			item.Size = blob.Size
+		}
+		entries = append(entries, item)
+	}
+	return entries, false, nil
+}
+
+func nativeTreeFromRepositoryLimit(ctx context.Context, r *git.Repository, revision, path, directory string, limit int, includeSize bool) ([]TreeEntry, bool, error) {
+	c, err := resolveCommit(r, revision)
+	if err != nil {
+		return nil, false, err
+	}
+	tree, err := c.Tree()
+	if err != nil {
+		return nil, false, err
 	}
 	entries := []TreeEntry{}
 	walker := object.NewTreeWalker(tree, true, nil)
@@ -264,10 +308,10 @@ func nativeTreeFromRepository(ctx context.Context, r *git.Repository, revision, 
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if entry.Mode == filemode.Dir {
 			continue
@@ -276,16 +320,37 @@ func nativeTreeFromRepository(ctx context.Context, r *git.Repository, revision, 
 			continue
 		}
 		var size int64
-		if entry.Mode != filemode.Submodule {
+		if includeSize && entry.Mode != filemode.Submodule {
 			blob, err := r.BlobObject(entry.Hash)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			size = blob.Size
 		}
-		entries = append(entries, TreeEntry{Path: displayScopedPath(directory, name), Type: "file", Size: size})
+		item := TreeEntry{Path: displayScopedPath(directory, name), Type: "file"}
+		if includeSize {
+			item.Size = size
+		}
+		entries = append(entries, item)
+		if limit > 0 && len(entries) >= limit {
+			for {
+				nextName, nextEntry, nextErr := walker.Next()
+				if errors.Is(nextErr, io.EOF) {
+					return entries, false, nil
+				}
+				if nextErr != nil {
+					return nil, false, nextErr
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, false, err
+				}
+				if nextEntry.Mode != filemode.Dir && (path == "" || path == "." || nextName == path || strings.HasPrefix(nextName, path+"/")) {
+					return entries, true, nil
+				}
+			}
+		}
 	}
-	return entries, nil
+	return entries, false, nil
 }
 
 func nativeTree(ctx context.Context, root, revision, path, directory string) ([]TreeEntry, error) {

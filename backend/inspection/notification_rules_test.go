@@ -1,0 +1,57 @@
+package inspection
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRuleConditionsUseExplicitValueAndConditionRelations(t *testing.T) {
+	rule := NotificationRule{ConditionMatch: "all", Conditions: []RuleCondition{
+		{Field: "scope_type", Operator: "equals", Values: []string{"project", "team"}, ValueMatch: "any"},
+		{Field: "task_label", LabelKey: "env", Operator: "not_equals", Values: []string{"dev", "test"}, ValueMatch: "all"},
+		{Field: "result_level", Operator: "equals", Values: []string{ResultWarning, ResultCritical}, ValueMatch: "any"},
+	}}
+	if !ruleMatches(rule, Task{Labels: map[string]string{"env": "prod"}}, ResultWarning, "project") {
+		t.Fatal("expected rule to match")
+	}
+	if ruleMatches(rule, Task{Labels: map[string]string{"env": "dev"}}, ResultWarning, "project") {
+		t.Fatal("negative condition should reject matching value")
+	}
+}
+
+func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
+	rule := NotificationRule{ActiveStart: "22:00", ActiveEnd: "06:00", Timezone: "UTC"}
+	if !ruleIsActiveAt(rule, time.Date(2026, 1, 1, 23, 0, 0, 0, time.UTC)) || !ruleIsActiveAt(rule, time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC)) || ruleIsActiveAt(rule, time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)) {
+		t.Fatal("cross-midnight active window mismatch")
+	}
+}
+
+func TestNotificationTemplateSupportsVariablesConditionsAndLoops(t *testing.T) {
+	rule := NotificationRule{
+		SubjectTemplate: "{{ .Task.Name }} / {{ .Result.LevelLabel }} / {{ .Scope.Type }}",
+		BodyTemplate:    "{{ if eq .Result.Level \"critical\" }}立即处理{{ end }}\n{{ range .Alerts }}[{{ .Severity }}] {{ .Title }}\n{{ end }}{{ .Result.Content }}",
+	}
+	run := Run{Status: RunFailed, ResultLevel: ResultCritical, ReportMarkdown: "数据库不可用", NotificationReason: "连接失败", WindowStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	subject, body := renderNotificationTemplate(rule, Task{Name: "数据库巡检", ScopeID: "project-1"}, run, "project", []string{"resource-1"}, []AlertInput{{Severity: ResultCritical, Title: "数据库不可用"}})
+	if subject != "数据库巡检 / 严重 / project" {
+		t.Fatalf("subject = %q", subject)
+	}
+	for _, expected := range []string{"立即处理", "[critical] 数据库不可用", "数据库不可用"} {
+		if !strings.Contains(body, expected) {
+			t.Fatalf("body %q does not contain %q", body, expected)
+		}
+	}
+}
+
+func TestNotificationTemplateRejectsInvalidSyntax(t *testing.T) {
+	if err := validateNotificationTemplate("body", "{{ if .Result.Level }}"); err == nil {
+		t.Fatal("invalid template syntax accepted")
+	}
+}
+
+func TestNotificationTemplateSupportsPreviousPlaceholders(t *testing.T) {
+	if err := validateNotificationTemplate("body", "{{task.name}} {{result.level}} {{report}}"); err != nil {
+		t.Fatalf("previous template syntax rejected: %v", err)
+	}
+}

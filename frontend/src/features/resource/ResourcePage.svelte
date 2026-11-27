@@ -131,7 +131,7 @@
   } from './resourceWorkflow';
   import { parseLabels } from '../../lib/labels';
   import { appURL } from '../../lib/health';
-  import { api, request } from '../../lib/api';
+  import { api, request, uploadWithProgressEvents } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import type {
     ConnectionCheck,
@@ -189,6 +189,21 @@
       mcpServerResourceId: string;
       connectionOverride: boolean;
     };
+  };
+
+  type BundlePreviewPayload = {
+    entries?: RepositoryPreviewEntry[];
+    branches?: RepositoryBranchRevision[];
+    default_branch?: string;
+    commit_id?: string;
+  };
+
+  type BundleUploadPayload = {
+    commit_id?: string;
+    default_branch?: string;
+    storage_key?: string;
+    storage_backend?: string;
+    preview?: BundlePreviewPayload;
   };
 
   export let visibleResources: Resource[] = [];
@@ -469,6 +484,8 @@
   let repositoryDefaultBranch = 'main';
   let repositoryBundleFile: File | null = null;
   let repositoryBundleUploading = false;
+  let repositoryBundleUploadProgress: number | null = null;
+  let repositoryBundleUploadStatus = '';
   let repositoryBundleUploaded = false;
   let repositoryBundleUploadedResourceId = '';
   let repositoryConfigurationAttempted = false;
@@ -479,6 +496,7 @@
     size?: number;
   }> = [];
   let repositoryPreviewBranches: RepositoryBranchRevision[] = [];
+  let repositoryPreviewDirectories: string[] = [];
   let repositoryRevisionFetchTimer: ReturnType<typeof setTimeout> | null = null;
   let repositoryRevisionFetchID = 0;
   let repositoryRevisionLoading = false;
@@ -1063,10 +1081,13 @@
     repositorySelectedCommit = savedRevision.commitID;
     repositoryBundleFile = null;
     repositoryBundleUploading = false;
+    repositoryBundleUploadProgress = null;
+    repositoryBundleUploadStatus = '';
     repositoryBundleUploaded = false;
     repositoryBundleUploadedResourceId = '';
     repositoryPreviewEntries = [];
     repositoryPreviewBranches = [];
+    repositoryPreviewDirectories = [];
     repositoryPreviewVisible = false;
     repositoryPreviewMessage = '';
     repositoryPreviewBusy = false;
@@ -1984,12 +2005,15 @@
     repositoryDefaultBranch = 'main';
     repositoryBundleFile = null;
     repositoryBundleUploading = false;
+    repositoryBundleUploadProgress = null;
+    repositoryBundleUploadStatus = '';
     repositoryBundleUploaded = false;
     repositoryBundleUploadedResourceId = '';
     repositoryConfigurationAttempted = false;
     editingRepositoryResourceId = '';
     repositoryPreviewEntries = [];
     repositoryPreviewBranches = [];
+    repositoryPreviewDirectories = [];
     repositorySelectedBranch = '';
     repositorySelectedCommit = '';
     repositoryPreviewVisible = false;
@@ -2646,8 +2670,22 @@
           (!repositoryBundleFile || repositoryBundleUploaded)
         );
   }
-  function applyRepositoryPreview(data: any) {
-    repositoryPreviewEntries = Array.isArray(data.entries) ? data.entries : [];
+  function applyRepositoryPreview(data: any, directory = '') {
+    const entries = Array.isArray(data.entries) ? data.entries : [];
+    if (directory) {
+      const existing = new Set(repositoryPreviewEntries.map((entry) => entry.path));
+      repositoryPreviewEntries = [
+        ...repositoryPreviewEntries,
+        ...entries.filter((entry: RepositoryPreviewEntry) => !existing.has(entry.path))
+      ];
+      repositoryPreviewDirectories = [
+        ...repositoryPreviewDirectories,
+        directory
+      ];
+    } else {
+      repositoryPreviewEntries = entries;
+      repositoryPreviewDirectories = [''];
+    }
     repositoryPreviewBranches = Array.isArray(data.branches)
       ? data.branches
       : [];
@@ -2714,7 +2752,8 @@
   }
   async function previewRepositoryDraft(
     branch = repositorySelectedBranch || repositoryDefaultBranch,
-    commitID = repositorySelectedCommit
+    commitID = repositorySelectedCommit,
+    directory = ''
   ) {
     if (
       editingRepositoryResourceId &&
@@ -2722,13 +2761,16 @@
       !repositoryUsername.trim() &&
       !repositoryPassword
     ) {
-      await previewRepository(editingRepositoryResourceId, branch, commitID);
+      await previewRepository(editingRepositoryResourceId, branch, commitID, directory);
       return;
     }
     repositoryPreviewBusy = true;
-    repositoryPreviewVisible = false;
-    repositoryPreviewMessage = '';
-    repositoryPreviewEntries = [];
+    if (!directory) {
+      repositoryPreviewVisible = false;
+      repositoryPreviewMessage = '';
+      repositoryPreviewEntries = [];
+      repositoryPreviewDirectories = [];
+    }
     repositoryDraftTest = { busy: true };
     try {
       const data = await request<{
@@ -2744,10 +2786,11 @@
           branch: branch.trim() || 'main',
           commit_id: commitID,
           username: repositoryUsername.trim(),
-          password: repositoryPassword
+          password: repositoryPassword,
+          directory
         })
       });
-      applyRepositoryPreview(data);
+      applyRepositoryPreview(data, directory);
       repositoryDraftTest = {
         status: 'succeeded',
         message: '仓库内容读取通过'
@@ -4723,7 +4766,7 @@
     editingNacosResourceId = '';
     resourceAddStep = 1;
   }
-  async function persistRepositoryWorkflow(
+  function validateRepositoryWorkflow(
     saveSelection = false,
     showValidation = true
   ) {
@@ -4745,6 +4788,12 @@
       if (parsed.username || parsed.password)
         throw new Error('Git 凭据不得写入 URL，请使用凭据字段。');
     }
+  }
+
+  function repositoryWorkflowInput(
+    saveSelection = false,
+    includeBundleConfig = true
+  ) {
     const existingID =
       repositoryBundleUploadedResourceId || editingRepositoryResourceId;
     const existing = existingID
@@ -4801,11 +4850,25 @@
       ...(saveSelection ||
       resourceAddSubtype === 'Git' ||
       !existing ||
-      repositoryBundleFile
+      (repositoryBundleFile && includeBundleConfig)
         ? { config }
         : {}),
       ...(credential ? { credential } : {})
     };
+    return { existing, config, credential, body };
+  }
+
+  async function persistRepositoryWorkflow(
+    saveSelection = false,
+    showValidation = true,
+    announce = true,
+    includeBundleConfig = true
+  ) {
+    validateRepositoryWorkflow(saveSelection, showValidation);
+    const { existing, config, credential, body } = repositoryWorkflowInput(
+      saveSelection,
+      includeBundleConfig
+    );
     if (!existing) {
       const created = await createResourceRecord({
         scope_id: resourceCreateScopeId,
@@ -4820,7 +4883,7 @@
       selectedResourceId = created.id;
       if (resourceAddSubtype === 'Bundle')
         editingRepositoryResourceId = created.id;
-      onNotice(`Repository“${created.name}”已创建`);
+      if (announce) onNotice(`Repository“${created.name}”已创建`);
       return created;
     }
     const updated = await updateWorkflowResourceRecord(existing.id, body);
@@ -4828,23 +4891,16 @@
       resource.id === updated.id ? updated : resource
     );
     selectedResourceId = updated.id;
-    onNotice(`Repository“${updated.name}”已更新`);
+    if (announce) onNotice(`Repository“${updated.name}”已更新`);
     return updated;
   }
 
-  async function uploadRepositoryBundle(resourceID: string) {
-    if (!repositoryBundleFile) throw new Error('请先选择 Bundle 文件。');
-    const body = new FormData();
-    body.append('bundle', repositoryBundleFile);
-    const data = await request<{
-      commit_id?: string;
-      default_branch?: string;
-      storage_key?: string;
-      storage_backend?: string;
-    }>(`api/v1/resources/${resourceID}/bundle`, {
-      method: 'POST',
-      body
-    });
+  function bundleUploadResult(data: {
+    commit_id?: string;
+    default_branch?: string;
+    storage_key?: string;
+    storage_backend?: string;
+  }) {
     const commitID = String(data.commit_id ?? '');
     if (!commitID) throw new Error('Bundle 上传成功，但未返回 commit ID。');
     const branch = String(data.default_branch ?? '');
@@ -4853,6 +4909,11 @@
     const storageBackend = String(data.storage_backend ?? '');
     if (!storageKey || !storageBackend)
       throw new Error('Bundle 上传成功，但未返回存储元数据。');
+    return { branch, commitID, storageKey, storageBackend };
+  }
+
+  function applyBundleUpload(resourceID: string, data: BundleUploadPayload) {
+    const uploaded = bundleUploadResult(data);
     repositoryBundleUploaded = true;
     resources = resources.map((resource) =>
       resource.id === resourceID
@@ -4860,24 +4921,83 @@
             ...resource,
             config: {
               ...resource.config,
-              storage_key: storageKey,
-              storage_backend: storageBackend
+              storage_key: uploaded.storageKey,
+              storage_backend: uploaded.storageBackend,
+              default_branch: uploaded.branch,
+              endpoint: `${resourceID} [${uploaded.branch}·${uploaded.commitID}]`
             }
           }
         : resource
     );
-    return { branch, commitID };
+    return { ...uploaded, preview: data.preview };
+  }
+
+  function updateBundleUploadProgress(progress: number) {
+    repositoryBundleUploadProgress = progress;
+    repositoryBundleUploadStatus = `上传 ${Math.round(progress)}%`;
+  }
+
+  function updateBundleUploadPhase(phase: string) {
+    repositoryBundleUploadStatus =
+      {
+        validating: '正在校验 Bundle…',
+        merging: '正在合并 Bundle…',
+        previewing: '正在生成仓库预览…'
+      }[phase] ?? '正在处理 Bundle…';
+  }
+
+  async function uploadRepositoryBundle(resourceID: string) {
+    if (!repositoryBundleFile) throw new Error('请先选择 Bundle 文件。');
+    const body = new FormData();
+    body.append('bundle', repositoryBundleFile);
+    const data = await uploadWithProgressEvents<BundleUploadPayload>(
+      `api/v1/resources/${resourceID}/bundle`,
+      body,
+      updateBundleUploadProgress,
+      updateBundleUploadPhase
+    );
+    return applyBundleUpload(resourceID, data);
+  }
+
+  async function createAndUploadRepositoryBundle(
+    resource: Record<string, unknown>
+  ) {
+    if (!repositoryBundleFile) throw new Error('请先选择 Bundle 文件。');
+    const body = new FormData();
+    body.append('resource', JSON.stringify(resource));
+    body.append('bundle', repositoryBundleFile);
+    const data = await uploadWithProgressEvents<{
+      resource?: Resource;
+      upload?: BundleUploadPayload;
+    }>(
+      'api/v1/repository/bundles',
+      body,
+      updateBundleUploadProgress,
+      updateBundleUploadPhase
+    );
+    if (!data.resource?.id || !data.upload)
+      throw new Error('Bundle 上传成功，但未返回资源信息。');
+    resources = [data.resource, ...resources];
+    const uploaded = applyBundleUpload(data.resource.id, data.upload);
+    selectedResourceId = data.resource.id;
+    editingRepositoryResourceId = data.resource.id;
+    repositoryBundleUploadedResourceId = data.resource.id;
+    return { resource: data.resource, ...uploaded };
   }
 
   async function previewRepository(
     resourceID: string,
     branch = '',
-    commitID = ''
+    commitID = '',
+    directory = ''
   ) {
     repositoryPreviewBusy = true;
-    repositoryPreviewVisible = false;
-    repositoryPreviewMessage = '';
-    repositoryPreviewEntries = [];
+    if (!directory) {
+      repositoryPreviewVisible = false;
+      repositoryPreviewMessage = '';
+      repositoryPreviewEntries = [];
+      repositoryPreviewDirectories = [];
+    }
     repositoryDraftTest = { busy: true };
     try {
       const data = await request<{
@@ -4886,9 +5006,9 @@
         default_branch?: string;
         commit_id?: string;
       }>(
-        `api/v1/resources/${resourceID}/repository/tree?${new URLSearchParams({ branch, commit_id: commitID })}`
+        `api/v1/resources/${resourceID}/repository/tree?${new URLSearchParams({ branch, commit_id: commitID, directory })}`
       );
-      applyRepositoryPreview(data);
+      applyRepositoryPreview(data, directory);
       repositoryDraftTest = {
         status: 'succeeded',
         message: '仓库内容读取通过'
@@ -4908,17 +5028,67 @@
   async function uploadRepositoryFromWorkflow() {
     if (!repositoryBundleFile || repositoryBundleUploading) return;
     repositoryBundleUploading = true;
+    repositoryBundleUploadProgress = 0;
+    repositoryBundleUploadStatus = '准备上传…';
     repositoryConfigurationAttempted = false;
     repositoryWorkflowError = '';
+    let bundleUploaded = false;
+    let bundleUploadCompleted = false;
     try {
-      const saved = await persistRepositoryWorkflow(false, false);
-      const uploaded = await uploadRepositoryBundle(saved.id);
-      repositoryBundleUploadedResourceId = saved.id;
-      await previewRepository(saved.id, uploaded.branch, uploaded.commitID);
+      validateRepositoryWorkflow(false, false);
+      const workflow = repositoryWorkflowInput(false);
+      let resourceID: string;
+      let name: string;
+      let uploaded: {
+        branch: string;
+        commitID: string;
+        preview?: BundlePreviewPayload;
+      };
+      if (!workflow.existing) {
+        const created = await createAndUploadRepositoryBundle({
+          scope_id: resourceCreateScopeId,
+          kind: 'Repository',
+          subtype: resourceAddSubtype,
+          name: resourceName.trim(),
+          labels: workflow.body.labels,
+          config: workflow.config,
+          ...(workflow.credential ? { credential: workflow.credential } : {})
+        });
+        bundleUploaded = true;
+        resourceID = created.resource.id;
+        name = created.resource.name;
+        uploaded = created;
+      } else {
+        resourceID = workflow.existing.id;
+        name = workflow.existing.name;
+        uploaded = await uploadRepositoryBundle(resourceID);
+        bundleUploaded = true;
+        const saved = await persistRepositoryWorkflow(false, false, false, false);
+        name = saved.name;
+      }
+      repositoryBundleUploadedResourceId = resourceID;
+      if (uploaded.preview) {
+        applyRepositoryPreview(uploaded.preview);
+        repositoryDraftTest = {
+          status: 'succeeded',
+          message: 'Bundle 已校验、合并并生成仓库预览'
+        };
+      } else {
+        repositoryBundleUploadStatus = '正在预览仓库内容…';
+        await previewRepository(resourceID, uploaded.branch, uploaded.commitID);
+      }
+      repositoryBundleUploadStatus = '完成';
+      bundleUploadCompleted = true;
+      onNotice(`Repository“${name}”Bundle 上传并预览完成`);
     } catch (error) {
-      repositoryWorkflowError = describeError(error, 'Bundle 上传失败');
+      repositoryWorkflowError = describeError(
+        error,
+        bundleUploaded ? 'Bundle 已上传，但资源信息保存失败' : 'Bundle 上传失败'
+      );
     } finally {
       repositoryBundleUploading = false;
+      repositoryBundleUploadProgress = null;
+      if (!bundleUploadCompleted) repositoryBundleUploadStatus = '';
     }
   }
 
@@ -4937,6 +5107,28 @@
       repositoryBundleUploadedResourceId || editingRepositoryResourceId;
     if (!resourceID) return;
     await previewRepository(resourceID, branch, commitID);
+  }
+
+  async function loadRepositoryDirectory(path: string) {
+    if (
+      !path ||
+      repositoryPreviewBusy ||
+      repositoryPreviewDirectories.includes(path)
+    )
+      return;
+    if (resourceAddSubtype === 'Git') {
+      await previewRepositoryDraft(repositorySelectedBranch, repositorySelectedCommit, path);
+      return;
+    }
+    const resourceID =
+      repositoryBundleUploadedResourceId || editingRepositoryResourceId;
+    if (resourceID)
+      await previewRepository(
+        resourceID,
+        repositorySelectedBranch,
+        repositorySelectedCommit,
+        path
+      );
   }
 
   async function continueRepositoryWorkflow() {
@@ -6213,12 +6405,17 @@
                     ></strong
                   >
                   <span class="repository-upload-note"
-                    >{repositoryBundleConfigured && !repositoryBundleFile
+                    >{repositoryBundleUploading ||
+                    repositoryBundleUploadStatus === '完成'
+                      ? repositoryBundleUploadStatus
+                      : repositoryPreviewBusy
+                        ? '正在预览仓库内容。'
+                        : repositoryBundleConfigured && !repositoryBundleFile
                       ? '已有 Bundle，可上传新文件替换。'
                       : repositoryBundleUploaded
                         ? 'Bundle 已上传。'
                         : '选择或拖入 Bundle 文件。'}
-                    <RepositoryBundleGuide workflow /></span
+                    <RepositoryBundleGuide /></span
                   >
                 </header>
                 <FileUpload
@@ -6229,12 +6426,17 @@
                     '选择或拖入 Bundle 文件'}
                   showUploadButton
                   uploading={repositoryBundleUploading}
+                  uploadProgress={repositoryBundleUploadProgress}
+                  uploadStatus={repositoryBundleUploadStatus}
                   disabled={repositoryPreviewBusy}
                   on:upload={() => void uploadRepositoryFromWorkflow()}
                   on:change={() => {
                     repositoryBundleUploaded = false;
+                    repositoryBundleUploadProgress = null;
+                    repositoryBundleUploadStatus = '';
                     repositoryPreviewVisible = false;
                     repositoryPreviewEntries = [];
+                    repositoryPreviewDirectories = [];
                     repositorySelectedBranch = '';
                     repositorySelectedCommit = '';
                     repositoryWorkflowError = '';
@@ -6248,6 +6450,7 @@
                 ? '可在右侧选择分支和 commit'
                 : '选择分支和 commit 后将即时更新目录'}
               entries={repositoryPreviewEntries}
+              loadedDirectories={repositoryPreviewDirectories}
               branches={repositoryPreviewBranches}
               bind:selectedBranch={repositorySelectedBranch}
               bind:selectedCommit={repositorySelectedCommit}
@@ -6257,8 +6460,12 @@
               showRevisionSelector={resourceAddSubtype !== 'Git'}
               showPreviewArea={repositoryPreviewVisible ||
                 repositoryPreviewBusy ||
+                repositoryBundleUploading ||
                 Boolean(repositoryPreviewMessage)}
               busy={repositoryPreviewBusy || repositoryBundleUploading}
+              busyMessage={repositoryBundleUploading
+                ? repositoryBundleUploadStatus || '正在处理 Bundle…'
+                : '正在预览仓库内容…'}
               failed={Boolean(repositoryPreviewMessage)}
               on:refresh={() =>
                 resourceAddSubtype === 'Git'
@@ -6269,6 +6476,8 @@
                       repositorySelectedCommit
                     )}
               on:revisionchange={selectRepositoryRevision}
+              on:directoryopen={(event) =>
+                void loadRepositoryDirectory(event.detail.path)}
             />
           {:else if resourceKind === 'Repository' && resourceAddStep === 3}
             <RepositoryReviewStep

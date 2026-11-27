@@ -16,6 +16,12 @@ export interface HealthReport {
   checks: Record<string, DependencyCheck>;
 }
 
+export interface BuildInfo {
+  version: string;
+  commit: string;
+  build_time: string;
+}
+
 export interface StatusRow {
   name: string;
   status: CheckStatus;
@@ -66,4 +72,15 @@ export async function fetchHealth(signal?: AbortSignal): Promise<HealthReport> {
     throw new Error(`Health request failed with status ${response.status}`);
   }
   return report;
+}
+
+export async function fetchLiveness(signal?: AbortSignal): Promise<BuildInfo> {
+  const response = await fetch(appURL('health/live'), {
+    headers: { Accept: 'application/json' },
+    signal
+  });
+  if (!response.ok) {
+    throw new Error(`Liveness request failed with status ${response.status}`);
+  }
+  return (await response.json()) as BuildInfo;
 }

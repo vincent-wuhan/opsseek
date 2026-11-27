@@ -32,6 +32,7 @@ type ConnectionInput struct {
 	Username       string        `json:"username,omitempty"`
 	Password       string        `json:"password,omitempty"`
 	TimeoutSeconds int           `json:"timeout_seconds,omitempty"`
+	CloneDepth     int           `json:"-"`
 	StorageBackend string        `json:"storage_backend,omitempty"`
 	StorageKey     string        `json:"storage_key,omitempty"`
 	S3Endpoint     string        `json:"s3_endpoint,omitempty"`
@@ -41,9 +42,12 @@ type ConnectionInput struct {
 	S3SecretKey    string        `json:"s3_secret_key,omitempty"`
 	S3UseSSL       bool          `json:"s3_use_ssl,omitempty"`
 	Postgres       *pgxpool.Pool `json:"-"`
+	Cache          *BundleCache  `json:"-"`
 	// Directory scopes application source queries to a relative subdirectory
 	// of the repository. It is supplied by the server-side application binding.
 	Directory string `json:"-"`
+	// PreviewPath selects a relative directory beneath Directory for a UI preview.
+	PreviewPath string `json:"-"`
 	// PinnedRevision is set by the execution-scoped repository snapshot. Model
 	// supplied revisions cannot move a source-level diagnosis to another commit.
 	PinnedRevision string `json:"-"`
@@ -58,11 +62,13 @@ type BranchRevisions struct {
 
 // Preview is the repository state needed by the repository resource UI.
 type Preview struct {
-	Branch   string
-	CommitID string
-	Branches []BranchRevisions
-	Entries  []TreeEntry
+	Branch           string
+	CommitID         string
+	Branches         []BranchRevisions
+	Entries          []TreeEntry
+	EntriesTruncated bool
 }
+
 type ToolInfo struct{ Name, Description string }
 
 // Snapshot lazily materializes one repository for one Engine execution. The
@@ -360,37 +366,37 @@ func materializePostgres(ctx context.Context, in ConnectionInput) (string, func(
 		}
 		closePool = pool.Close
 	}
+	defer func() { closePool() }()
 	if strings.TrimSpace(in.StorageKey) == "" {
-		closePool()
 		return "", func() {}, errors.New("PostgreSQL repository storage key is required")
 	}
+	source := "postgres\x00" + strings.TrimSpace(in.StorageKey)
+	if in.Cache != nil {
+		var updatedAt time.Time
+		if err := pool.QueryRow(ctx, `SELECT updated_at FROM repository_bundles WHERE resource_id=$1::uuid`, in.StorageKey).Scan(&updatedAt); err != nil {
+			return "", func() {}, err
+		}
+		if repo, cleanup, ok := in.Cache.Open(source, updatedAt.UTC().Format(time.RFC3339Nano)); ok {
+			return repo, cleanup, nil
+		}
+	}
 	var bundle []byte
-	err := pool.QueryRow(ctx, `SELECT bundle FROM repository_bundles WHERE resource_id=$1::uuid`, in.StorageKey).Scan(&bundle)
+	var updatedAt time.Time
+	err := pool.QueryRow(ctx, `SELECT bundle, updated_at FROM repository_bundles WHERE resource_id=$1::uuid`, in.StorageKey).Scan(&bundle, &updatedAt)
 	if err != nil {
-		closePool()
 		return "", func() {}, err
 	}
-	dir, err := os.MkdirTemp("", "opsseek-repository-postgres-")
-	if err != nil {
-		closePool()
-		return "", func() {}, err
-	}
-	cleanup := func() { closePool(); _ = os.RemoveAll(dir) }
-	bundlePath := filepath.Join(dir, "repository.bundle")
-	if err := os.WriteFile(bundlePath, bundle, 0600); err != nil {
-		cleanup()
-		return "", func() {}, err
-	}
-	repo := filepath.Join(dir, "repo.git")
-	if err := gitrepo.Init(repo); err != nil {
-		cleanup()
-		return "", func() {}, err
-	}
-	if err := gitrepo.ImportBundle(ctx, repo, bundlePath, true); err != nil {
-		cleanup()
-		return "", func() {}, err
-	}
-	return repo, cleanup, nil
+	return materializeBundle(ctx, in.Cache, source, updatedAt.UTC().Format(time.RFC3339Nano), func(repo string) error {
+		bundlePath := filepath.Join(filepath.Dir(repo), "repository.bundle")
+		if err := os.WriteFile(bundlePath, bundle, 0600); err != nil {
+			return err
+		}
+		defer os.Remove(bundlePath)
+		if err := gitrepo.Init(repo); err != nil {
+			return err
+		}
+		return gitrepo.ImportBundle(ctx, repo, bundlePath, true)
+	})
 }
 func materializeS3(ctx context.Context, in ConnectionInput) (string, func(), error) {
 	if in.S3Endpoint == "" {
@@ -419,37 +425,48 @@ func materializeS3(ctx context.Context, in ConnectionInput) (string, func(), err
 	if err != nil {
 		return "", func() {}, err
 	}
-	dir, err := os.MkdirTemp("", "opsseek-repository-s3-")
+	info, err := client.StatObject(ctx, in.S3Bucket, in.StorageKey, minio.StatObjectOptions{})
 	if err != nil {
 		return "", func() {}, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
-	bundle := filepath.Join(dir, "repository.bundle")
-	obj, err := client.GetObject(ctx, in.S3Bucket, in.StorageKey, minio.GetObjectOptions{})
-	if err != nil {
-		cleanup()
-		return "", func() {}, err
+	source := strings.Join([]string{"s3", endpoint, in.S3Bucket, in.StorageKey}, "\x00")
+	version := strings.Join([]string{info.VersionID, info.ETag, fmt.Sprint(info.Size), info.LastModified.UTC().Format(time.RFC3339Nano)}, "\x00")
+	if repo, cleanup, ok := in.Cache.Open(source, version); ok {
+		return repo, cleanup, nil
 	}
-	f, err := os.Create(bundle)
-	if err == nil {
-		_, err = io.Copy(f, obj)
-		_ = f.Close()
+	return materializeBundle(ctx, in.Cache, source, version, func(repo string) error {
+		bundlePath := filepath.Join(filepath.Dir(repo), "repository.bundle")
+		options := minio.GetObjectOptions{VersionID: info.VersionID}
+		obj, err := client.GetObject(ctx, in.S3Bucket, in.StorageKey, options)
+		if err != nil {
+			return err
+		}
+		defer obj.Close()
+		file, err := os.OpenFile(bundlePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(file, obj)
+		closeErr := file.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		defer os.Remove(bundlePath)
+		if err := gitrepo.Init(repo); err != nil {
+			return err
+		}
+		return gitrepo.ImportBundle(ctx, repo, bundlePath, true)
+	})
+}
+
+func materializeBundle(ctx context.Context, cache *BundleCache, source, version string, populate func(string) error) (string, func(), error) {
+	if cache != nil {
+		return cache.Materialize(ctx, source, version, populate)
 	}
-	_ = obj.Close()
-	if err != nil {
-		cleanup()
-		return "", func() {}, err
-	}
-	repo := filepath.Join(dir, "repo.git")
-	if err = gitrepo.Init(repo); err != nil {
-		cleanup()
-		return "", func() {}, err
-	}
-	if err = gitrepo.ImportBundle(ctx, repo, bundle, true); err != nil {
-		cleanup()
-		return "", func() {}, err
-	}
-	return repo, cleanup, nil
+	return temporaryRepository(populate)
 }
 func Branches(ctx context.Context, in ConnectionInput) ([]string, error) {
 	revisions, err := RepositoryRevisions(ctx, in, 1)
@@ -497,6 +514,47 @@ func ResolveBranchCommit(ctx context.Context, in ConnectionInput, branch, commit
 	return resolveBranchCommitInRepository(ctx, r, branch, commitID)
 }
 
+func ValidateRepositorySelection(ctx context.Context, in ConnectionInput, branch, commitID string) error {
+	ctx, cancel := repositoryContext(ctx, in)
+	defer cancel()
+	root, cleanup, _, err := openRepository(ctx, in, "")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	r, err := git.PlainOpen(root)
+	if err != nil {
+		return err
+	}
+	revisions, err := nativeRevisions(ctx, r, 20)
+	if err != nil {
+		return err
+	}
+	branch = strings.TrimSpace(branch)
+	commitID = strings.TrimSpace(commitID)
+	if branch == "" {
+		for _, revision := range revisions {
+			if revision.IsDefault && len(revision.Commits) > 0 {
+				branch, commitID = revision.Branch, revision.Commits[0]
+				break
+			}
+		}
+		if branch == "" && len(revisions) > 0 && len(revisions[0].Commits) > 0 {
+			branch, commitID = revisions[0].Branch, revisions[0].Commits[0]
+		}
+	}
+	if commitID == "" {
+		for _, revision := range revisions {
+			if revision.Branch == branch && len(revision.Commits) > 0 {
+				commitID = revision.Commits[0]
+				break
+			}
+		}
+	}
+	_, err = resolveBranchCommitInRepository(ctx, r, branch, commitID)
+	return err
+}
+
 func resolveBranchCommitInRepository(ctx context.Context, r *git.Repository, branch, commitID string) (string, error) {
 	branch = strings.TrimSpace(branch)
 	commitID = strings.TrimSpace(commitID)
@@ -542,10 +600,6 @@ func resolveBranchCommitInRepository(ctx context.Context, r *git.Repository, bra
 
 // PreviewRepository opens and reads the repository once for the resource preview.
 func PreviewRepository(ctx context.Context, in ConnectionInput, branch, commitID string) (Preview, error) {
-	path, err := scopedPath(in.Directory, "")
-	if err != nil {
-		return Preview{}, err
-	}
 	ctx, cancel := repositoryContext(ctx, in)
 	defer cancel()
 	root, cleanup, _, err := openRepository(ctx, in, "")
@@ -554,6 +608,23 @@ func PreviewRepository(ctx context.Context, in ConnectionInput, branch, commitID
 	}
 	defer cleanup()
 	r, err := git.PlainOpen(root)
+	if err != nil {
+		return Preview{}, err
+	}
+	return previewLocalRepository(ctx, r, in.Directory, in.PreviewPath, branch, commitID)
+}
+
+// PreviewLocalRepository reads a repository that is already materialized by Bundle upload.
+func PreviewLocalRepository(ctx context.Context, root, branch, commitID string) (Preview, error) {
+	r, err := git.PlainOpen(root)
+	if err != nil {
+		return Preview{}, err
+	}
+	return previewLocalRepository(ctx, r, "", "", branch, commitID)
+}
+
+func previewLocalRepository(ctx context.Context, r *git.Repository, directory, previewPath, branch, commitID string) (Preview, error) {
+	path, err := scopedPath(directory, previewPath)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -604,11 +675,11 @@ func PreviewRepository(ctx context.Context, in ConnectionInput, branch, commitID
 	if err != nil {
 		return Preview{}, err
 	}
-	entries, err := nativeTreeFromRepository(ctx, r, commitID, path, in.Directory)
+	entries, truncated, err := nativeTreePreviewFromRepository(ctx, r, commitID, path, directory)
 	if err != nil {
 		return Preview{}, err
 	}
-	return Preview{Branch: branch, CommitID: commitID, Branches: branches, Entries: entries}, nil
+	return Preview{Branch: branch, CommitID: commitID, Branches: branches, Entries: entries, EntriesTruncated: truncated}, nil
 }
 
 func ParseEndpointSelection(subtype, remote, endpoint string) (string, string) {

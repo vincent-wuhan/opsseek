@@ -242,6 +242,26 @@ func TestServiceBundleConnectionTestRecordsPostgreSQLBackend(t *testing.T) {
 	}
 }
 
+func TestRepositoryConnectionTestUsesRepositoryTimeout(t *testing.T) {
+	limits := DefaultLimits()
+	limits.Timeout = 10 * time.Millisecond
+	limits.Retries = 0
+	service := NewService(NewRegistry(), nil, nil, limits)
+	service.SetRepositoryStorage(RepositoryStorageConfig{Timeout: 100 * time.Millisecond})
+
+	err := service.executeRepositoryTest(context.Background(), resource.Resource{}, func(ctx context.Context) error {
+		select {
+		case <-time.After(30 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	if err != nil {
+		t.Fatalf("executeRepositoryTest() error = %v", err)
+	}
+}
+
 func TestServiceConnectionTestPersistsSanitizedFailureAndRetriesTemporaryErrors(t *testing.T) {
 	checks := &memoryCheckStore{}
 	registry := NewRegistry()

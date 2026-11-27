@@ -108,6 +108,13 @@ type notificationChannelStore interface {
 	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 }
 
+type notificationRuleStore interface {
+	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
+	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
+	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
+	DeleteNotificationRule(context.Context, string, string) error
+}
+
 type taskStore interface {
 	ContainsScope(context.Context, string, string) (bool, error)
 	CreateTask(context.Context, Task, string) (Task, error)
@@ -143,6 +150,11 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 	}
 	if !allowsScope(ctx, task.ScopeID) {
 		return Task{}, authorization.ErrForbidden
+	}
+	for _, targetID := range task.TargetScopeIDs {
+		if err := s.validateTargetScope(ctx, task.ScopeID, targetID); err != nil {
+			return Task{}, err
+		}
 	}
 	for _, targetID := range task.TargetResourceIDs {
 		if err := s.validateResource(ctx, task.ScopeID, targetID); err != nil {
@@ -199,21 +211,6 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 			return Task{}, invalid("skill plan did not resolve an exact version")
 		}
 		task.SkillID, task.SkillVersionID = plan.SourceSkillID, plan.SourceVersionID
-	}
-	if task.NotificationMode != NotifyNone {
-		channels, channelErr := s.channelStore()
-		if channelErr != nil {
-			return Task{}, channelErr
-		}
-		for _, channelID := range task.NotificationChannelIDs {
-			channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, channelID, task.ScopeID)
-			if readErr != nil {
-				return Task{}, readErr
-			}
-			if channel.Channel.Status != "active" {
-				return Task{}, ErrConflict
-			}
-		}
 	}
 	if task.ExpertID != "" {
 		if s.execution == nil {
@@ -277,7 +274,7 @@ func (s *Service) UpdateTask(ctx context.Context, input Task, actorID string) (T
 // DebugTask freezes the submitted form without saving or scheduling it.
 func (s *Service) DebugTask(ctx context.Context, input Task, actorID string, now time.Time) (string, error) {
 	input.ID, input.Status, input.CreatedBy = "", TaskActive, actorID
-	input.NotificationMode, input.NotificationChannelIDs, input.Retries = NotifyNone, nil, 0
+	input.Retries = 0
 	if input.Cron == "" {
 		input.Cron = "0 * * * *"
 	}
@@ -312,6 +309,8 @@ type operationalStore interface {
 	ResolveTargets(context.Context, Task) ([]string, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
 	ListRuns(context.Context, string, int) ([]Run, error)
+	ListAlerts(context.Context, string, int) ([]Alert, error)
+	Summary(context.Context, string) (Summary, error)
 	SetTaskStatus(context.Context, string, string, string) error
 }
 
@@ -355,6 +354,28 @@ func (s *Service) ListRuns(ctx context.Context, scopeID string, limit int) ([]Ru
 	}
 	return store.ListRuns(ctx, scopeID, limit)
 }
+
+func (s *Service) ListAlerts(ctx context.Context, scopeID string, limit int) ([]Alert, error) {
+	if !allowsScope(ctx, scopeID) {
+		return nil, authorization.ErrForbidden
+	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return nil, invalid("inspection alert store is unavailable")
+	}
+	return store.ListAlerts(ctx, scopeID, limit)
+}
+
+func (s *Service) Summary(ctx context.Context, scopeID string) (Summary, error) {
+	if !allowsScope(ctx, scopeID) {
+		return Summary{}, authorization.ErrForbidden
+	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return Summary{}, invalid("inspection summary store is unavailable")
+	}
+	return store.Summary(ctx, scopeID)
+}
 func (s *Service) ListChannels(ctx context.Context, scopeID string) ([]NotificationChannel, error) {
 	if err := validateNotificationScope(ctx, scopeID); err != nil {
 		return nil, err
@@ -387,6 +408,76 @@ func (s *Service) ListNotificationProviders(ctx context.Context, scopeID string)
 		return nil, err
 	}
 	return s.providers.List(), nil
+}
+
+func (s *Service) CreateNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
+	rule, err := s.prepareNotificationRule(ctx, input)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	store, ok := s.store.(notificationRuleStore)
+	if !ok {
+		return NotificationRule{}, invalid("notification rule store is unavailable")
+	}
+	return store.CreateNotificationRule(ctx, rule)
+}
+
+func (s *Service) UpdateNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
+	rule, err := s.prepareNotificationRule(ctx, input)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	store, ok := s.store.(notificationRuleStore)
+	if !ok {
+		return NotificationRule{}, invalid("notification rule store is unavailable")
+	}
+	return store.UpdateNotificationRule(ctx, rule)
+}
+
+func (s *Service) ListNotificationRules(ctx context.Context, scopeID string) ([]NotificationRule, error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return nil, err
+	}
+	store, ok := s.store.(notificationRuleStore)
+	if !ok {
+		return nil, invalid("notification rule store is unavailable")
+	}
+	return store.ListNotificationRules(ctx, scopeID)
+}
+
+func (s *Service) DeleteNotificationRule(ctx context.Context, scopeID, id string) error {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return err
+	}
+	store, ok := s.store.(notificationRuleStore)
+	if !ok {
+		return invalid("notification rule store is unavailable")
+	}
+	return store.DeleteNotificationRule(ctx, id, scopeID)
+}
+
+func (s *Service) prepareNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
+	rule, err := normalizeNotificationRule(input)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	if err = validateNotificationScope(ctx, rule.ScopeID); err != nil {
+		return NotificationRule{}, err
+	}
+	channels, err := s.channelStore()
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	for _, channelID := range rule.ChannelIDs {
+		channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, channelID, rule.ScopeID)
+		if readErr != nil {
+			return NotificationRule{}, readErr
+		}
+		if channel.Channel.Status != "active" {
+			return NotificationRule{}, ErrConflict
+		}
+	}
+	return rule, nil
 }
 
 func (s *Service) CreateConfiguredChannel(ctx context.Context, item NotificationChannel, config map[string]string) (NotificationChannel, error) {
@@ -611,11 +702,17 @@ func (s *Service) validateResource(ctx context.Context, scopeID, id string) erro
 	if filter, ok := authorization.ResourceFilterFromContext(ctx); ok && !filter.Allows(item.ScopeID, item.ID) {
 		return authorization.ErrForbidden
 	}
+	if filter, ok := authorization.ResourceUseFilterFromContext(ctx); ok && !filter.Allows(item.ScopeID, item.ID) {
+		return authorization.ErrForbidden
+	}
 	return nil
 }
 
 func (s *Service) validateTargetScope(ctx context.Context, root, target string) error {
 	if !allowsScope(ctx, target) {
+		return authorization.ErrForbidden
+	}
+	if filter, ok := authorization.ResourceUseFilterFromContext(ctx); ok && !filter.Allows(target, "") {
 		return authorization.ErrForbidden
 	}
 	contains, err := s.store.ContainsScope(ctx, root, target)

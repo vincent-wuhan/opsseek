@@ -80,7 +80,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.BasePath != "/test-ops" {
 		t.Fatalf("Load() returned unexpected base path: %#v", cfg)
 	}
-	if cfg.CookieSecure || cfg.SessionAccessTTL != 15*time.Minute || cfg.SessionRefreshTTL != 7*24*time.Hour {
+	if cfg.CookieSecure || cfg.SessionAccessTTL != 30*time.Minute || cfg.SessionRefreshTTL != 30*24*time.Hour {
 		t.Fatalf("Load() returned unexpected session config: %#v", cfg)
 	}
 	if len(cfg.TrustedProxies) != 0 {
@@ -92,7 +92,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DiagnosisCollaboration != 2 || cfg.DiagnosisMaxSubagents != 8 || cfg.DiagnosisSubagentConcurrency != 4 {
 		t.Fatalf("Load() diagnosis collaboration defaults = %d/%d/%d", cfg.DiagnosisCollaboration, cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
 	}
-	if cfg.HTTPMaxBodyBytes != 5<<20 || cfg.HTTPRateLimitPerMinute != 600 || len(cfg.AllowedOrigins) != 0 {
+	if cfg.HTTPMaxBodyBytes != 5<<20 || cfg.RepositoryCacheRoot != "/tmp/opsseek-repository-cache" || cfg.RepositoryCacheMaxBytes != 4<<30 || cfg.RepositoryTimeout != 5*time.Minute || cfg.HTTPRateLimitPerMinute != 600 || len(cfg.AllowedOrigins) != 0 {
 		t.Fatalf("Load() returned unexpected HTTP security config: %#v", cfg)
 	}
 }
@@ -178,15 +178,24 @@ func TestLoadParsesRepositoryBundleSize(t *testing.T) {
 	}
 }
 
+func TestLoadParsesRepositoryTimeout(t *testing.T) {
+	t.Setenv("OPSK_REPOSITORY_TIMEOUT", "2m")
+	cfg, err := Load()
+	if err != nil || cfg.RepositoryTimeout != 2*time.Minute {
+		t.Fatalf("Load() RepositoryTimeout = %s, err=%v", cfg.RepositoryTimeout, err)
+	}
+}
+
 func TestLoadParsesAllSizeEnvironments(t *testing.T) {
 	t.Setenv("OPSK_HTTP_MAX_BODY_SIZE", "5MiB")
 	t.Setenv("OPSK_CONNECTOR_MAX_RESPONSE_SIZE", "4MB")
 	t.Setenv("OPSK_REPOSITORY_MAX_BUNDLE_SIZE", "1GiB")
+	t.Setenv("OPSK_REPOSITORY_CACHE_MAX_SIZE", "4GiB")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.HTTPMaxBodyBytes != 5<<20 || cfg.ConnectorMaxResponseBytes != 4*1000*1000 || cfg.RepositoryMaxBundleBytes != 1<<30 {
+	if cfg.HTTPMaxBodyBytes != 5<<20 || cfg.ConnectorMaxResponseBytes != 4*1000*1000 || cfg.RepositoryMaxBundleBytes != 1<<30 || cfg.RepositoryCacheMaxBytes != 4<<30 {
 		t.Fatalf("Load() size config = %#v", cfg)
 	}
 }

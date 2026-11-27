@@ -3,26 +3,33 @@
   import MarkdownEditor from '../../components/MarkdownEditor.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
+  import ExpandableTable from '../../components/ExpandableTable.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
+  import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import {
     api,
     type Application,
     type ExpertCatalogItem,
     type ExpertGroupCatalogItem,
+    type InspectionAlert,
     type InspectionRun,
+    type InspectionSummary,
     type InspectionTask,
-    type NotificationChannel,
+    type Project,
     type Resource,
-    type SkillCatalogItem
+    type SkillCatalogItem,
+    type Team
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
 
   export let scopeId = '';
   export let executableTargets: Resource[] = [];
+  export let teams: Team[] = [];
+  export let projects: Project[] = [];
   export let experts: ExpertCatalogItem[] = [];
   export let expertGroups: ExpertGroupCatalogItem[] = [];
   export let skills: SkillCatalogItem[] = [];
@@ -32,20 +39,30 @@
 
   let tasks: InspectionTask[] = [];
   let runs: InspectionRun[] = [];
+  let alerts: InspectionAlert[] = [];
+  let summary: InspectionSummary = {
+    task_count: 0,
+    active_task_count: 0,
+    today_queued_runs: 0,
+    today_run_count: 0,
+    today_succeeded_runs: 0,
+    today_failed_runs: 0,
+    today_alert_count: 0
+  };
+  let alertSeverity = 'all';
   let applications: Application[] = [];
-  let channels: NotificationChannel[] = [];
   let name = '';
   let description = '';
   let cron = '0 * * * *';
   let timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  let targetScopeIds: string[] = [];
   let targetIds: string[] = [];
   let applicationIds: string[] = [];
   let expertId = '';
   let expertGroupId = '';
   let skillId = '';
   let labels = '{}';
-  let notificationMode: 'none' | 'always' | 'by_instruction' = 'none';
-  let notificationChannelIds: string[] = [];
+	let taskLabels = '{}';
   let timeoutSeconds = 120;
   let retries = 1;
   let maxToolCalls = 12;
@@ -65,6 +82,10 @@
     clearInterval(poll);
     poll = undefined;
   }
+  $: filteredAlerts =
+    alertSeverity === 'all'
+      ? alerts
+      : alerts.filter((alert) => alert.severity === alertSeverity);
   const descriptionTemplate = `## 业务目标
 了解所选对象当前的运行状态，生成一份有证据支撑的状态报告。
 
@@ -77,10 +98,17 @@
 ## 报告格式
 使用中文 Markdown：先给状态摘要，再用表格或列表列出关键指标、证据与采集时间，最后列出异常、未覆盖项和建议。仅需状态汇报时，不必强行寻找故障。
 
-## 通知条件
-仅在发现有证据支撑、需要人工关注的异常时通知；状态正常或仅有未核实推测时不通知。使用平台配置的通知渠道，不自行调用其他发送工具。`;
+## 结果标记
+在报告最后单独添加 <!-- inspection-result: normal|reminder|warning|critical; notify|skip; 原因 -->。正常表示未发现需关注问题，提醒表示低风险关注或后续检查建议，警告表示需要处理的问题，严重仅用于服务不可用、数据丢失或安全等高影响风险。结果级别与是否请求通知独立，通知由平台规则统一路由。`;
   let loadedScopeId = '';
   let loading = false;
+  const taskColumns: ReadonlyTableColumn[] = [
+    { key: 'name', label: '任务', width: '30%' },
+    { key: 'schedule', label: '计划', width: '19%' },
+    { key: 'targets', label: '目标', width: '10%' },
+    { key: 'status', label: '状态', width: '10%' },
+    { key: 'actions', label: '操作', width: '31%' }
+  ];
 
   $: expertOptions = experts
     .filter((item) => item.status === 'active')
@@ -103,11 +131,22 @@
       label: item.name,
       description: item.description
     }));
+  $: selectableTeams = teams.filter(
+    (team) => team.scope.id === scopeId || team.scope.parent_id === scopeId
+  );
+  $: selectableTeamScopeIds = new Set(selectableTeams.map((team) => team.scope.id));
+  $: selectableProjects = projects.filter(
+    (project) =>
+      project.scope.id === scopeId ||
+      project.scope.parent_id === scopeId ||
+      selectableTeamScopeIds.has(project.scope.parent_id ?? '')
+  );
   $: if (scopeId && scopeId !== loadedScopeId) {
     loadedScopeId = scopeId;
     resetEditor();
     tasks = [];
     runs = [];
+    alerts = [];
     void load(scopeId);
   }
 
@@ -139,23 +178,40 @@
       )[status] ?? status
     );
   }
+  function severityLabel(severity: string) {
+    return (
+		({ critical: '严重', warning: '警告', reminder: '提醒', info: '提醒' } as Record<string, string>)[
+        severity
+      ] ?? severity
+    );
+  }
+  function successRate() {
+    return summary.today_run_count
+      ? Math.round((summary.today_succeeded_runs / summary.today_run_count) * 100)
+      : 0;
+  }
+  function taskRuns(taskId: string) {
+    return runs.filter((run) => run.task_id === taskId);
+  }
 
   async function load(targetScopeId = scopeId) {
     if (loading) return;
     loading = true;
     try {
-      const [nextTasks, nextRuns, nextApplications, nextChannels] =
+		const [nextTasks, nextRuns, nextApplications, nextSummary, nextAlerts] =
         await Promise.all([
           api.inspectionTasks(targetScopeId),
           api.inspectionRuns(targetScopeId),
           api.inspectionApplications(targetScopeId),
-          api.notificationChannels(targetScopeId)
+          api.inspectionSummary(targetScopeId),
+          api.inspectionAlerts(targetScopeId)
         ]);
       if (targetScopeId !== scopeId) return;
       tasks = nextTasks;
       runs = nextRuns;
       applications = nextApplications;
-      channels = nextChannels.filter((channel) => channel.status === 'active');
+      summary = nextSummary;
+      alerts = nextAlerts;
     } catch (error) {
       if (targetScopeId === scopeId)
         onError(describeError(error, '巡检数据加载失败'));
@@ -172,14 +228,14 @@
     description = task.description ?? '';
     cron = task.cron;
     timezone = task.timezone;
+    targetScopeIds = [...task.target_scope_ids];
     targetIds = [...task.target_resource_ids];
     applicationIds = [...task.target_application_ids];
     labels = JSON.stringify(task.target_labels ?? {});
+		taskLabels = JSON.stringify(task.labels ?? {});
     skillId = task.skill_id ?? '';
     expertId = task.expert_id ?? '';
     expertGroupId = task.expert_group_id ?? '';
-    notificationMode = task.notification_mode;
-    notificationChannelIds = [...(task.notification_channel_ids ?? [])];
     timeoutSeconds = task.timeout_seconds ?? task.timeout / 1e9;
     retries = task.retries;
     maxToolCalls = task.max_tool_calls;
@@ -190,14 +246,14 @@
     editingTask = undefined;
     name = '';
     description = '';
+    targetScopeIds = [];
     targetIds = [];
     applicationIds = [];
     labels = '{}';
+		taskLabels = '{}';
     skillId = '';
     expertId = '';
     expertGroupId = '';
-    notificationChannelIds = [];
-    notificationMode = 'none';
   }
   async function createTask(status = 'active', debug = false) {
     busy = true;
@@ -211,9 +267,11 @@
         description: description || undefined,
         cron,
         timezone,
+        target_scope_ids: targetScopeIds,
         target_resource_ids: targetIds,
         target_application_ids: applicationIds,
         target_labels: JSON.parse(labels),
+		labels: JSON.parse(taskLabels),
         expert_id: expertId || undefined,
         expert_group_id: expertGroupId || undefined,
         skill_id: skillId || undefined,
@@ -229,8 +287,6 @@
           editingTask?.expert_group_id === expertGroupId
             ? editingTask.expert_group_version_id
             : undefined,
-        notification_mode: notificationMode,
-        notification_channel_ids: notificationChannelIds,
         timeout_seconds: timeoutSeconds,
         retries,
         max_tool_calls: maxToolCalls,
@@ -312,6 +368,34 @@
     </p></ModalDialog
   >{/if}
 
+<section class="inspection-metrics" aria-label="巡检统计">
+  <article class="inspection-metric">
+    <span>巡检任务</span>
+    <strong>{summary.task_count}</strong>
+    <small>{summary.active_task_count} 个启用</small>
+  </article>
+  <article class="inspection-metric">
+    <span>今日执行</span>
+    <strong>{summary.today_run_count}</strong>
+    <small>{summary.today_queued_runs} 个待执行</small>
+  </article>
+  <article class="inspection-metric">
+    <span>执行失败</span>
+    <strong class:danger={summary.today_failed_runs > 0}>{summary.today_failed_runs}</strong>
+    <small>今日失败运行</small>
+  </article>
+  <article class="inspection-metric">
+    <span>巡检告警</span>
+    <strong class:danger={summary.today_alert_count > 0}>{summary.today_alert_count}</strong>
+    <small>今日新增告警</small>
+  </article>
+  <article class="inspection-metric">
+    <span>今日成功率</span>
+    <strong>{summary.today_run_count ? `${successRate()}%` : '—'}</strong>
+    <small>{summary.today_succeeded_runs} 次成功执行</small>
+  </article>
+</section>
+
 <section class="content-grid">
   <section class="panel wide-panel">
     <div class="panel-heading">
@@ -331,34 +415,7 @@
         <FormField label="时区" required
           ><TextInput bind:value={timezone} required /></FormField
         >
-        <FormField label="通知方式"
-          ><DropdownSelect
-            bind:value={notificationMode}
-            options={[
-              { value: 'none', label: '不通知' },
-              { value: 'always', label: '每次发送' },
-              { value: 'by_instruction', label: '按任务描述' }
-            ]}
-            ariaLabel="通知方式"
-          /></FormField
-        >
       </div>
-      {#if notificationMode !== 'none'}<fieldset>
-          <legend>通知渠道</legend>
-          <div class="check-grid">
-            {#each channels as channel}<label class="check-row"
-                ><input
-                  type="checkbox"
-                  checked={notificationChannelIds.includes(channel.id)}
-                  on:change={() =>
-                    (notificationChannelIds = toggle(
-                      notificationChannelIds,
-                      channel.id
-                    ))}
-                />{channel.name} · {channel.kind}</label
-              >{:else}<p class="muted">当前范围没有可用通知渠道。</p>{/each}
-          </div>
-        </fieldset>{/if}
       <FormField label="任务描述（可选，优先于技能与专家）" asLabel={false}
         ><MarkdownEditor
           rows={10}
@@ -377,8 +434,34 @@
             : descriptionTemplate)}>插入任务描述模板</button
       >
       <p class="muted">
-        任务描述、技能、专家或专家组至少选择一项。任务描述存在时，优先约束巡检目标、判断口径、报告格式和通知条件。
+		任务描述、技能、专家或专家组至少选择一项。任务描述存在时，优先约束巡检目标、判断口径和报告格式；通知由通知规则统一路由。
       </p>
+      <fieldset>
+        <legend>目标团队</legend>
+        <div class="check-grid">
+          {#each selectableTeams as team}<label class="check-row"
+              ><input
+                type="checkbox"
+                checked={targetScopeIds.includes(team.scope.id)}
+                on:change={() =>
+                  (targetScopeIds = toggle(targetScopeIds, team.scope.id))}
+              />{team.name}</label
+            >{:else}<p class="muted">当前范围没有可巡检的团队。</p>{/each}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>目标项目</legend>
+        <div class="check-grid">
+          {#each selectableProjects as project}<label class="check-row"
+              ><input
+                type="checkbox"
+                checked={targetScopeIds.includes(project.scope.id)}
+                on:change={() =>
+                  (targetScopeIds = toggle(targetScopeIds, project.scope.id))}
+              />{project.name} · {project.code}</label
+            >{:else}<p class="muted">当前范围没有可巡检的项目。</p>{/each}
+        </div>
+      </fieldset>
       <fieldset>
         <legend>目标资源</legend>
         <div class="check-grid">
@@ -411,6 +494,9 @@
           ariaLabel="标签选择器"
         /></FormField
       >
+	  <FormField label="任务标签（JSON 对象）"
+		><TextArea rows={2} bind:value={taskLabels} ariaLabel="任务标签" /></FormField
+	  >
       <div class="form-grid">
         <FormField label="技能（可选）"
           ><DropdownSelect
@@ -477,11 +563,11 @@
         class="primary"
         disabled={busy ||
           !name ||
-          (targetIds.length === 0 &&
+          (targetScopeIds.length === 0 &&
+            targetIds.length === 0 &&
             applicationIds.length === 0 &&
             labels.trim() === '{}') ||
-          (!description && !skillId && !expertId && !expertGroupId) ||
-          (notificationMode !== 'none' && notificationChannelIds.length === 0)}
+          (!description && !skillId && !expertId && !expertGroupId)}
         >{busy ? '处理中…' : editingId ? '保存任务' : '创建任务'}</button
       >
       <div class="inline-actions">
@@ -504,89 +590,214 @@
       </div>
     </form>
   </section>
-  <section class="panel">
-    <div class="panel-heading">
-      <div>
-        <p class="eyebrow">TASKS</p>
-        <h2>巡检任务</h2>
+  <section class="inspection-list-grid wide-panel">
+    <section class="panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">TASKS</p>
+          <h2>巡检任务</h2>
+        </div>
+        <span class="count">{tasks.length}</span>
       </div>
-      <span class="count">{tasks.length}</span>
-    </div>
-    <div class="table-list">
-      {#each tasks as task}<article class="list-row">
-          <div>
-            <strong>{task.name}</strong>
-            <p>
-              {task.cron} · {task.timezone} · {task.target_resource_ids.length +
-                task.target_application_ids.length} 个目标 · {statusLabel(
-                task.status
-              )}
-            </p>
+      <ExpandableTable
+        columns={taskColumns}
+        rows={tasks}
+        rowKey={(task) => task.id}
+        expandable
+        emptyText="当前作用域还没有巡检任务。"
+      >
+        <svelte:fragment slot="cell" let:row={task} let:column>
+          {#if column.key === 'name'}<span class="task-name-cell"
+              ><strong>{task.name}</strong><small>{task.description || '未填写任务描述'}</small></span
+            >{:else if column.key === 'schedule'}<span class="task-table-value"
+              >{task.cron}<small>{task.timezone}</small></span
+            >{:else if column.key === 'targets'}{task.target_scope_ids.length +
+              task.target_resource_ids.length + task.target_application_ids.length} 个
+          {:else if column.key === 'status'}<span class="task-status {task.status}"
+              >{statusLabel(task.status)}</span
+            >{:else if column.key === 'actions'}<span class="task-table-actions"
+              ><button
+                class="quiet-button"
+                disabled={busy}
+                on:click|stopPropagation={() => editTask(task)}>编辑</button
+              ><button
+                class="quiet-button"
+                disabled={busy || task.status !== 'active'}
+                on:click|stopPropagation={() => runTask(task)}>立即运行</button
+              ><button
+                class="quiet-button"
+                disabled={busy}
+                on:click|stopPropagation={() => setStatus(task)}
+                >{task.status === 'active' ? '停用' : '启用'}</button
+              ><button
+                class="secondary"
+                disabled={busy}
+                on:click|stopPropagation={() => {
+                  deleteError = '';
+                  deletingTask = task;
+                }}>删除</button
+              ></span
+            >{/if}
+        </svelte:fragment>
+        <svelte:fragment slot="details" let:row={task}>
+          <div class="task-history-list">
+            <h3>执行历史（{taskRuns(task.id).length}）</h3>
+            {#each taskRuns(task.id) as run}<article class="history-run">
+                <div>
+                  <strong
+                    >{statusLabel(run.status)}{run.partial
+                      ? ' · 部分报告'
+                      : ''}</strong
+                  >
+                  <p>
+                    {new Date(run.window_start).toLocaleString()} · 工具 {run.tool_call_count ??
+                      0} 次 · {severityLabel(run.result_level)}{run.notification_requested
+                      ? ' · 已请求通知'
+                      : ''}
+                  </p>
+                  {#if run.report_markdown}<div
+                      class="inspection-report diagnosis-markdown"
+                    >
+                      {@html renderDiagnosisMarkdown(run.report_markdown)}
+                    </div>{/if}{#if run.error_message}<p class="danger-text">
+                      {run.error_message}
+                    </p>{/if}
+                </div>
+              </article>{:else}<p class="task-history-empty">尚无执行记录。</p>{/each}
           </div>
-          <div class="inline-actions">
-            <button
-              class="quiet-button"
-              disabled={busy}
-              on:click={() => editTask(task)}>编辑</button
-            ><button
-              class="quiet-button"
-              disabled={busy || task.status !== 'active'}
-              on:click={() => runTask(task)}>立即运行</button
-            ><button
-              class="quiet-button"
-              disabled={busy}
-              on:click={() => setStatus(task)}
-              >{task.status === 'active' ? '停用' : '启用'}</button
-            ><button
-              class="secondary"
-              disabled={busy}
-              on:click={() => {
-                deleteError = '';
-                deletingTask = task;
-              }}>删除</button
-            >
-          </div>
-        </article>{:else}<EmptyState className="empty-state"
-          >当前作用域还没有巡检任务。</EmptyState
-        >{/each}
-    </div>
-  </section>
-  <section class="panel wide-panel">
-    <div class="panel-heading">
-      <div>
-        <p class="eyebrow">REPORTS</p>
-        <h2>运行报告</h2>
+        </svelte:fragment>
+      </ExpandableTable>
+    </section>
+    <section class="panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">ALERTS</p>
+          <h2>巡检告警</h2>
+        </div>
+        <DropdownSelect
+          bind:value={alertSeverity}
+          options={[
+            { value: 'all', label: '全部级别' },
+            { value: 'critical', label: '严重' },
+            { value: 'warning', label: '警告' },
+            { value: 'info', label: '提示' }
+          ]}
+          ariaLabel="告警级别"
+        />
       </div>
-      <span class="count">{runs.length}</span>
-    </div>
-    <div class="table-list">
-      {#each runs as run}<article class="list-row">
-          <div>
-            <strong
-              >{statusLabel(run.status)}{run.partial
-                ? ' · 部分报告'
-                : ''}</strong
-            >
-            <p>
-              {new Date(run.window_start).toLocaleString()} · 工具 {run.tool_call_count ??
-                0} 次 · 通知 {run.notification_decision ?? '—'}
-            </p>
-            {#if run.report_markdown}<div
-                class="inspection-report diagnosis-markdown"
-              >
-                {@html renderDiagnosisMarkdown(run.report_markdown)}
-              </div>{/if}{#if run.error_message}<p class="danger-text">
-                {run.error_message}
-              </p>{/if}
-          </div>
-        </article>{:else}<EmptyState className="empty-state"
-          >尚无巡检运行报告。</EmptyState
-        >{/each}
-    </div>
+      <div class="table-list alert-list">
+        {#each filteredAlerts as alert}<article class="list-row alert-row">
+            <div>
+              <strong>{alert.title}</strong>
+              <p>{alert.task_name} · {new Date(alert.created_at).toLocaleString()}</p>
+            </div>
+            <span class="alert-severity {alert.severity}">{severityLabel(alert.severity)}</span>
+          </article>{:else}<EmptyState className="empty-state"
+            >当前范围暂无{alertSeverity === 'all' ? '' : severityLabel(alertSeverity)}告警。</EmptyState
+          >{/each}
+      </div>
+    </section>
   </section>
 </section>
 
 <style>
+  .inspection-metrics {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 18px;
+  }
+  .inspection-metric {
+    min-width: 0;
+    padding: 14px 16px;
+    background: var(--theme-bg-raised);
+    border: 1px solid var(--theme-divider);
+    border-radius: 6px;
+  }
+  .inspection-metric span,
+  .inspection-metric small {
+    display: block;
+    color: var(--theme-fg-muted);
+    font-size: 0.78rem;
+  }
+  .inspection-metric strong {
+    display: block;
+    margin: 0.3rem 0;
+    font-size: 1.45rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .inspection-metric strong.danger,
+  .alert-severity.critical {
+    color: var(--theme-danger);
+  }
+  .inspection-list-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 18px;
+  }
+  .task-name-cell,
+  .task-table-value {
+    display: grid;
+    gap: 0.16rem;
+  }
+  .task-name-cell small,
+  .task-table-value small {
+    color: var(--theme-fg-muted);
+    font-size: 0.76rem;
+  }
+  .task-status {
+    color: var(--theme-success);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+  .task-status.draft,
+  .task-status.disabled {
+    color: var(--theme-fg-muted);
+  }
+  .task-table-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .task-history-list {
+    padding: 0.7rem 0;
+  }
+  .task-history-list h3 {
+    margin: 0 1.25rem 0.55rem;
+    font-size: 0.88rem;
+  }
+  .history-run {
+    padding: 0.8rem 1.25rem;
+    border-top: 1px solid var(--theme-divider);
+  }
+  .history-run:first-child {
+    border-top: 0;
+  }
+  .history-run strong,
+  .history-run p,
+  .alert-row p {
+    margin: 0;
+  }
+  .history-run p,
+  .alert-row p,
+  .task-history-empty {
+    margin: 0.3rem 0 0;
+    color: var(--theme-fg-muted);
+    font-size: 0.82rem;
+  }
+  .task-history-empty {
+    padding: 0.8rem 1.25rem;
+    margin: 0;
+  }
+  .alert-severity {
+    flex: 0 0 auto;
+    color: var(--theme-warning);
+    font-size: 0.78rem;
+    font-weight: 700;
+  }
+  .alert-severity.info {
+    color: var(--theme-fg-muted);
+  }
   .advanced-fields {
     margin-top: 0.75rem;
   }
@@ -600,5 +811,18 @@
   }
   .danger-text {
     color: var(--theme-danger);
+  }
+  @media (max-width: 980px) {
+    .inspection-metrics {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .inspection-list-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 640px) {
+    .inspection-metrics {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 </style>

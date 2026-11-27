@@ -86,6 +86,16 @@ func Init(path string) error {
 
 // ImportBundle validates prerequisites and the pack before publishing any refs.
 func ImportBundle(ctx context.Context, path, bundlePath string, publish bool) error {
+	return importBundle(ctx, path, bundlePath, publish, nil)
+}
+
+// ImportBundleWithBeforePublish validates the bundle before running beforePublish
+// and publishing its refs.
+func ImportBundleWithBeforePublish(ctx context.Context, path, bundlePath string, beforePublish func() error) error {
+	return importBundle(ctx, path, bundlePath, true, beforePublish)
+}
+
+func importBundle(ctx context.Context, path, bundlePath string, publish bool, beforePublish func() error) error {
 	r, err := git.PlainOpen(path)
 	if err != nil {
 		return err
@@ -124,6 +134,11 @@ func ImportBundle(ctx context.Context, path, bundlePath string, publish bool) er
 	}
 	if !publish {
 		return nil
+	}
+	if beforePublish != nil {
+		if err := beforePublish(); err != nil {
+			return err
+		}
 	}
 	for _, ref := range bundle.Refs {
 		if ref.Name() == plumbing.HEAD {

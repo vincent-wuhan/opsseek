@@ -10,6 +10,8 @@
   export let className = '';
   export let showUploadButton = false;
   export let uploading = false;
+  export let uploadProgress: number | null = null;
+  export let uploadStatus = '';
   export let disabled = false;
   const dispatch = createEventDispatcher<{
     change: File | null;
@@ -24,6 +26,8 @@
   function upload() {
     if (file && !uploading && !disabled) dispatch('upload', file);
   }
+
+  $: progress = Math.max(0, Math.min(100, Math.round(uploadProgress ?? 0)));
 </script>
 
 <div class={`bundle-file-input ${className}`.trim()}>
@@ -38,7 +42,11 @@
     <Upload class="upload-icon" size={17} aria-hidden="true" />
     <span class="file-copy" data-tooltip={file?.name ?? ariaLabel}>
       <strong>{file?.name ?? placeholder}</strong>
-      {#if file}<small>{formatFileSize(file.size)}</small>{/if}
+      {#if file}<small
+          >{formatFileSize(file.size)}{#if uploading && uploadProgress !== null}
+            · {uploadStatus || (progress === 100 ? '已传输，正在处理…' : `上传 ${progress}%`)}
+          {/if}</small
+        >{/if}
     </span>
     {#if showUploadButton}
       <button
@@ -47,8 +55,19 @@
         disabled={!file || uploading || disabled}
         on:click={upload}
       >
-        {uploading ? '上传中…' : '上传'}
+        上传
       </button>
+    {/if}
+    {#if uploading && uploadProgress !== null}
+      <span
+        class="upload-progress"
+        role="progressbar"
+        aria-label="上传进度"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow={progress}
+      ><span style={`width: ${progress}%`}></span></span
+      >
     {/if}
   </div>
 </div>
@@ -143,5 +162,21 @@
   }
   .bundle-file-control:not(.with-upload) input {
     width: 100%;
+  }
+  .upload-progress {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    overflow: hidden;
+    border-radius: 0 0 6px 6px;
+    background: var(--theme-border);
+  }
+  .upload-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--theme-accent);
+    transition: width 120ms linear;
   }
 </style>

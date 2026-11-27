@@ -48,10 +48,10 @@ func (h authorizationHandler) requirePermission(permission authorization.Permiss
 					return
 				}
 				ctx := authorization.WithResourceFilter(request.Context(), filter)
-				if permission == authorization.DiagnosisStart || permission == authorization.DiagnosisRead {
+				if permission == authorization.DiagnosisStart || permission == authorization.DiagnosisRead || permission == authorization.InspectionManage || permission == authorization.InspectionExecute {
 					useFilter, useErr := h.service.ResourceFilter(request.Context(), authorization.Subject{UserID: user.ID}, authorization.ResourceUse)
 					if useErr != nil {
-						writeInternalError(writer, request, "diagnosis resource permission lookup", useErr)
+						writeInternalError(writer, request, "resource use permission lookup", useErr)
 						return
 					}
 					ctx = authorization.WithResourceUseFilter(ctx, useFilter)

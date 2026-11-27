@@ -18,6 +18,7 @@
   let failureReason = '';
   let previewEntries: RepositoryPreviewEntry[] = [];
   let branches: RepositoryBranchRevision[] = [];
+  let loadedDirectories: string[] = [];
   let selectedBranch = '';
   let selectedCommit = '';
   $: isBundle = String(resource.subtype ?? '').toLowerCase() === 'bundle';
@@ -27,7 +28,11 @@
     String(resource.config?.endpoint ?? '')
   );
 
-  async function preview(branch = selectedBranch, commitID = selectedCommit) {
+  async function preview(
+    branch = selectedBranch,
+    commitID = selectedCommit,
+    directory = ''
+  ) {
     if (busy) return;
     busy = true;
     failed = false;
@@ -38,7 +43,7 @@
           'api/v1/resources/' +
             resource.id +
             '/repository/tree?' +
-            new URLSearchParams({ branch, commit_id: commitID })
+            new URLSearchParams({ branch, commit_id: commitID, directory })
         ),
         { credentials: 'include' }
       );
@@ -47,7 +52,20 @@
         throw new Error(
           data?.error?.message ?? data?.message ?? '仓库预览失败'
         );
-      previewEntries = Array.isArray(data.entries) ? data.entries : [];
+      const entries: RepositoryPreviewEntry[] = Array.isArray(data.entries)
+        ? data.entries
+        : [];
+      if (directory) {
+        const existing = new Set(previewEntries.map((entry) => entry.path));
+        previewEntries = [
+          ...previewEntries,
+          ...entries.filter((entry) => !existing.has(entry.path))
+        ];
+        loadedDirectories = [...loadedDirectories, directory];
+      } else {
+        previewEntries = entries;
+        loadedDirectories = [''];
+      }
       branches = Array.isArray(data.branches) ? data.branches : [];
       selectedBranch = String(data.default_branch ?? '');
       selectedCommit = String(data.commit_id ?? '');
@@ -128,9 +146,12 @@
   {failed}
   {failureReason}
   entries={previewEntries}
+  {loadedDirectories}
   revisionEditable={canUpdate}
   showRefresh
   subtitle="切换版本仅用于预览，不修改资源配置"
   on:refresh={() => void preview()}
   on:revisionchange={selectRevision}
+  on:directoryopen={(event) =>
+    void preview(selectedBranch, selectedCommit, event.detail.path)}
 />

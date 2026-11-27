@@ -52,6 +52,12 @@ capabilities:
   value: {{ .Values.storageBackend | quote }}
 - name: OPSK_STORAGE_S3_PROVIDER
   value: {{ .Values.storageS3Provider | quote }}
+- name: OPSK_REPOSITORY_CACHE_ROOT
+  value: {{ .Values.repositoryCacheRoot | quote }}
+- name: OPSK_REPOSITORY_CACHE_MAX_SIZE
+  value: {{ .Values.repositoryCacheMaxSize | quote }}
+- name: OPSK_REPOSITORY_TIMEOUT
+  value: {{ .Values.repositoryTimeout | quote }}
 - name: OPSK_OTEL_ENDPOINT
   value: {{ .Values.otelExporterEndpoint | quote }}
 - name: OPSK_MQ_BACKEND

@@ -12,7 +12,8 @@ import (
 	"strings"
 )
 
-func (s *Service) testRepositoryBundle(ctx context.Context, config map[string]any) error {
+func (s *Service) testRepositoryBundle(ctx context.Context, item resource.Resource) error {
+	config := item.Config
 	backend := strings.ToLower(strings.TrimSpace(s.repositoryStorage.Backend))
 	if backend == "" {
 		backend = "postgres"
@@ -31,7 +32,7 @@ func (s *Service) testRepositoryBundle(ctx context.Context, config map[string]an
 	if backend == "local" && s.repositoryStorage.Root != "" {
 		path = filepath.Join(s.repositoryStorage.Root, storageKey)
 	}
-	in := rt.ConnectionInput{Path: path, StorageBackend: backend, StorageKey: storageKey, S3Endpoint: s.repositoryStorage.Endpoint, S3Bucket: s.repositoryStorage.Bucket, S3Prefix: s.repositoryStorage.Prefix, S3AccessKey: s.repositoryStorage.AccessKey, S3SecretKey: s.repositoryStorage.SecretKey, S3UseSSL: s.repositoryStorage.UseSSL, Postgres: s.postgresPool}
+	in := rt.ConnectionInput{Path: path, StorageBackend: backend, StorageKey: storageKey, S3Endpoint: s.repositoryStorage.Endpoint, S3Bucket: s.repositoryStorage.Bucket, S3Prefix: s.repositoryStorage.Prefix, S3AccessKey: s.repositoryStorage.AccessKey, S3SecretKey: s.repositoryStorage.SecretKey, S3UseSSL: s.repositoryStorage.UseSSL, Postgres: s.postgresPool, Cache: s.repositoryStorage.Cache, TimeoutSeconds: s.repositoryTimeoutSeconds(item)}
 	endpoint := stringValue(config, "endpoint")
 	branch, commitID := rt.ParseEndpointSelection("Bundle", "", endpoint)
 	if endpoint != "" && branch == "" {
@@ -45,7 +46,7 @@ func (s *Service) testRepositoryBundle(ctx context.Context, config map[string]an
 	return err
 }
 func (s *Service) testRepositoryGit(ctx context.Context, item resource.Resource) error {
-	in := rt.ConnectionInput{URL: stringValue(item.Config, "url"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
+	in := rt.ConnectionInput{URL: stringValue(item.Config, "url"), TimeoutSeconds: s.repositoryTimeoutSeconds(item)}
 	if reader, ok := s.resources.(secretReader); ok {
 		if raw, err := reader.RevealSecret(ctx, item.ID); err == nil && len(raw) > 0 {
 			var credential struct{ Username, Password string }
@@ -62,32 +63,10 @@ func (s *Service) testRepositoryGit(ctx context.Context, item resource.Resource)
 	if branch == "" {
 		branch = stringValue(item.Config, "default_branch")
 	}
-	revisions, err := rt.RepositoryRevisions(ctx, in, 20)
-	if err != nil {
-		return err
+	if commitID == "" {
+		in.CloneDepth = 20
 	}
-	if branch == "" {
-		for _, revision := range revisions {
-			if revision.IsDefault {
-				branch = revision.Branch
-				break
-			}
-		}
-	}
-	for _, revision := range revisions {
-		if revision.Branch == branch && commitID == "" && len(revision.Commits) > 0 {
-			commitID = revision.Commits[0]
-			break
-		}
-	}
-	if branch == "" && len(revisions) > 0 {
-		branch = revisions[0].Branch
-		if len(revisions[0].Commits) > 0 {
-			commitID = revisions[0].Commits[0]
-		}
-	}
-	_, err = rt.ResolveBranchCommit(ctx, in, branch, commitID)
-	return err
+	return rt.ValidateRepositorySelection(ctx, in, branch, commitID)
 }
 func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextResource, add engineToolAdder, setCleanup func(func() error)) error {
 	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
@@ -136,7 +115,7 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 			s3Prefix = s.repositoryStorage.Prefix
 		}
 	}
-	in := rt.ConnectionInput{Path: path, URL: url, Branch: branch, TimeoutSeconds: intValue(item.Config, "timeout_seconds"), StorageBackend: backend, StorageKey: storageKey, S3Endpoint: s3Endpoint, S3Bucket: s3Bucket, S3Prefix: s3Prefix, S3AccessKey: s.repositoryStorage.AccessKey, S3SecretKey: s.repositoryStorage.SecretKey, S3UseSSL: s.repositoryStorage.UseSSL, Postgres: s.postgresPool}
+	in := rt.ConnectionInput{Path: path, URL: url, Branch: branch, TimeoutSeconds: intValue(item.Config, "timeout_seconds"), StorageBackend: backend, StorageKey: storageKey, S3Endpoint: s3Endpoint, S3Bucket: s3Bucket, S3Prefix: s3Prefix, S3AccessKey: s.repositoryStorage.AccessKey, S3SecretKey: s.repositoryStorage.SecretKey, S3UseSSL: s.repositoryStorage.UseSSL, Postgres: s.postgresPool, Cache: s.repositoryStorage.Cache}
 	if item.Binding != nil {
 		in.Directory = stringValue(item.Binding, "directory")
 		if strings.TrimSpace(in.Directory) == "" {

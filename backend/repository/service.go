@@ -32,6 +32,7 @@ func stringConfig(config map[string]any, key string) string {
 type Service struct {
 	root      string
 	maxBytes  int64
+	timeout   time.Duration
 	resources interface {
 		Get(context.Context, string) (resource.Resource, error)
 	}
@@ -43,46 +44,71 @@ const bundleUploadLockSeed int64 = 0x4f50534b42554e44
 
 var ErrBundleUploadInProgress = errors.New("bundle upload already in progress")
 
+type BundleUploadPhase string
+
+const (
+	BundleUploadPhaseValidating BundleUploadPhase = "validating"
+	BundleUploadPhaseMerging    BundleUploadPhase = "merging"
+	BundleUploadPhasePreviewing BundleUploadPhase = "previewing"
+)
+
+type BundleUploadProgress func(BundleUploadPhase)
+
 type StorageConfig struct {
 	Backend, Root, Endpoint, Bucket, Prefix, AccessKey, SecretKey string
 	UseSSL                                                        bool
 	Postgres                                                      *pgxpool.Pool
+	Cache                                                         *repositorytool.BundleCache
+	Timeout                                                       time.Duration
 }
 type UploadResult struct {
-	ResourceID     string   `json:"resource_id"`
-	StorageKey     string   `json:"storage_key"`
-	StorageBackend string   `json:"storage_backend"`
-	CommitID       string   `json:"commit_id"`
-	DefaultBranch  string   `json:"default_branch"`
-	Branches       []string `json:"branches"`
-	ArchivedRefs   []string `json:"archived_refs,omitempty"`
+	ResourceID     string        `json:"resource_id"`
+	StorageKey     string        `json:"storage_key"`
+	StorageBackend string        `json:"storage_backend"`
+	CommitID       string        `json:"commit_id"`
+	DefaultBranch  string        `json:"default_branch"`
+	Branches       []string      `json:"branches"`
+	ArchivedRefs   []string      `json:"archived_refs,omitempty"`
+	Preview        PreviewResult `json:"preview"`
 }
 
 type PreviewResult struct {
-	ResourceID    string                           `json:"resource_id"`
-	DefaultBranch string                           `json:"default_branch,omitempty"`
-	Branches      []repositorytool.BranchRevisions `json:"branches,omitempty"`
-	CommitID      string                           `json:"commit_id,omitempty"`
-	Entries       []repositorytool.TreeEntry       `json:"entries"`
+	ResourceID       string                           `json:"resource_id"`
+	DefaultBranch    string                           `json:"default_branch,omitempty"`
+	Branches         []repositorytool.BranchRevisions `json:"branches,omitempty"`
+	CommitID         string                           `json:"commit_id,omitempty"`
+	Entries          []repositorytool.TreeEntry       `json:"entries"`
+	EntriesTruncated bool                             `json:"entries_truncated,omitempty"`
 }
 
-func (s *Service) PreviewDraft(ctx context.Context, subtype, rawURL, branch, commitID, username, password string) (PreviewResult, error) {
+func uploadPreviewResult(id string, preview repositorytool.Preview) PreviewResult {
+	return PreviewResult{
+		ResourceID:       id,
+		DefaultBranch:    preview.Branch,
+		Branches:         preview.Branches,
+		CommitID:         preview.CommitID,
+		Entries:          preview.Entries,
+		EntriesTruncated: preview.EntriesTruncated,
+	}
+}
+
+func (s *Service) PreviewDraft(ctx context.Context, subtype, rawURL, branch, commitID, username, password, directory string) (PreviewResult, error) {
 	if !strings.EqualFold(strings.TrimSpace(subtype), "Git") {
 		return PreviewResult{}, errors.New("draft preview only supports Git Repository")
 	}
-	in := repositorytool.ConnectionInput{URL: strings.TrimSpace(rawURL), Branch: strings.TrimSpace(branch), Username: strings.TrimSpace(username), Password: password, TimeoutSeconds: 30}
+	in := repositorytool.ConnectionInput{URL: strings.TrimSpace(rawURL), Branch: strings.TrimSpace(branch), Username: strings.TrimSpace(username), Password: password, TimeoutSeconds: s.timeoutSeconds(), PreviewPath: directory}
 	preview, err := repositorytool.PreviewRepository(ctx, in, branch, commitID)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	return PreviewResult{DefaultBranch: preview.Branch, Branches: preview.Branches, CommitID: preview.CommitID, Entries: preview.Entries}, nil
+	return PreviewResult{DefaultBranch: preview.Branch, Branches: preview.Branches, CommitID: preview.CommitID, Entries: preview.Entries, EntriesTruncated: preview.EntriesTruncated}, nil
 }
 
 func (s *Service) RevisionsDraft(ctx context.Context, subtype, rawURL, username, password string) ([]repositorytool.BranchRevisions, error) {
 	if !strings.EqualFold(strings.TrimSpace(subtype), "Git") {
 		return nil, errors.New("draft revision lookup only supports Git Repository")
 	}
-	in := repositorytool.ConnectionInput{URL: strings.TrimSpace(rawURL), Username: strings.TrimSpace(username), Password: password, TimeoutSeconds: 30}
+	in := repositorytool.ConnectionInput{URL: strings.TrimSpace(rawURL), Username: strings.TrimSpace(username), Password: password, TimeoutSeconds: s.timeoutSeconds()}
 	return repositorytool.RepositoryRevisions(ctx, in, 20)
 }
 
@@ -112,7 +138,7 @@ func (s *Service) repositoryInput(ctx context.Context, item resource.Resource) (
 	if strings.EqualFold(item.Subtype, "Bundle") {
 		return s.bundleInput(item), nil
 	}
-	in := repositorytool.ConnectionInput{URL: stringConfig(item.Config, "url"), TimeoutSeconds: 30}
+	in := repositorytool.ConnectionInput{URL: stringConfig(item.Config, "url"), TimeoutSeconds: s.timeoutSeconds()}
 	if reader, ok := s.resources.(interface {
 		RevealSecret(context.Context, string) ([]byte, error)
 	}); ok {
@@ -135,7 +161,7 @@ func NewService(root string, maxBytes int64, resources interface {
 	if maxBytes <= 0 {
 		maxBytes = 512 << 20
 	}
-	return &Service{root: root, maxBytes: maxBytes, resources: resources, storage: StorageConfig{Backend: "local", Root: root}}
+	return &Service{root: root, maxBytes: maxBytes, timeout: 5 * time.Minute, resources: resources, storage: StorageConfig{Backend: "local", Root: root}}
 }
 func NewServiceWithStorage(cfg StorageConfig, maxBytes int64, resources interface {
 	Get(context.Context, string) (resource.Resource, error)
@@ -149,7 +175,17 @@ func NewServiceWithStorage(cfg StorageConfig, maxBytes int64, resources interfac
 	if strings.TrimSpace(cfg.Backend) == "" {
 		cfg.Backend = "postgres"
 	}
-	return &Service{root: cfg.Root, maxBytes: maxBytes, resources: resources, storage: cfg}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 5 * time.Minute
+	}
+	return &Service{root: cfg.Root, maxBytes: maxBytes, timeout: cfg.Timeout, resources: resources, storage: cfg}
+}
+
+func (s *Service) timeoutSeconds() int {
+	if s == nil || s.timeout <= 0 {
+		return int((5 * time.Minute) / time.Second)
+	}
+	return int((s.timeout + time.Second - 1) / time.Second)
 }
 
 // LockBundleUpload prevents concurrent uploads for the same resource across processes.
@@ -192,12 +228,20 @@ func closeBundleUploadLockConnection(conn *pgxpool.Conn) {
 	_ = raw.Close(closeCtx)
 }
 
-func (s *Service) UploadBundle(ctx context.Context, id string, r io.Reader, size int64) (UploadResult, error) {
+func (s *Service) UploadBundle(ctx context.Context, id string, r io.Reader) (UploadResult, error) {
+	return s.uploadBundle(ctx, id, r, nil)
+}
+
+func (s *Service) UploadBundleWithProgress(ctx context.Context, id string, r io.Reader, progress BundleUploadProgress) (UploadResult, error) {
+	return s.uploadBundle(ctx, id, r, progress)
+}
+
+func (s *Service) uploadBundle(ctx context.Context, id string, r io.Reader, progress BundleUploadProgress) (UploadResult, error) {
 	if s == nil || s.resources == nil {
 		return UploadResult{}, errors.New("repository service unavailable")
 	}
-	if size <= 0 || size > s.maxBytes {
-		return UploadResult{}, fmt.Errorf("bundle size must be between 1 and %d bytes", s.maxBytes)
+	if r == nil {
+		return UploadResult{}, errors.New("bundle must not be empty")
 	}
 	item, e := s.resources.Get(ctx, id)
 	if e != nil {
@@ -211,9 +255,9 @@ func (s *Service) UploadBundle(ctx context.Context, id string, r io.Reader, size
 	backend := strings.ToLower(strings.TrimSpace(s.storage.Backend))
 	switch backend {
 	case "s3":
-		return s.uploadS3(ctx, id, r, size, item)
+		return s.uploadS3(ctx, id, r, item, progress)
 	case "postgres":
-		return s.uploadPostgres(ctx, id, r, size, item)
+		return s.uploadPostgres(ctx, id, r, item, progress)
 	}
 	if err := os.MkdirAll(s.root, 0700); err != nil {
 		return UploadResult{}, err
@@ -226,7 +270,7 @@ func (s *Service) UploadBundle(ctx context.Context, id string, r io.Reader, size
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if _, e = io.CopyN(tmp, r, size); e != nil {
+	if _, e = copyBundle(tmp, r, s.maxBytes); e != nil {
 		return UploadResult{}, e
 	}
 	if e = tmp.Close(); e != nil {
@@ -241,14 +285,13 @@ func (s *Service) UploadBundle(ctx context.Context, id string, r io.Reader, size
 			return UploadResult{}, e
 		}
 	}
-	if e = gitrepo.ImportBundle(ctx, repoDir, tmpName, false); e != nil {
-		return UploadResult{}, e
-	}
-	archived, e := archiveHeads(ctx, repoDir)
-	if e != nil {
-		return UploadResult{}, e
-	}
-	if e = gitrepo.ImportBundle(ctx, repoDir, tmpName, true); e != nil {
+	var archived []string
+	reportBundleUploadPhase(progress, BundleUploadPhaseValidating)
+	if e = gitrepo.ImportBundleWithBeforePublish(ctx, repoDir, tmpName, func() error {
+		reportBundleUploadPhase(progress, BundleUploadPhaseMerging)
+		archived, e = archiveHeads(ctx, repoDir)
+		return e
+	}); e != nil {
 		return UploadResult{}, e
 	}
 	branches, e := repoBranches(ctx, repoDir)
@@ -262,17 +305,22 @@ func (s *Service) UploadBundle(ctx context.Context, id string, r io.Reader, size
 	if err := s.updateStorageConfig(ctx, id, item, "local", id, branch, commitID); err != nil {
 		return UploadResult{}, err
 	}
-	return UploadResult{ResourceID: id, StorageKey: id, StorageBackend: "local", CommitID: commitID, DefaultBranch: branch, Branches: branches, ArchivedRefs: archived}, nil
+	reportBundleUploadPhase(progress, BundleUploadPhasePreviewing)
+	preview, e := repositorytool.PreviewLocalRepository(ctx, repoDir, branch, commitID)
+	if e != nil {
+		return UploadResult{}, e
+	}
+	return UploadResult{ResourceID: id, StorageKey: id, StorageBackend: "local", CommitID: commitID, DefaultBranch: branch, Branches: branches, ArchivedRefs: archived, Preview: uploadPreviewResult(id, preview)}, nil
 }
 
-// Preview returns every file in a persisted Git or Bundle repository.
+// Preview returns the root directory of a persisted Git or Bundle repository.
 // Credentials are read server-side and are never returned.
 func (s *Service) Preview(ctx context.Context, id string) (PreviewResult, error) {
-	return s.PreviewRevision(ctx, id, "", "")
+	return s.PreviewRevision(ctx, id, "", "", "")
 }
 
 // PreviewRevision reads a temporary selection without changing resource metadata.
-func (s *Service) PreviewRevision(ctx context.Context, id, selectedBranch, selectedCommit string) (PreviewResult, error) {
+func (s *Service) PreviewRevision(ctx context.Context, id, selectedBranch, selectedCommit, directory string) (PreviewResult, error) {
 	if s == nil || s.resources == nil {
 		return PreviewResult{}, errors.New("repository service unavailable")
 	}
@@ -290,6 +338,7 @@ func (s *Service) PreviewRevision(ctx context.Context, id, selectedBranch, selec
 	if err != nil {
 		return PreviewResult{}, err
 	}
+	in.PreviewPath = directory
 	if selectedBranch == "" && selectedCommit == "" {
 		endpoint := stringConfig(item.Config, "endpoint")
 		selectedBranch, selectedCommit = repositorytool.ParseEndpointSelection(item.Subtype, stringConfig(item.Config, "url"), endpoint)
@@ -304,7 +353,7 @@ func (s *Service) PreviewRevision(ctx context.Context, id, selectedBranch, selec
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	return PreviewResult{ResourceID: item.ID, DefaultBranch: preview.Branch, Branches: preview.Branches, CommitID: preview.CommitID, Entries: preview.Entries}, nil
+	return PreviewResult{ResourceID: item.ID, DefaultBranch: preview.Branch, Branches: preview.Branches, CommitID: preview.CommitID, Entries: preview.Entries, EntriesTruncated: preview.EntriesTruncated}, nil
 }
 
 func (s *Service) bundleInput(item resource.Resource) repositorytool.ConnectionInput {
@@ -320,12 +369,12 @@ func (s *Service) bundleInput(item resource.Resource) repositorytool.ConnectionI
 		Branch: branch, PinnedRevision: commitID,
 		StorageBackend: backend, StorageKey: stringConfig(item.Config, "storage_key"),
 		Path: s.storage.Root, S3Endpoint: s.storage.Endpoint, S3Bucket: s.storage.Bucket, S3Prefix: s.storage.Prefix,
-		S3AccessKey: s.storage.AccessKey, S3SecretKey: s.storage.SecretKey, S3UseSSL: s.storage.UseSSL, Postgres: s.storage.Postgres,
-		TimeoutSeconds: 30,
+		S3AccessKey: s.storage.AccessKey, S3SecretKey: s.storage.SecretKey, S3UseSSL: s.storage.UseSSL, Postgres: s.storage.Postgres, Cache: s.storage.Cache,
+		TimeoutSeconds: s.timeoutSeconds(),
 	}
 }
 
-func (s *Service) uploadPostgres(ctx context.Context, id string, r io.Reader, size int64, item resource.Resource) (UploadResult, error) {
+func (s *Service) uploadPostgres(ctx context.Context, id string, r io.Reader, item resource.Resource, progress BundleUploadProgress) (UploadResult, error) {
 	if s.storage.Postgres == nil {
 		return UploadResult{}, errors.New("PostgreSQL repository storage is not configured")
 	}
@@ -343,7 +392,7 @@ func (s *Service) uploadPostgres(ctx context.Context, id string, r io.Reader, si
 	if err != nil {
 		return UploadResult{}, err
 	}
-	if _, err = io.CopyN(f, r, size); err != nil {
+	if _, err = copyBundle(f, r, s.maxBytes); err != nil {
 		_ = f.Close()
 		return UploadResult{}, err
 	}
@@ -371,14 +420,13 @@ func (s *Service) uploadPostgres(ctx context.Context, id string, r io.Reader, si
 			return UploadResult{}, err
 		}
 	}
-	if err := gitrepo.ImportBundle(ctx, repoDir, upload, false); err != nil {
-		return UploadResult{}, err
-	}
-	archived, err := archiveHeads(ctx, repoDir)
-	if err != nil {
-		return UploadResult{}, err
-	}
-	if err := gitrepo.ImportBundle(ctx, repoDir, upload, true); err != nil {
+	var archived []string
+	reportBundleUploadPhase(progress, BundleUploadPhaseValidating)
+	if err := gitrepo.ImportBundleWithBeforePublish(ctx, repoDir, upload, func() error {
+		reportBundleUploadPhase(progress, BundleUploadPhaseMerging)
+		archived, err = archiveHeads(ctx, repoDir)
+		return err
+	}); err != nil {
 		return UploadResult{}, err
 	}
 	branches, err := repoBranches(ctx, repoDir)
@@ -403,7 +451,12 @@ func (s *Service) uploadPostgres(ctx context.Context, id string, r io.Reader, si
 	if err := s.updateStorageConfig(ctx, id, item, "postgres", id, branch, commitID); err != nil {
 		return UploadResult{}, err
 	}
-	return UploadResult{ResourceID: id, StorageKey: id, StorageBackend: "postgres", CommitID: commitID, DefaultBranch: branch, Branches: branches, ArchivedRefs: archived}, nil
+	reportBundleUploadPhase(progress, BundleUploadPhasePreviewing)
+	preview, err := repositorytool.PreviewLocalRepository(ctx, repoDir, branch, commitID)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	return UploadResult{ResourceID: id, StorageKey: id, StorageBackend: "postgres", CommitID: commitID, DefaultBranch: branch, Branches: branches, ArchivedRefs: archived, Preview: uploadPreviewResult(id, preview)}, nil
 }
 
 func (s *Service) updateStorageConfig(ctx context.Context, id string, item resource.Resource, backend, key, branch, commitID string) error {
@@ -434,7 +487,7 @@ func (s *Service) updateStorageConfig(ctx context.Context, id string, item resou
 	return nil
 }
 
-func (s *Service) uploadS3(ctx context.Context, id string, r io.Reader, size int64, item resource.Resource) (UploadResult, error) {
+func (s *Service) uploadS3(ctx context.Context, id string, r io.Reader, item resource.Resource, progress BundleUploadProgress) (UploadResult, error) {
 	cfg := s.storage
 	client, err := s3Client(cfg)
 	if err != nil {
@@ -496,7 +549,7 @@ func (s *Service) uploadS3(ctx context.Context, id string, r io.Reader, size int
 	if e != nil {
 		return UploadResult{}, e
 	}
-	if _, e = io.CopyN(f, r, size); e != nil {
+	if _, e = copyBundle(f, r, s.maxBytes); e != nil {
 		_ = f.Close()
 		return UploadResult{}, e
 	}
@@ -508,14 +561,13 @@ func (s *Service) uploadS3(ctx context.Context, id string, r io.Reader, size int
 			return UploadResult{}, e
 		}
 	}
-	if e = gitrepo.ImportBundle(ctx, repoDir, upload, false); e != nil {
-		return UploadResult{}, e
-	}
-	archived, e := archiveHeads(ctx, repoDir)
-	if e != nil {
-		return UploadResult{}, e
-	}
-	if e = gitrepo.ImportBundle(ctx, repoDir, upload, true); e != nil {
+	var archived []string
+	reportBundleUploadPhase(progress, BundleUploadPhaseValidating)
+	if e = gitrepo.ImportBundleWithBeforePublish(ctx, repoDir, upload, func() error {
+		reportBundleUploadPhase(progress, BundleUploadPhaseMerging)
+		archived, e = archiveHeads(ctx, repoDir)
+		return e
+	}); e != nil {
 		return UploadResult{}, e
 	}
 	branches, e := repoBranches(ctx, repoDir)
@@ -546,7 +598,32 @@ func (s *Service) uploadS3(ctx context.Context, id string, r io.Reader, size int
 	if err := s.updateStorageConfig(ctx, id, item, "s3", key, branch, commitID); err != nil {
 		return UploadResult{}, err
 	}
-	return UploadResult{ResourceID: id, StorageKey: key, StorageBackend: "s3", CommitID: commitID, DefaultBranch: branch, Branches: branches, ArchivedRefs: archived}, nil
+	reportBundleUploadPhase(progress, BundleUploadPhasePreviewing)
+	preview, e := repositorytool.PreviewLocalRepository(ctx, repoDir, branch, commitID)
+	if e != nil {
+		return UploadResult{}, e
+	}
+	return UploadResult{ResourceID: id, StorageKey: key, StorageBackend: "s3", CommitID: commitID, DefaultBranch: branch, Branches: branches, ArchivedRefs: archived, Preview: uploadPreviewResult(id, preview)}, nil
+}
+
+func reportBundleUploadPhase(progress BundleUploadProgress, phase BundleUploadPhase) {
+	if progress != nil {
+		progress(phase)
+	}
+}
+
+func copyBundle(dst io.Writer, src io.Reader, maxBytes int64) (int64, error) {
+	if maxBytes <= 0 {
+		return 0, errors.New("bundle upload limit is not configured")
+	}
+	written, err := io.Copy(dst, io.LimitReader(src, maxBytes+1))
+	if err != nil {
+		return written, err
+	}
+	if written <= 0 || written > maxBytes {
+		return written, fmt.Errorf("bundle size must be between 1 and %d bytes", maxBytes)
+	}
+	return written, nil
 }
 
 func latestCommitID(ctx context.Context, dir, bundle string, item resource.Resource) (string, string, error) {

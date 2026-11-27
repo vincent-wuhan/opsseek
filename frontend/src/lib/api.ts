@@ -533,17 +533,17 @@ export interface InspectionTask {
   cron: string;
   timezone: string;
   status: string;
+  target_scope_ids: string[];
   target_resource_ids: string[];
   target_application_ids: string[];
   target_labels: Record<string, string>;
+	labels: Record<string, string>;
   expert_id?: string;
   expert_version_id?: string;
   expert_group_id?: string;
   expert_group_version_id?: string;
   skill_id?: string;
   skill_version_id?: string;
-  notification_mode: 'none' | 'always' | 'by_instruction';
-  notification_channel_ids?: string[];
   timeout: number;
   timeout_seconds?: number;
   retries: number;
@@ -553,19 +553,64 @@ export interface InspectionTask {
 export interface InspectionRun {
   id: string;
   task_id: string;
+  task_name?: string;
   scope_id: string;
   trigger: string;
   status: string;
   window_start: string;
   window_end: string;
   report_markdown?: string;
-  notification_decision?: 'send' | 'skip' | 'indeterminate';
+	result_level: 'normal' | 'reminder' | 'warning' | 'critical';
+	notification_requested: boolean;
   notification_reason?: string;
   tool_call_count?: number;
   total_tokens?: number;
   partial?: boolean;
   error_code?: string;
   error_message?: string;
+}
+export interface InspectionAlert {
+  id: string;
+  run_id: string;
+  task_id: string;
+  task_name: string;
+  scope_id: string;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  created_at: string;
+}
+
+export interface InspectionRuleCondition {
+	field: 'scope_type' | 'result_level' | 'task_label';
+	label_key?: string;
+	operator: 'equals' | 'not_equals' | 'contains' | 'not_contains' | 'prefix' | 'suffix';
+	values: string[];
+	value_match: 'all' | 'any';
+}
+
+export interface InspectionNotificationRule {
+	id: string;
+	scope_id: string;
+	name: string;
+	status: 'active' | 'disabled';
+	conditions: InspectionRuleCondition[];
+	condition_match: 'all' | 'any';
+	active_start?: string;
+	active_end?: string;
+	timezone?: string;
+	priority: number;
+	subject_template: string;
+	body_template: string;
+	channel_ids: string[];
+}
+export interface InspectionSummary {
+  task_count: number;
+  active_task_count: number;
+  today_queued_runs: number;
+  today_run_count: number;
+  today_succeeded_runs: number;
+  today_failed_runs: number;
+  today_alert_count: number;
 }
 export interface NotificationChannel {
   id: string;
@@ -978,6 +1023,163 @@ export async function request<T>(
   if (response.status === 204) return undefined as T;
   if (responseType === 'blob') return (await response.blob()) as T;
   return (await response.json()) as T;
+}
+
+export async function uploadWithProgress<T>(
+  path: string,
+  body: FormData,
+  onProgress: (percent: number) => void,
+  retry = true
+): Promise<T> {
+  const response = await new Promise<{ status: number; body: string }>(
+    (resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', appURL(path).toString());
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Accept', 'application/json');
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable || event.total <= 0) return;
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      };
+      xhr.onload = () => resolve({ status: xhr.status, body: xhr.responseText });
+      xhr.onerror = () =>
+        reject(
+          new ApiError(0, {
+            code: 'E0045',
+            message: API_UNAVAILABLE_MESSAGE
+          })
+        );
+      xhr.send(body);
+    }
+  );
+
+  if (response.status === 401 && retry && !path.includes('/auth/')) {
+    if (await refreshSession()) {
+      return uploadWithProgress<T>(path, body, onProgress, false);
+    }
+  }
+
+  if (response.status < 200 || response.status >= 300) {
+    let detail: ApiErrorShape = {
+      code: 'E0045',
+      message: `Request failed (${response.status})`
+    };
+    try {
+      const parsed = JSON.parse(response.body) as { error?: ApiErrorShape };
+      if (parsed.error) detail = parsed.error;
+    } catch {
+      // Keep the status-based fallback when the server did not return JSON.
+    }
+    throw new ApiError(response.status, detail);
+  }
+  return response.body ? (JSON.parse(response.body) as T) : (undefined as T);
+}
+
+export async function uploadWithProgressEvents<T>(
+  path: string,
+  body: FormData,
+  onProgress: (percent: number) => void,
+  onPhase: (phase: string) => void,
+  retry = true
+): Promise<T> {
+  const response = await new Promise<{
+    status: number;
+    body: string;
+    result?: T;
+    receivedResult: boolean;
+    error?: ApiErrorShape;
+    parseFailed: boolean;
+  }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let offset = 0;
+    let remainder = '';
+    let result: T | undefined;
+    let receivedResult = false;
+    let error: ApiErrorShape | undefined;
+    let parseFailed = false;
+    const readEvents = (complete = false) => {
+      const lines = (remainder + xhr.responseText.slice(offset)).split('\n');
+      offset = xhr.responseText.length;
+      remainder = lines.pop() ?? '';
+      if (complete && remainder.trim()) lines.push(remainder);
+      if (complete) remainder = '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const event = JSON.parse(line) as {
+            phase?: string;
+            result?: T;
+            error?: ApiErrorShape;
+          };
+          if (event.phase) onPhase(event.phase);
+          if (event.error) error = event.error;
+          if (Object.prototype.hasOwnProperty.call(event, 'result')) {
+            result = event.result;
+            receivedResult = true;
+          }
+        } catch {
+          parseFailed = true;
+        }
+      }
+    };
+
+    xhr.open('POST', appURL(path).toString());
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Accept', 'application/x-ndjson');
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable || event.total <= 0) return;
+      onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+    };
+    xhr.onprogress = () => readEvents();
+    xhr.onload = () => {
+      readEvents(true);
+      resolve({
+        status: xhr.status,
+        body: xhr.responseText,
+        result,
+        receivedResult,
+        error,
+        parseFailed
+      });
+    };
+    xhr.onerror = () =>
+      reject(
+        new ApiError(0, {
+          code: 'E0045',
+          message: API_UNAVAILABLE_MESSAGE
+        })
+      );
+    xhr.send(body);
+  });
+
+  if (response.status === 401 && retry && !path.includes('/auth/')) {
+    if (await refreshSession()) {
+      return uploadWithProgressEvents<T>(path, body, onProgress, onPhase, false);
+    }
+  }
+
+  if (response.status < 200 || response.status >= 300) {
+    let detail: ApiErrorShape = {
+      code: 'E0045',
+      message: `Request failed (${response.status})`
+    };
+    try {
+      const parsed = JSON.parse(response.body) as { error?: ApiErrorShape };
+      if (parsed.error) detail = parsed.error;
+    } catch {
+      // Keep the status-based fallback when the server did not return JSON.
+    }
+    throw new ApiError(response.status, detail);
+  }
+  if (response.error) throw new ApiError(400, response.error);
+  if (response.receivedResult) return response.result as T;
+  if (response.parseFailed) {
+    throw new ApiError(200, {
+      code: 'E0045',
+      message: '上传响应格式无效。'
+    });
+  }
+  return response.body ? (JSON.parse(response.body) as T) : (undefined as T);
 }
 
 const json = (body: unknown): RequestInit => ({
@@ -1743,6 +1945,14 @@ export const api = {
     request<InspectionRun[]>(
       `api/v1/inspection-runs?scope_id=${encodeURIComponent(scopeId)}`
     ),
+  inspectionSummary: (scopeId: string) =>
+    request<InspectionSummary>(
+      `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}`
+    ),
+  inspectionAlerts: (scopeId: string) =>
+    request<InspectionAlert[]>(
+      `api/v1/inspection-alerts?scope_id=${encodeURIComponent(scopeId)}`
+    ),
   startInspectionRun: (taskId: string, scopeId: string) =>
     request<{ run_id: string }>(
       `api/v1/inspection-tasks/${taskId}/runs?scope_id=${encodeURIComponent(scopeId)}`,
@@ -1781,6 +1991,22 @@ export const api = {
       `api/v1/notification-channels/${encodeURIComponent(id)}/test?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST' }
     ),
+	inspectionNotificationRules: (scopeId: string) =>
+		request<InspectionNotificationRule[]>(
+			`api/v1/inspection-notification-rules?scope_id=${encodeURIComponent(scopeId)}`
+		),
+	createInspectionNotificationRule: (body: Record<string, unknown>) =>
+		request<InspectionNotificationRule>('api/v1/inspection-notification-rules', json(body)),
+	updateInspectionNotificationRule: (id: string, body: Record<string, unknown>) =>
+		request<InspectionNotificationRule>(
+			`api/v1/inspection-notification-rules/${encodeURIComponent(id)}`,
+			{ ...json(body), method: 'PUT' }
+		),
+	deleteInspectionNotificationRule: (id: string, scopeId: string) =>
+		request<void>(
+			`api/v1/inspection-notification-rules/${encodeURIComponent(id)}?scope_id=${encodeURIComponent(scopeId)}`,
+			{ method: 'DELETE' }
+		),
   createInspectionTask: (body: Record<string, unknown>) =>
     request<InspectionTask>('api/v1/inspection-tasks', json(body)),
   updateInspectionTask: (id: string, body: Record<string, unknown>) =>

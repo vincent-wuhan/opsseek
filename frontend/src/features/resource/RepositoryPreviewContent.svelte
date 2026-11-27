@@ -31,12 +31,17 @@
   export let refreshLabel = '刷新';
   export let showPreviewArea = true;
   export let busy = false;
+  export let busyMessage = '正在读取仓库内容…';
   export let failed = false;
   export let failureReason = '';
+  export let loadedDirectories: string[] = [];
+
+  const listLimit = 1000;
 
   const dispatch = createEventDispatcher<{
     refresh: void;
     revisionchange: { branch: string; commitID: string };
+    directoryopen: { path: string };
   }>();
   let mode: 'list' | 'tree' = 'tree';
   let expandedPaths = new Set<string>();
@@ -57,11 +62,21 @@
   );
   $: tree = buildRepositoryPreviewTree(entries);
   $: flattenedTree = visibleRepositoryPreviewNodes(tree, expandedPaths);
+  $: listEntries = entries
+    .filter((entry) => entry.type !== 'directory')
+    .slice(0, listLimit);
+  $: listTruncated = entries.filter(
+    (entry) => entry.type !== 'directory'
+  ).length > listLimit;
 
-  function toggle(path: string) {
+  function toggleDirectory(path: string) {
     const next = new Set(expandedPaths);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
+    if (next.has(path)) {
+      next.delete(path);
+    } else {
+      next.add(path);
+      if (!loadedDirectories.includes(path)) dispatch('directoryopen', { path });
+    }
     expandedPaths = next;
   }
 
@@ -139,7 +154,7 @@
       {#if entries.length}
         {#if mode === 'list'}
           <ul class="repository-file-list" aria-label="仓库文件列表">
-            {#each entries as entry (entry.path)}
+            {#each listEntries as entry (entry.path)}
               <li>
                 <code>{entry.path}</code>{#if entry.size !== undefined}<small
                     >{formatFileSize(entry.size)}</small
@@ -147,11 +162,16 @@
               </li>
             {/each}
           </ul>
+          {#if listTruncated}
+            <p class="preview-list-limit-note">
+              列表模式仅显示前 1,000 个已加载文件。
+            </p>
+          {/if}
         {:else}
           <ul class="repository-file-tree" aria-label="仓库目录树">
             {#each flattenedTree as node (node.path)}
               <li style:--depth={node.depth}>
-                {#if node.children.length}
+                {#if node.type === 'directory'}
                   <button
                     class="tree-toggle"
                     type="button"
@@ -161,7 +181,7 @@
                       : '展开') +
                       ' ' +
                       node.name}
-                    on:click={() => toggle(node.path)}
+                    on:click={() => toggleDirectory(node.path)}
                   >
                     {#if expandedPaths.has(node.path)}<ChevronDown
                         size={14}
@@ -189,7 +209,7 @@
           </ul>
         {/if}
       {:else if busy}
-        <p class="preview-empty muted">正在读取仓库内容…</p>
+        <p class="preview-empty muted">{busyMessage}</p>
       {:else if failed}
         <p class="preview-empty muted">
           {failureReason || '读取失败，请根据标题栏提示处理后重试。'}
@@ -311,6 +331,11 @@
   .repository-file-list code,
   .tree-file code {
     overflow-wrap: anywhere;
+  }
+  .preview-list-limit-note {
+    margin: 0;
+    color: var(--theme-fg-muted);
+    font-size: 11px;
   }
   .repository-file-tree li {
     padding-left: calc(var(--depth) * 18px);

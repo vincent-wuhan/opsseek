@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/observability"
 	"opsseek/backend/resource"
+	repositorytool "opsseek/backend/tool/repository"
 )
 
 type ResourceReader interface {
@@ -39,6 +40,8 @@ type Service struct {
 type RepositoryStorageConfig struct {
 	Backend, Root, Endpoint, Bucket, Prefix, AccessKey, SecretKey string
 	UseSSL                                                        bool
+	Cache                                                         *repositorytool.BundleCache
+	Timeout                                                       time.Duration
 }
 
 func NewService(registry *Registry, resources ResourceReader, args ...any) *Service {
@@ -109,10 +112,10 @@ func (s *Service) Test(ctx context.Context, actorID, resourceID string) (Check, 
 			if backend == "postgres" {
 				check.Endpoint = "postgresql"
 			}
-			err = s.executeForResource(ctx, item, func(runCtx context.Context) error { return s.testRepositoryBundle(runCtx, item.Config) })
+			err = s.executeRepositoryTest(ctx, item, func(runCtx context.Context) error { return s.testRepositoryBundle(runCtx, item) })
 		} else {
 			check.Endpoint = stringValue(item.Config, "url")
-			err = s.executeForResource(ctx, item, func(runCtx context.Context) error { return s.testRepositoryGit(runCtx, item) })
+			err = s.executeRepositoryTest(ctx, item, func(runCtx context.Context) error { return s.testRepositoryGit(runCtx, item) })
 		}
 	} else {
 		adapter, prepareErr := s.prepare(ctx, item)
@@ -398,6 +401,26 @@ func (s *Service) executeForResource(ctx context.Context, item resource.Resource
 		return struct{}{}, run(runCtx)
 	})
 	return err
+}
+
+func (s *Service) executeRepositoryTest(ctx context.Context, item resource.Resource, run func(context.Context) error) error {
+	_, err := executeValueWithTimeout(s, ctx, s.repositoryTimeout(item), func(runCtx context.Context) (struct{}, error) {
+		return struct{}{}, run(runCtx)
+	})
+	return err
+}
+
+func (s *Service) repositoryTimeout(item resource.Resource) time.Duration {
+	fallback := s.repositoryStorage.Timeout
+	if fallback <= 0 {
+		fallback = s.limits.Timeout
+	}
+	return resourceTimeout(item, fallback)
+}
+
+func (s *Service) repositoryTimeoutSeconds(item resource.Resource) int {
+	timeout := s.repositoryTimeout(item)
+	return int((timeout + time.Second - 1) / time.Second)
 }
 
 func executeValue[T any](s *Service, ctx context.Context, run func(context.Context) (T, error)) (T, error) {

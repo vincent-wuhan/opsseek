@@ -145,7 +145,7 @@ worker-build: server-build ## Build the shared binary used by the Worker role.
 scheduler-build: server-build ## Build the shared binary used by the Scheduler role.
 
 frontend-build: ## Build the frontend static assets.
-	cd frontend && npm run build
+	cd frontend && VITE_OPSK_VERSION="$(VERSION)" VITE_OPSK_COMMIT="$(COMMIT)" VITE_OPSK_BUILD_TIME="$(BUILD_TIME)" npm run build
 
 webui-assets: frontend-build ## Copy frontend assets for the embedded App.
 	mkdir -p $(WEBUI_DIST)

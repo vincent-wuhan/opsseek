@@ -4,7 +4,6 @@
   import type { Resource } from '../../lib/api';
 
   export let resource: Resource | null = null;
-  export let workflow = false;
   let open = false;
   let copied = '';
   $: resourceID = resource?.id ?? '<资源 ID>';
@@ -50,31 +49,28 @@
           ><X size={17} aria-hidden="true" /></button
         >
       </header>
-      <ol>
-        <li>
-          <strong>打包全部本地引用</strong>
+      <section class="guide-section" aria-labelledby="bundle-heading">
+        <h3 id="bundle-heading">打包</h3>
+        <p>初次上传需包含目标提交可达的历史；可按实际范围选择以下方式。</p>
+        <ol>
+          <li>
+            <strong>打包全部本地引用</strong>
           <pre><code
               >git bundle create opsseek.bundle --all
 git bundle verify opsseek.bundle</code
             ></pre>
-        </li>
-        <li>
-          <strong>仅打包当前分支的最新提交</strong>
+          </li>
+          <li>
+            <strong>打包指定分支的全部提交</strong>
+          <p>默认使用当前分支；将 <code>BRANCH</code> 改为分支名即可打包其他分支。</p>
           <pre><code
-              >git bundle create opsseek.bundle "$(git branch --show-current)"
-git bundle verify opsseek.bundle</code
-            ></pre>
-        </li>
-        <li>
-          <strong>仅打包指定分支的最新提交</strong>
-          <pre><code
-              >BRANCH=release
+              >BRANCH="$(git branch --show-current)"
 git bundle create opsseek.bundle "$BRANCH"
 git bundle verify opsseek.bundle</code
             ></pre>
-        </li>
-        <li>
-          <strong>打包指定分支的指定提交</strong>
+          </li>
+          <li>
+            <strong>打包指定分支的指定提交</strong>
           <p>在临时裸仓库中定位提交，不会修改当前工作副本中的分支。</p>
           <pre><code
               >(
@@ -86,9 +82,9 @@ git bundle verify opsseek.bundle</code
 )
 git bundle verify opsseek.bundle</code
             ></pre>
-        </li>
-        <li>
-          <strong>从已上传的提交增量更新</strong>
+          </li>
+          <li>
+            <strong>从已上传的提交增量更新</strong>
           <p>仅当平台已保存基础提交时使用，首次上传不能使用此方式。</p>
           <pre><code
               >BASE_COMMIT=&lt;平台已保存的旧提交&gt;
@@ -96,73 +92,81 @@ BRANCH=main
 git bundle create opsseek.bundle "$BASE_COMMIT..$BRANCH"
 git bundle verify opsseek.bundle</code
             ></pre>
-        </li>
-      </ol>
-      <div class="bundle-comparison" aria-label="Bundle 打包方式差异">
-        <table>
-          <thead>
-            <tr
-              ><th>方式</th><th>打包内容</th><th>未上传过</th><th>已上传过</th
-              ></tr
-            >
-          </thead>
-          <tbody>
-            <tr>
-              <th>全部本地引用</th>
-              <td>全部分支、标签及其可达历史</td>
-              <td>可用</td>
-              <td>可用</td>
-            </tr>
-            <tr>
-              <th>当前分支最新提交</th>
-              <td>当前分支最新提交及其可达历史</td>
-              <td>可用</td>
-              <td>可用</td>
-            </tr>
-            <tr>
-              <th>指定分支最新提交</th>
-              <td>指定分支最新提交及其可达历史</td>
-              <td>可用</td>
-              <td>可用</td>
-            </tr>
-            <tr>
-              <th>指定分支的指定提交</th>
-              <td>指定提交及其可达历史，并保留指定分支引用</td>
-              <td>可用</td>
-              <td>可用</td>
-            </tr>
-            <tr>
-              <th>增量更新</th>
-              <td>基础提交之后的新增对象和目标分支引用</td>
-              <td>不可用</td>
-              <td>基础提交已存在时可用</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p>
-        选择文件并点击上传。上传成功后，页面会显示仓库目录预览；编辑已有资源时，不选新文件即可保留当前
-        Bundle。
-      </p>
-      {#if !workflow}
-        <div class="api-heading">
-          <strong>也可通过 API 上传</strong><button
-            type="button"
-            class="copy-button"
-            aria-label="复制上传命令"
-            data-tooltip="复制上传命令"
-            on:click={() => void copyCommand()}
-            >{#if copied === 'api'}<Check
-                size={15}
-                aria-hidden="true"
-              />{:else}<Copy size={15} aria-hidden="true" />{/if}</button
-          >
+          </li>
+        </ol>
+        <div class="bundle-comparison" aria-label="Bundle 打包方式差异">
+          <table>
+            <thead>
+              <tr
+                ><th>方式</th><th>打包内容</th><th>未上传过</th><th>已上传过</th
+                ></tr
+              >
+            </thead>
+            <tbody>
+              <tr>
+                <th>全部本地引用</th>
+                <td>全部分支、标签及其可达历史</td>
+                <td>可用</td>
+                <td>可用</td>
+              </tr>
+              <tr>
+                <th>指定分支全部提交</th>
+                <td>指定分支头及其可达的完整提交历史</td>
+                <td>可用</td>
+                <td>可用</td>
+              </tr>
+              <tr>
+                <th>指定分支的指定提交</th>
+                <td>指定提交及其可达历史，并保留指定分支引用</td>
+                <td>可用</td>
+                <td>可用</td>
+              </tr>
+              <tr>
+                <th>增量更新</th>
+                <td>基础提交之后的新增对象和目标分支引用</td>
+                <td>不可用</td>
+                <td>基础提交已存在时可用</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-        <p>
-          将地址、资源 ID 和 Cookie 替换为实际值；账号需有此资源的更新权限。
-        </p>
-        <pre><code>{apiUpload}</code></pre>
-      {/if}
+      </section>
+      <section class="guide-section" aria-labelledby="upload-heading">
+        <h3 id="upload-heading">上传</h3>
+        <div class="upload-method">
+          <h4>页面上传</h4>
+          <p>适用于在平台中创建或编辑 Bundle 仓库资源。</p>
+          <ol>
+            <li>选择或拖入已生成并校验的 <code>.bundle</code> 文件。</li>
+            <li>点击上传，依次等待页面显示上传进度、校验、合并和仓库预览。</li>
+            <li>完成后确认目录预览、分支和 commit；编辑已有资源时，不选新文件即可保留当前 Bundle。</li>
+          </ol>
+        </div>
+        <div class="upload-method">
+          <div class="api-heading">
+            <h4>API 上传</h4><button
+              type="button"
+              class="copy-button"
+              aria-label="复制上传命令"
+              data-tooltip="复制上传命令"
+              on:click={() => void copyCommand()}
+              >{#if copied === 'api'}<Check
+                  size={15}
+                  aria-hidden="true"
+                />{:else}<Copy size={15} aria-hidden="true" />{/if}</button
+            >
+          </div>
+          <p>
+            用 multipart 请求向已创建的 Bundle 仓库资源上传文件。将地址、资源 ID 和 Cookie
+            替换为实际值；账号需有该资源的更新权限。
+          </p>
+          <pre><code>{apiUpload}</code></pre>
+          <p>
+            API 返回成功后再视为上传完成；响应会包含合并后的默认分支、commit 和仓库预览。若尚未创建资源，可先创建类型为
+            <code>Repository / Bundle</code> 的资源，再使用此接口上传。
+          </p>
+        </div>
+      </section>
     </section>
   </Dialog>
 {/if}
@@ -180,10 +184,11 @@ git bundle verify opsseek.bundle</code
     white-space: nowrap;
   }
   :global(.dialog.repository-guide-dialog) {
-    width: min(620px, calc(100vw - 36px));
-    max-height: min(calc(100dvh - 36px), 720px);
+    width: min(900px, calc(100vw - 36px));
+    max-height: min(calc(100dvh - 96px), 620px);
     padding: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     border: 1px solid var(--theme-border);
     border-radius: 8px;
     background: var(--theme-bg-surface);
@@ -192,7 +197,7 @@ git bundle verify opsseek.bundle</code
   }
   .guide-modal {
     display: grid;
-    gap: 14px;
+    gap: 16px;
     padding: 18px;
   }
   .guide-modal header,
@@ -206,6 +211,24 @@ git bundle verify opsseek.bundle</code
     margin: 0;
     color: var(--theme-fg-strong);
     font-size: 15px;
+  }
+  .guide-section {
+    display: grid;
+    gap: 10px;
+  }
+  .guide-section h3 {
+    margin: 0;
+    color: var(--theme-fg-strong);
+    font-size: 13px;
+  }
+  .upload-method {
+    display: grid;
+    gap: 8px;
+  }
+  .upload-method h4 {
+    margin: 0;
+    color: var(--theme-fg-strong);
+    font-size: 12px;
   }
   .guide-modal p {
     margin: 5px 0 0;
@@ -226,23 +249,23 @@ git bundle verify opsseek.bundle</code
     color: var(--theme-fg-muted);
     cursor: pointer;
   }
-  .guide-modal ol {
+  .guide-section ol {
     display: grid;
     gap: 14px;
     margin: 0;
     padding-left: 22px;
   }
-  .guide-modal li::marker {
+  .guide-section li::marker {
     color: var(--theme-action);
     font-weight: 700;
   }
-  .guide-modal li > strong,
-  .api-heading strong {
+  .guide-section li > strong {
     color: var(--theme-fg-strong);
     font-size: 12px;
   }
   .guide-modal pre {
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     margin: 8px 0 0;
     padding: 10px 12px;
     border: 1px solid var(--theme-border);
@@ -254,7 +277,8 @@ git bundle verify opsseek.bundle</code
       SFMono-Regular,
       Menlo,
       monospace;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .bundle-comparison {
     width: 100%;

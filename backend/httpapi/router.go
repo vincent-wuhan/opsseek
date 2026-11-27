@@ -30,7 +30,7 @@ type Options struct {
 	Connectors               connectorService
 	LLMs                     llmService
 	Skills                   skillService
-	Experts                 expertService
+	Experts                  expertService
 	Engine                   engine.Engine
 	EngineCatalog            engineCatalogService
 	EngineEvents             engine.EventStore
@@ -118,7 +118,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 					requirePermission = (authorizationHandler{service: options.Authorization}).requirePermission
 				}
 				registerResourceRoutes(resourceRouter, options.Resources, options.Auditor, requirePermission)
-				registerRepositoryRoutes(resourceRouter, options.RepositoryBundles, requirePermission, options.RepositoryMaxBundleBytes)
+				registerRepositoryRoutes(resourceRouter, options.RepositoryBundles, options.Resources, options.Auditor, requirePermission, options.RepositoryMaxBundleBytes)
 				registerConnectorRoutes(resourceRouter, options.Connectors, options.Auditor, requirePermission)
 			}
 			if options.Identity != nil && (options.LLMs != nil || options.Skills != nil || options.Engine != nil || options.EngineCatalog != nil) {

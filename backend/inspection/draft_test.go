@@ -36,7 +36,9 @@ func (s *draftStore) CreateManualRun(_ context.Context, task Task, _ time.Time, 
 	s.task = task
 	return "run", nil
 }
-func (s *draftStore) ListRuns(context.Context, string, int) ([]Run, error) { return nil, nil }
+func (s *draftStore) ListRuns(context.Context, string, int) ([]Run, error)     { return nil, nil }
+func (s *draftStore) ListAlerts(context.Context, string, int) ([]Alert, error) { return nil, nil }
+func (s *draftStore) Summary(context.Context, string) (Summary, error)         { return Summary{}, nil }
 func (s *draftStore) SetTaskStatus(context.Context, string, string, string) error {
 	s.saved++
 	return nil
@@ -69,15 +71,13 @@ func TestDebugFreezesFormWithoutSavingOrNotifying(t *testing.T) {
 	task.Cron = ""
 	task.TargetResourceIDs = nil
 	task.TargetLabels = map[string]string{"env": "prod"}
-	task.NotificationMode = NotifyAlways
-	task.NotificationChannelIDs = []string{"channel"}
 	store := &draftStore{}
 	id, err := NewService(store, nil).DebugTask(context.Background(), task, "actor", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "run" || store.saved != 0 || store.runs != 1 || store.task.ID != "" || store.task.CreatedBy != "actor" || store.task.NotificationMode != NotifyNone || len(store.task.NotificationChannelIDs) != 0 {
-		t.Fatalf("debug mutated task or retained notifications: %#v", store)
+	if id != "run" || store.saved != 0 || store.runs != 1 || store.task.ID != "" || store.task.CreatedBy != "actor" {
+		t.Fatalf("debug mutated task: %#v", store)
 	}
 }
 
@@ -104,5 +104,13 @@ func TestTargetsRequireContainmentAndAuthorization(t *testing.T) {
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{})
 	if err := service.validateTargetScope(ctx, "platform", "project"); err == nil {
 		t.Fatal("scope containment bypassed authorization")
+	}
+	ctx = authorization.WithResourceUseFilter(context.Background(), authorization.ResourceFilter{ResourceIDs: []string{"resource"}})
+	if err := service.validateTargetScope(ctx, "platform", "project"); err == nil {
+		t.Fatal("scope target bypassed resource use authorization")
+	}
+	ctx = authorization.WithResourceUseFilter(context.Background(), authorization.ResourceFilter{ScopeIDs: []string{"project"}})
+	if err := service.validateTargetScope(ctx, "platform", "project"); err != nil {
+		t.Fatalf("authorized scope target rejected: %v", err)
 	}
 }

@@ -6,18 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"io"
 	"net/http"
+	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
 	repositorysvc "opsseek/backend/repository"
+	"opsseek/backend/resource"
 	repositorytool "opsseek/backend/tool/repository"
+	"strings"
+	"time"
 )
 
 type repositoryBundleService interface {
-	UploadBundle(ctx context.Context, id string, r io.Reader, size int64) (repositorysvc.UploadResult, error)
+	UploadBundle(ctx context.Context, id string, r io.Reader) (repositorysvc.UploadResult, error)
 	Preview(ctx context.Context, id string) (repositorysvc.PreviewResult, error)
-	PreviewRevision(ctx context.Context, id, branch, commitID string) (repositorysvc.PreviewResult, error)
-	PreviewDraft(ctx context.Context, subtype, url, branch, commitID, username, password string) (repositorysvc.PreviewResult, error)
+	PreviewRevision(ctx context.Context, id, branch, commitID, directory string) (repositorysvc.PreviewResult, error)
+	PreviewDraft(ctx context.Context, subtype, url, branch, commitID, username, password, directory string) (repositorysvc.PreviewResult, error)
 	Revisions(ctx context.Context, id string) ([]repositorytool.BranchRevisions, error)
 	RevisionsDraft(ctx context.Context, subtype, url, username, password string) ([]repositorytool.BranchRevisions, error)
 }
@@ -26,16 +31,93 @@ type repositoryBundleUploadLocker interface {
 	LockBundleUpload(context.Context, string) (func(), error)
 }
 
-type repositoryPreviewRequest struct {
-	Subtype  string `json:"subtype"`
-	URL      string `json:"url"`
-	Branch   string `json:"branch"`
-	CommitID string `json:"commit_id"`
-	Username string `json:"username"`
-	Password string `json:"password"`
+type repositoryBundleProgressService interface {
+	UploadBundleWithProgress(context.Context, string, io.Reader, repositorysvc.BundleUploadProgress) (repositorysvc.UploadResult, error)
 }
 
-func registerRepositoryRoutes(router chi.Router, service repositoryBundleService, require func(authorization.Permission) func(http.Handler) http.Handler, maxBundleBytes int64) {
+type repositoryBundleResourceService interface {
+	Create(context.Context, resource.CreateInput) (resource.Resource, error)
+	Delete(context.Context, string) error
+}
+
+type repositoryPreviewRequest struct {
+	Subtype   string `json:"subtype"`
+	URL       string `json:"url"`
+	Branch    string `json:"branch"`
+	CommitID  string `json:"commit_id"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
+	Directory string `json:"directory"`
+}
+
+type repositoryBundleUploadEvent struct {
+	Phase  repositorysvc.BundleUploadPhase `json:"phase,omitempty"`
+	Result any                             `json:"result,omitempty"`
+	Error  *errorDetail                    `json:"error,omitempty"`
+}
+
+type repositoryBundleUploadStream struct {
+	writer     http.ResponseWriter
+	request    *http.Request
+	started    bool
+	statusCode int
+}
+
+func wantsBundleUploadStream(request *http.Request, service repositoryBundleService) bool {
+	_, supportsProgress := service.(repositoryBundleProgressService)
+	return supportsProgress && strings.Contains(request.Header.Get("Accept"), "application/x-ndjson")
+}
+
+func (s *repositoryBundleUploadStream) write(event repositoryBundleUploadEvent) {
+	if !s.started {
+		s.writer.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		s.writer.Header().Set("Cache-Control", "no-cache")
+		s.writer.Header().Set("X-Accel-Buffering", "no")
+		s.writer.WriteHeader(s.statusCode)
+		s.started = true
+	}
+	_ = json.NewEncoder(s.writer).Encode(event)
+	_ = http.NewResponseController(s.writer).Flush()
+}
+
+func (s *repositoryBundleUploadStream) fail(code string, err error) {
+	message := publicErrorMessage(fmt.Sprint(err))
+	if message == "" {
+		message = "Bundle upload failed"
+	}
+	s.write(repositoryBundleUploadEvent{Error: &errorDetail{
+		Code:      errorMessageCodes[code],
+		Type:      code,
+		Message:   message,
+		RequestID: middleware.GetReqID(s.request.Context()),
+	}})
+}
+
+func uploadBundleResponse(
+	w http.ResponseWriter,
+	r *http.Request,
+	service repositoryBundleService,
+	id string,
+	bundle io.Reader,
+	result func(repositorysvc.UploadResult) any,
+) (repositorysvc.UploadResult, error, *repositoryBundleUploadStream) {
+	progressService, stream := service.(repositoryBundleProgressService)
+	if !stream || !wantsBundleUploadStream(r, service) {
+		out, err := service.UploadBundle(r.Context(), id, bundle)
+		return out, err, nil
+	}
+	writer := &repositoryBundleUploadStream{writer: w, request: r, statusCode: http.StatusCreated}
+	out, err := progressService.UploadBundleWithProgress(r.Context(), id, bundle, func(phase repositorysvc.BundleUploadPhase) {
+		writer.write(repositoryBundleUploadEvent{Phase: phase})
+	})
+	if err != nil {
+		return repositorysvc.UploadResult{}, err, writer
+	}
+	writer.write(repositoryBundleUploadEvent{Result: result(out)})
+	return out, nil, writer
+}
+
+func registerRepositoryRoutes(router chi.Router, service repositoryBundleService, resources repositoryBundleResourceService, auditor audit.Logger, require func(authorization.Permission) func(http.Handler) http.Handler, maxBundleBytes int64) {
 	if service == nil {
 		return
 	}
@@ -56,29 +138,157 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			defer release()
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBundleBytes+repositoryBundleMultipartOverhead)
-		if err := r.ParseMultipartForm(maxBundleBytes); err != nil {
-			writeError(w, r, 400, "invalid_upload", err.Error())
-			return
-		}
-		f, head, err := r.FormFile("bundle")
+		reader, err := r.MultipartReader()
 		if err != nil {
-			writeError(w, r, 400, "bundle_required", "multipart field bundle is required")
+			writeError(w, r, 400, "invalid_upload", "请使用 multipart 上传 Bundle 文件")
 			return
 		}
-		defer f.Close()
-		size := head.Size
-		if size <= 0 {
+		var bundle io.ReadCloser
+		for {
+			part, partErr := reader.NextPart()
+			if errors.Is(partErr, io.EOF) {
+				break
+			}
+			if partErr != nil {
+				writeError(w, r, 400, "invalid_upload", partErr.Error())
+				return
+			}
+			if part.FormName() == "bundle" && part.FileName() != "" {
+				bundle = part
+				break
+			}
+			_ = part.Close()
+		}
+		if bundle == nil {
 			writeError(w, r, 400, "bundle_required", "bundle must not be empty")
 			return
 		}
-		out, err := service.UploadBundle(r.Context(), chi.URLParam(r, "resourceID"), f, size)
+		defer bundle.Close()
+		out, err, stream := uploadBundleResponse(w, r, service, chi.URLParam(r, "resourceID"), bundle, func(out repositorysvc.UploadResult) any {
+			return out
+		})
+		if stream != nil {
+			if err != nil {
+				stream.fail("bundle_upload_failed", err)
+			}
+			return
+		}
 		if err != nil {
 			writeError(w, r, 400, "bundle_upload_failed", fmt.Sprint(err))
 			return
 		}
 		writeJSON(w, 201, out)
 	}
+	createAndUpload := func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBundleBytes+repositoryBundleMultipartOverhead)
+		reader, err := r.MultipartReader()
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_upload", "请使用 multipart 上传 Bundle 文件")
+			return
+		}
+		var body createResourceRequest
+		var hasResource bool
+		var bundle io.ReadCloser
+		for {
+			part, partErr := reader.NextPart()
+			if errors.Is(partErr, io.EOF) {
+				break
+			}
+			if partErr != nil {
+				writeError(w, r, http.StatusBadRequest, "invalid_upload", partErr.Error())
+				return
+			}
+			switch {
+			case part.FormName() == "resource":
+				if hasResource {
+					_ = part.Close()
+					writeError(w, r, http.StatusBadRequest, "invalid_upload", "resource must be provided once")
+					return
+				}
+				data, readErr := io.ReadAll(io.LimitReader(part, 64<<10+1))
+				_ = part.Close()
+				if readErr != nil || len(data) > 64<<10 || json.Unmarshal(data, &body) != nil {
+					writeError(w, r, http.StatusBadRequest, "invalid_upload", "resource must be valid JSON smaller than 64 KiB")
+					return
+				}
+				hasResource = true
+			case part.FormName() == "bundle" && part.FileName() != "":
+				if !hasResource {
+					_ = part.Close()
+					writeError(w, r, http.StatusBadRequest, "invalid_upload", "resource must precede bundle")
+					return
+				}
+				bundle = part
+				break
+			default:
+				_ = part.Close()
+			}
+			if bundle != nil {
+				break
+			}
+		}
+		if bundle == nil {
+			writeError(w, r, http.StatusBadRequest, "bundle_required", "bundle must not be empty")
+			return
+		}
+		defer bundle.Close()
+		if body.Kind != "Repository" || !strings.EqualFold(body.Subtype, "Bundle") {
+			writeError(w, r, http.StatusBadRequest, "invalid_upload", "resource must be a Bundle Repository")
+			return
+		}
+		created, err := resources.Create(r.Context(), resourceCreateInput(body))
+		if err != nil {
+			writeResourceError(w, r, err)
+			return
+		}
+		out, err, stream := uploadBundleResponse(w, r, service, created.ID, bundle, func(out repositorysvc.UploadResult) any {
+			return struct {
+				Resource resource.Resource          `json:"resource"`
+				Upload   repositorysvc.UploadResult `json:"upload"`
+			}{Resource: created, Upload: out}
+		})
+		if stream != nil {
+			if err != nil {
+				rollbackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				rollbackErr := resources.Delete(rollbackCtx, created.ID)
+				cancel()
+				if rollbackErr != nil {
+					stream.fail("internal_error", fmt.Errorf("upload: %w; rollback: %v", err, rollbackErr))
+					return
+				}
+				stream.fail("bundle_upload_failed", err)
+			}
+			if err == nil && auditor != nil {
+				user := currentUser(r)
+				_ = auditor.Record(r.Context(), audit.Event{ActorUserID: user.ID, Action: "resource.create", TargetType: "resource", TargetID: created.ID, ScopeID: created.ScopeID, Result: "success", RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r)})
+			}
+			return
+		}
+		if err != nil {
+			rollbackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			rollbackErr := resources.Delete(rollbackCtx, created.ID)
+			cancel()
+			if rollbackErr != nil {
+				writeInternalError(w, r, "rollback failed Bundle resource", fmt.Errorf("upload: %w; rollback: %v", err, rollbackErr))
+				return
+			}
+			writeError(w, r, http.StatusBadRequest, "bundle_upload_failed", fmt.Sprint(err))
+			return
+		}
+		if auditor != nil {
+			user := currentUser(r)
+			_ = auditor.Record(r.Context(), audit.Event{ActorUserID: user.ID, Action: "resource.create", TargetType: "resource", TargetID: created.ID, ScopeID: created.ScopeID, Result: "success", RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r)})
+		}
+		w.Header().Set("Location", r.URL.Path+"/"+created.ID)
+		writeJSON(w, http.StatusCreated, struct {
+			Resource resource.Resource          `json:"resource"`
+			Upload   repositorysvc.UploadResult `json:"upload"`
+		}{Resource: created, Upload: out})
+	}
 	if require != nil {
+		if resources != nil {
+			router.With(require(authorization.ResourceCreate)).Post("/repository/bundles", createAndUpload)
+		}
 		router.With(require(authorization.ResourceCreate)).Post("/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
 			var body repositoryPreviewRequest
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
@@ -98,7 +308,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				writeError(w, r, 400, "invalid_repository_preview", err.Error())
 				return
 			}
-			out, err := service.PreviewDraft(r.Context(), body.Subtype, body.URL, body.Branch, body.CommitID, body.Username, body.Password)
+			out, err := service.PreviewDraft(r.Context(), body.Subtype, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return
@@ -107,7 +317,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		})
 		router.With(require(authorization.ResourceUpdate)).Post("/resources/{resourceID}/bundle", h)
 		router.With(require(authorization.ResourceRead)).Get("/resources/{resourceID}/repository/tree", func(w http.ResponseWriter, r *http.Request) {
-			out, err := service.PreviewRevision(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("branch"), r.URL.Query().Get("commit_id"))
+			out, err := service.PreviewRevision(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("branch"), r.URL.Query().Get("commit_id"), r.URL.Query().Get("directory"))
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return
@@ -123,6 +333,9 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			writeJSON(w, http.StatusOK, out)
 		})
 	} else {
+		if resources != nil {
+			router.Post("/repository/bundles", createAndUpload)
+		}
 		router.Post("/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
 			var body repositoryPreviewRequest
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
@@ -142,7 +355,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				writeError(w, r, 400, "invalid_repository_preview", err.Error())
 				return
 			}
-			out, err := service.PreviewDraft(r.Context(), body.Subtype, body.URL, body.Branch, body.CommitID, body.Username, body.Password)
+			out, err := service.PreviewDraft(r.Context(), body.Subtype, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return
@@ -151,7 +364,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		})
 		router.Post("/resources/{resourceID}/bundle", h)
 		router.Get("/resources/{resourceID}/repository/tree", func(w http.ResponseWriter, r *http.Request) {
-			out, err := service.PreviewRevision(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("branch"), r.URL.Query().Get("commit_id"))
+			out, err := service.PreviewRevision(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("branch"), r.URL.Query().Get("commit_id"), r.URL.Query().Get("directory"))
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return
