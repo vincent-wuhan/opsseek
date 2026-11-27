@@ -137,9 +137,10 @@
   let topologyComponentIntent: TopologyComponentIntent | null = null;
   let topologyApplicationId = '';
   let topologyResourceId = '';
-  let topologyAnnotationName = '';
   let topologyAnnotationDescription = '';
   let topologyAnnotationProjectName = '';
+  let topologyAnnotationApplicationName = '';
+  let topologyAnnotationEndpoint = '';
   let topologyConfigBusy = false;
   let workspaceProjectId = '';
   let loadingWorkspace = false;
@@ -254,18 +255,21 @@
   }
   $: relationshipApplication =
     selectedApplicationIds.length === 1
-      ? selectedApplications[0] ?? null
+      ? (selectedApplications[0] ?? null)
       : selectedApplicationIds.length > 1
         ? null
-        : workspace?.applications.find(
+        : (workspace?.applications.find(
             (application) => application.id === inspectedApplicationID
-          ) ?? null;
+          ) ?? null);
   $: workspaceSearchPattern = workspaceSearchOptions
     .map((field) => field.key)
     .join('|');
   $: workspaceFreeSearch = workspaceSearch
     .replace(
-      new RegExp(`(?:^|\\s)(?:${workspaceSearchPattern}):(?:"[^"]*"|'[^']*'|\\S*)`, 'g'),
+      new RegExp(
+        `(?:^|\\s)(?:${workspaceSearchPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
+        'g'
+      ),
       ' '
     )
     .trim()
@@ -298,7 +302,7 @@
   $: relationshipResourceRows = (() => {
     const applications = relationshipApplication
       ? [relationshipApplication]
-      : workspace?.applications ?? [];
+      : (workspace?.applications ?? []);
     const rows = applications.flatMap((application) =>
       applicationResourceIDs(application).flatMap((resourceId) => {
         const resource = (workspace?.resources ?? []).find(
@@ -319,7 +323,7 @@
   $: relationshipApplicationRows = (() => {
     const applications = relationshipApplication
       ? [relationshipApplication]
-      : workspace?.applications ?? [];
+      : (workspace?.applications ?? []);
     return applications.flatMap((application) => [
       ...(application.relations ?? []).map((relation) => {
         const targetNode = projectTopology?.nodes.find(
@@ -334,7 +338,7 @@
             allProjects.find((project) => project.id === targetNode?.project_id)
               ?.name ??
             (targetNode?.project_id === selectedProjectId
-              ? selectedProject?.name ?? ''
+              ? (selectedProject?.name ?? '')
               : ''),
           applicationName:
             relation.target_application_name ?? relation.target_application_id
@@ -350,13 +354,23 @@
             node.metadata?.dependency_source_application_id === application.id
         );
         if (!annotation) return [];
-        return [{
-          application,
-          relation: null,
-          annotation,
-          projectName: String(annotation.metadata?.dependency_project_name ?? ''),
-          applicationName: String(annotation.metadata?.description ?? annotation.name)
-        }];
+        return [
+          {
+            application,
+            relation: null,
+            annotation,
+            projectName: String(
+              annotation.metadata?.project_name ??
+                annotation.metadata?.dependency_project_name ??
+                ''
+            ),
+            applicationName: String(
+              annotation.metadata?.application_name ??
+                annotation.metadata?.description ??
+                annotation.name
+            )
+          }
+        ];
       })
     ]);
   })();
@@ -373,7 +387,7 @@
         !current ||
         Date.parse(run.window_start) > Date.parse(current.window_start)
       )
-      latest.set(run.task_id, run);
+        latest.set(run.task_id, run);
     }
     latestInspectionRuns = latest;
   }
@@ -738,7 +752,11 @@
       listeningAddressPollAttempts = 0;
       listeningAddressPollProjectId = projectId;
     }
-    if (!workspace?.applications.some((application) => application.listening_address_pending)) {
+    if (
+      !workspace?.applications.some(
+        (application) => application.listening_address_pending
+      )
+    ) {
       clearTimeout(listeningAddressPollTimer);
       listeningAddressPollTimer = undefined;
       listeningAddressPollAttempts = 0;
@@ -869,9 +887,10 @@
         : (availableResources.find(
             (resource) => resourceCategoryFor(resource) === intent.resourceKind
           )?.id ?? '');
-    topologyAnnotationName = '';
     topologyAnnotationDescription = '';
     topologyAnnotationProjectName = '';
+    topologyAnnotationApplicationName = '';
+    topologyAnnotationEndpoint = '';
   }
   function cancelTopologyComponent() {
     if (topologyConfigBusy) return;
@@ -912,16 +931,18 @@
         topologyComponentIntent = null;
         await loadTopology();
       } else {
-        const name = topologyAnnotationName.trim();
-        if (!name) throw new Error('请填写实体标题');
+        const projectName = topologyAnnotationProjectName.trim();
+        const applicationName = topologyAnnotationApplicationName.trim();
+        const description = topologyAnnotationDescription.trim();
+        if (!projectName && !applicationName)
+          throw new Error('项目和应用至少填写一项');
         const node = await api.createProjectTopologyAnnotation(
           selectedProjectId,
           {
-            name,
-            metadata: {
-              description: topologyAnnotationDescription.trim(),
-              project_name: topologyAnnotationProjectName.trim()
-            }
+            project_name: projectName,
+            application_name: applicationName,
+            endpoint: topologyAnnotationEndpoint.trim(),
+            description
           }
         );
         if (intent.position)
@@ -1101,7 +1122,12 @@
 
   async function syncApplicationExternalDependencies(
     applicationId: string,
-    dependencies: Array<{ projectName: string; description: string }>
+    dependencies: Array<{
+      projectName: string;
+      applicationName: string;
+      endpoint: string;
+      description: string;
+    }>
   ) {
     const existing = (projectTopology?.nodes ?? []).filter(
       (node) =>
@@ -1111,25 +1137,43 @@
     const retained = new Set<string>();
     for (const dependency of dependencies) {
       const projectName = dependency.projectName.trim();
+      const applicationName = dependency.applicationName.trim();
+      const endpoint = dependency.endpoint.trim();
       const description = dependency.description.trim();
       const prior = existing.find(
         (node) =>
           !retained.has(node.id) &&
-          node.name === description &&
-          String(node.metadata?.dependency_project_name ?? '') === projectName
+          String(
+            node.metadata?.project_name ??
+              node.metadata?.dependency_project_name ??
+              ''
+          ) === projectName &&
+          String(
+            node.metadata?.application_name ??
+              node.metadata?.description ??
+              node.name
+          ) === applicationName &&
+          String(node.metadata?.endpoint ?? '') === endpoint &&
+          String(
+            node.metadata?.application_name
+              ? (node.metadata?.description ?? '')
+              : ''
+          ) === description
       );
       if (prior) {
         retained.add(prior.id);
         continue;
       }
-      const node = await api.createProjectTopologyAnnotation(selectedProjectId, {
-        name: description,
-        metadata: {
+      const node = await api.createProjectTopologyAnnotation(
+        selectedProjectId,
+        {
+          project_name: projectName,
+          application_name: applicationName,
+          endpoint,
           description,
-          dependency_project_name: projectName,
           dependency_source_application_id: applicationId
         }
-      });
+      );
       await api.createProjectTopologyEdge(selectedProjectId, {
         source_id: applicationId,
         target_id: node.id,
@@ -1141,7 +1185,9 @@
     await Promise.all(
       existing
         .filter((node) => !retained.has(node.id))
-        .map((node) => api.deleteProjectTopologyAnnotation(selectedProjectId, node.id))
+        .map((node) =>
+          api.deleteProjectTopologyAnnotation(selectedProjectId, node.id)
+        )
     );
   }
 
@@ -1184,16 +1230,26 @@
     };
   }
 
-  async function removeResourceAssociation(application: Application, resourceId: string) {
-    const current = await api.application(application.project_id, application.id);
+  async function removeResourceAssociation(
+    application: Application,
+    resourceId: string
+  ) {
+    const current = await api.application(
+      application.project_id,
+      application.id
+    );
     await api.updateApplication(
       current.project_id,
       current.id,
       applicationUpdateBody(
         current,
         current.relations,
-        current.dependencies.filter((dependency) => dependency.target_resource_id !== resourceId),
-        current.instances.filter((instance) => instance.target_resource_id !== resourceId)
+        current.dependencies.filter(
+          (dependency) => dependency.target_resource_id !== resourceId
+        ),
+        current.instances.filter(
+          (instance) => instance.target_resource_id !== resourceId
+        )
       )
     );
     await loadWorkspace(selectedProjectId);
@@ -1205,9 +1261,15 @@
     annotationId = ''
   ) {
     if (annotationId) {
-      await api.deleteProjectTopologyAnnotation(selectedProjectId, annotationId);
+      await api.deleteProjectTopologyAnnotation(
+        selectedProjectId,
+        annotationId
+      );
     } else {
-      const current = await api.application(application.project_id, application.id);
+      const current = await api.application(
+        application.project_id,
+        application.id
+      );
       await api.updateApplication(
         current.project_id,
         current.id,
@@ -1239,7 +1301,10 @@
   async function openTopologyApplicationEditor(application: Application) {
     const projectId = selectedProjectId || application.project_id;
     try {
-      topologyEditApplication = await api.application(projectId, application.id);
+      topologyEditApplication = await api.application(
+        projectId,
+        application.id
+      );
     } catch (error) {
       onError(describeError(error, '读取应用详情失败'));
       topologyEditApplication =
@@ -1591,7 +1656,7 @@
       </div>
     </header>
     <div class="workspace-stats">
-            {#each [['应用', workspace?.summary.applications ?? 0, '应用和服务'], ['实例', workspace?.summary.instances ?? 0, '运行中的实例'], ['资源', workspace?.summary.resources ?? 0, '当前项目可见范围'], ['关联', workspace?.summary.dependencies ?? 0, '暂未配置'], ['告警', workspace?.summary.alerts ?? 0, '待处理信号']] as stat}<div
+      {#each [['应用', workspace?.summary.applications ?? 0, '应用和服务'], ['实例', workspace?.summary.instances ?? 0, '运行中的实例'], ['资源', workspace?.summary.resources ?? 0, '当前项目可见范围'], ['关联', workspace?.summary.dependencies ?? 0, '暂未配置'], ['告警', workspace?.summary.alerts ?? 0, '待处理信号']] as stat}<div
           class="workspace-stat"
         >
           <span>{stat[0]}</span><strong>{stat[1]}</strong><small
@@ -1633,7 +1698,8 @@
             />
           </div>
           <div class="section-heading-actions project-area-actions">
-            <span class="muted">{visibleWorkspaceApplications.length} 个应用</span
+            <span class="muted"
+              >{visibleWorkspaceApplications.length} 个应用</span
             >
             {#if projectAreaTab === 'applications'}
               <button
@@ -1732,9 +1798,11 @@
                       data-tooltip={row.listening_address_pending
                         ? '正在异步获取监听地址'
                         : row.listening_address || '未发现监听地址'}
-                      ><strong>{row.listening_address_pending
+                      ><strong
+                        >{row.listening_address_pending
                           ? '获取中…'
-                          : row.listening_address || '—'}</strong></span
+                          : row.listening_address || '—'}</strong
+                      ></span
                     >
                   {:else if column.key === 'instances'}<span
                       class="application-table-count"
@@ -1932,7 +2000,11 @@
         {:else}
           <section class="panel map-side-panel relationship-panel">
             <div class="relationship-heading">
-              <div class="project-area-tabs relationship-tabs" role="tablist" aria-label="关联依赖类型">
+              <div
+                class="project-area-tabs relationship-tabs"
+                role="tablist"
+                aria-label="关联依赖类型"
+              >
                 <button
                   class:active={relationTab === 'resources'}
                   type="button"
@@ -1955,16 +2027,19 @@
               {#if canUpdateSelectedProject}<button
                   class="icon-button"
                   type="button"
-                  aria-label={relationTab === 'resources' ? '添加资源关联' : '添加应用依赖'}
-                  data-tooltip={relationTab === 'resources' ? '添加资源关联' : '添加应用依赖'}
+                  aria-label={relationTab === 'resources'
+                    ? '添加资源关联'
+                    : '添加应用依赖'}
+                  data-tooltip={relationTab === 'resources'
+                    ? '添加资源关联'
+                    : '添加应用依赖'}
                   disabled={!relationshipApplication}
                   on:click={() =>
                     relationshipApplication &&
                     void openApplicationEditor(
                       relationshipApplication,
                       relationTab === 'resources' ? 'bindings' : 'applications'
-                    )}
-                  ><Plus size={15} /></button
+                    )}><Plus size={15} /></button
                 >{/if}
             </div>
             {#if relationTab === 'resources'}
@@ -1987,8 +2062,12 @@
                   <span class="relationship-resource-name">
                     <button
                       class="text-link"
-                      class:runtime-resource-link={resourceDomainFor(row.resource.kind) === '运行时'}
-                      class:regular-resource-link={resourceDomainFor(row.resource.kind) !== '运行时'}
+                      class:runtime-resource-link={resourceDomainFor(
+                        row.resource.kind
+                      ) === '运行时'}
+                      class:regular-resource-link={resourceDomainFor(
+                        row.resource.kind
+                      ) !== '运行时'}
                       type="button"
                       on:click={() => {
                         const resource = availableResources.find(
@@ -1997,7 +2076,8 @@
                         if (resource) onOpenResource(resource);
                       }}>{row.resource.name}</button
                     ><ScopeLevelBadge
-                      type={row.resource.scope_type as 'platform' | 'team' | 'project'}
+                      type={row.resource.scope_type as
+                        'platform' | 'team' | 'project'}
                       label={scopeLevelLabel(row.resource.scope_type)}
                     />
                   </span>
@@ -2015,8 +2095,10 @@
                         aria-label="编辑资源关联"
                         data-tooltip="编辑资源关联"
                         on:click={() =>
-                          void openApplicationEditor(row.application!, 'bindings')}
-                        ><Pencil size={13} /></button
+                          void openApplicationEditor(
+                            row.application!,
+                            'bindings'
+                          )}><Pencil size={13} /></button
                       >{/if}{#if row.application && canDeleteSelectedProject}<button
                         class="icon-button danger-action delete-action"
                         type="button"
@@ -2028,8 +2110,7 @@
                             row.resource.id
                           ).catch((error) =>
                             onError(describeError(error, '删除资源关联失败'))
-                          )}
-                        ><Trash2 size={13} /></button
+                          )}><Trash2 size={13} /></button
                       >{/if}
                   </span>
                 </div>
@@ -2060,7 +2141,8 @@
                             (item) => item.name === row.projectName
                           );
                           if (project) onSelectProject(project);
-                        }}><EntityBrandIcon
+                        }}
+                        ><EntityBrandIcon
                           kind="Project"
                           fallback="lucide:FolderKanban"
                           className="relationship-icon project-tone"
@@ -2071,15 +2153,18 @@
                       class="text-link dependency-target-link"
                       type="button"
                       on:click={() => {
-                        const targetProject = allProjects.find(
-                          (item) => item.name === row.projectName
-                        ) ?? selectedProject;
+                        const targetProject =
+                          allProjects.find(
+                            (item) => item.name === row.projectName
+                          ) ?? selectedProject;
                         if (targetProject)
                           onNavigateToProjectApplication(
                             targetProject,
-                            row.relation?.target_application_id ?? row.applicationName
+                            row.relation?.target_application_id ??
+                              row.applicationName
                           );
-                      }}><AppWindow
+                      }}
+                      ><AppWindow
                         class="project-application-node-icon"
                         size={15}
                       />{row.applicationName}</button
@@ -2087,28 +2172,29 @@
                   </span>
                   <span class="relationship-row-actions">
                     {#if canUpdateSelectedProject}<button
-                      class="icon-button edit-action"
-                      type="button"
-                      aria-label="编辑应用依赖"
-                      data-tooltip="编辑应用依赖"
-                      on:click={() =>
-                        void openApplicationEditor(row.application, 'applications')}
-                      ><Pencil size={13} /></button
-                    >{/if}{#if canDeleteSelectedProject}<button
-                      class="icon-button danger-action delete-action"
-                      type="button"
-                      aria-label="删除应用依赖"
-                      data-tooltip="删除应用依赖"
-                      on:click={() =>
-                        void removeApplicationAssociation(
-                          row.application,
-                          row.relation?.id ?? '',
-                          row.annotation?.id ?? ''
-                        ).catch((error) =>
-                          onError(describeError(error, '删除应用依赖失败'))
-                        )}
-                      ><Trash2 size={13} /></button
-                    >{/if}
+                        class="icon-button edit-action"
+                        type="button"
+                        aria-label="编辑应用依赖"
+                        data-tooltip="编辑应用依赖"
+                        on:click={() =>
+                          void openApplicationEditor(
+                            row.application,
+                            'applications'
+                          )}><Pencil size={13} /></button
+                      >{/if}{#if canDeleteSelectedProject}<button
+                        class="icon-button danger-action delete-action"
+                        type="button"
+                        aria-label="删除应用依赖"
+                        data-tooltip="删除应用依赖"
+                        on:click={() =>
+                          void removeApplicationAssociation(
+                            row.application,
+                            row.relation?.id ?? '',
+                            row.annotation?.id ?? ''
+                          ).catch((error) =>
+                            onError(describeError(error, '删除应用依赖失败'))
+                          )}><Trash2 size={13} /></button
+                      >{/if}
                   </span>
                 </div>
               {:else}<div class="detail-empty">暂无应用依赖</div>{/each}
@@ -2116,7 +2202,11 @@
           </section>
           <section class="panel map-side-panel alerts-panel">
             <div class="relationship-heading alert-inspection-heading">
-              <div class="project-area-tabs relationship-tabs" role="tablist" aria-label="告警与巡检">
+              <div
+                class="project-area-tabs relationship-tabs"
+                role="tablist"
+                aria-label="告警与巡检"
+              >
                 <button
                   class:active={alertPanelTab === 'alerts'}
                   type="button"
@@ -2154,16 +2244,23 @@
                 <article class="inspection-map-row">
                   <div>
                     <strong>{task.name}</strong>
-                    <small class="inspection-map-frequency">频率：{task.cron} · {task.timezone}</small>
+                    <small class="inspection-map-frequency"
+                      >频率：{task.cron} · {task.timezone}</small
+                    >
                     <small class="inspection-map-execution">
                       {#if latestRun}
-                        最近执行：{inspectionRunLabel(latestRun.status)} · {inspectionRunTime(latestRun.window_start)}
+                        最近执行：{inspectionRunLabel(latestRun.status)} · {inspectionRunTime(
+                          latestRun.window_start
+                        )}
                       {:else}
                         尚无执行记录
                       {/if}
                     </small>
                   </div>
-                  <span class:disabled={task.status !== 'active'} class="inspection-task-status">
+                  <span
+                    class:disabled={task.status !== 'active'}
+                    class="inspection-task-status"
+                  >
                     {task.status === 'active' ? '启用' : '已停用'}
                   </span>
                 </article>
@@ -2237,13 +2334,6 @@
                     >
                   {:else}
                     <label
-                      >名称<input
-                        bind:value={topologyAnnotationName}
-                        maxlength="200"
-                        placeholder="例如：支付核心系统"
-                      /></label
-                    >
-                    <label
                       >项目（可选）<input
                         bind:value={topologyAnnotationProjectName}
                         maxlength="200"
@@ -2251,10 +2341,24 @@
                       /></label
                     >
                     <label
+                      >应用（可选）<input
+                        bind:value={topologyAnnotationApplicationName}
+                        maxlength="200"
+                        placeholder="例如：支付核心系统"
+                      /></label
+                    >
+                    <label
+                      >端点（可选）<input
+                        bind:value={topologyAnnotationEndpoint}
+                        maxlength="500"
+                        placeholder="例如：https://payments.example.com"
+                      /></label
+                    >
+                    <label
                       >说明<textarea
                         bind:value={topologyAnnotationDescription}
                         rows="4"
-                        placeholder="说明其系统边界、职责或连接方式"
+                        placeholder="补充实体职责或关系说明"
                       ></textarea></label
                     >
                   {/if}

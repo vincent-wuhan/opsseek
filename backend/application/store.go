@@ -1154,10 +1154,10 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	for _, app := range apps {
 		appIDs = append(appIDs, app.ID)
 		appSet[app.ID] = struct{}{}
-		nodes = append(nodes, TopologyNode{ID: app.ID, Kind: "application", Name: app.Name, ProjectID: projectID, ProjectName: project.Name, Metadata: map[string]any{"code": app.Code, "icon": app.Icon, "runtime_kind": app.RuntimeKind, "description": app.Description, "status": app.Status, "critical": app.Critical, "labels": app.Labels, "instance_count": len(app.Instances)}})
+		nodes = append(nodes, TopologyNode{ID: app.ID, Kind: "application", Name: app.Name, ProjectID: projectID, ProjectName: project.Name, Metadata: map[string]any{"code": app.Code, "icon": app.Icon, "runtime_kind": app.RuntimeKind, "description": app.Description, "endpoint": app.ListeningAddress, "status": app.Status, "critical": app.Critical, "labels": app.Labels, "instance_count": len(app.Instances)}})
 		edges = append(edges, TopologyEdge{ID: "contains:" + app.ID, SourceID: projectID, TargetID: app.ID, Relation: "contains"})
 	}
-	resourceQuery, resourceArgs := appendResourceScopeVisibility(`SELECT DISTINCT r.id::text,r.scope_id::text,r.name,r.kind,r.subtype,r.labels,
+	resourceQuery, resourceArgs := appendResourceScopeVisibility(`SELECT DISTINCT r.id::text,r.scope_id::text,r.name,r.kind,r.subtype,r.labels,r.config,
   EXISTS (SELECT 1 FROM project_topology_resources ptr WHERE ptr.project_id=$2::uuid AND ptr.resource_id=r.id),resource_scope.scope_type,
   COALESCE(resource_platform.name, resource_team.name, resource_project.name, '')
   FROM resources r
@@ -1177,11 +1177,11 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	for resourceRows.Next() {
 		var node TopologyNode
 		var subtype string
-		var rawLabels []byte
+		var rawLabels, rawConfig []byte
 		var topologyMember bool
 		var scopeType string
 		var scopeName string
-		if err := resourceRows.Scan(&node.ID, &node.ScopeID, &node.Name, &node.ResourceKind, &subtype, &rawLabels, &topologyMember, &scopeType, &scopeName); err != nil {
+		if err := resourceRows.Scan(&node.ID, &node.ScopeID, &node.Name, &node.ResourceKind, &subtype, &rawLabels, &rawConfig, &topologyMember, &scopeType, &scopeName); err != nil {
 			resourceRows.Close()
 			return Topology{}, fmt.Errorf("scan application topology resource: %w", err)
 		}
@@ -1191,7 +1191,12 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 			resourceRows.Close()
 			return Topology{}, fmt.Errorf("decode application topology resource labels: %w", err)
 		}
-		node.Metadata = map[string]any{"subtype": subtype, "labels": labels, "external": node.ScopeID != project.ScopeID, "topology_member": topologyMember, "scope_type": scopeType, "scope_name": scopeName}
+		config := map[string]any{}
+		if err := json.Unmarshal(rawConfig, &config); err != nil {
+			resourceRows.Close()
+			return Topology{}, fmt.Errorf("decode application topology resource config: %w", err)
+		}
+		node.Metadata = map[string]any{"subtype": subtype, "labels": labels, "endpoint": topologyEndpoint(config), "external": node.ScopeID != project.ScopeID, "topology_member": topologyMember, "scope_type": scopeType, "scope_name": scopeName}
 		nodes = append(nodes, node)
 		resourceSet[node.ID] = struct{}{}
 	}
@@ -1265,8 +1270,8 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 		relationRows.Close()
 	}
 	relationQuery, relationArgs := appendApplicationScopeFilter(`SELECT relation.id::text,
-	       source.id::text,source.name,source.code,source.runtime_kind,source.status,source.project_id::text,source_project.name,source_project.code,
-	       target.id::text,target.name,target.code,target.runtime_kind,target.status,target.project_id::text,target_project.name,target_project.code,relation.status
+	       source.id::text,source.name,source.code,source.runtime_kind,source.status,source.listening_address,source.project_id::text,source_project.name,source_project.code,
+	       target.id::text,target.name,target.code,target.runtime_kind,target.status,target.listening_address,target.project_id::text,target_project.name,target_project.code,relation.status
   FROM application_relations relation
   JOIN applications source ON source.id=relation.application_id
   JOIN projects source_project ON source_project.id=source.project_id
@@ -1288,25 +1293,25 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 		nodes = append(nodes, TopologyNode{ID: id, Kind: "project", Name: name, Metadata: map[string]any{"code": code, "external": true}})
 		projectSet[id] = struct{}{}
 	}
-	ensureApplication := func(id, name, code, runtimeKind, status, owningProjectID, owningProjectName, owningProjectCode string) {
+	ensureApplication := func(id, name, code, runtimeKind, status, endpoint, owningProjectID, owningProjectName, owningProjectCode string) {
 		ensureProject(owningProjectID, owningProjectName, owningProjectCode)
 		if _, ok := appSet[id]; ok {
 			return
 		}
-		nodes = append(nodes, TopologyNode{ID: id, Kind: "application", Name: name, ProjectID: owningProjectID, ProjectName: owningProjectName, Metadata: map[string]any{"code": code, "runtime_kind": runtimeKind, "status": status, "external": owningProjectID != projectID}})
+		nodes = append(nodes, TopologyNode{ID: id, Kind: "application", Name: name, ProjectID: owningProjectID, ProjectName: owningProjectName, Metadata: map[string]any{"code": code, "runtime_kind": runtimeKind, "endpoint": endpoint, "status": status, "external": owningProjectID != projectID}})
 		appSet[id] = struct{}{}
 		edges = append(edges, TopologyEdge{ID: "contains:" + id, SourceID: owningProjectID, TargetID: id, Relation: "contains"})
 	}
 	for relationRows.Next() {
-		var id, sourceID, sourceName, sourceCode, sourceRuntime, sourceStatus, sourceProjectID, sourceProjectName, sourceProjectCode string
-		var targetID, targetName, targetCode, targetRuntime, targetStatus, targetProjectID, targetProjectName, targetProjectCode, status string
-		if err := relationRows.Scan(&id, &sourceID, &sourceName, &sourceCode, &sourceRuntime, &sourceStatus, &sourceProjectID, &sourceProjectName, &sourceProjectCode,
-			&targetID, &targetName, &targetCode, &targetRuntime, &targetStatus, &targetProjectID, &targetProjectName, &targetProjectCode, &status); err != nil {
+		var id, sourceID, sourceName, sourceCode, sourceRuntime, sourceStatus, sourceEndpoint, sourceProjectID, sourceProjectName, sourceProjectCode string
+		var targetID, targetName, targetCode, targetRuntime, targetStatus, targetEndpoint, targetProjectID, targetProjectName, targetProjectCode, status string
+		if err := relationRows.Scan(&id, &sourceID, &sourceName, &sourceCode, &sourceRuntime, &sourceStatus, &sourceEndpoint, &sourceProjectID, &sourceProjectName, &sourceProjectCode,
+			&targetID, &targetName, &targetCode, &targetRuntime, &targetStatus, &targetEndpoint, &targetProjectID, &targetProjectName, &targetProjectCode, &status); err != nil {
 			relationRows.Close()
 			return Topology{}, err
 		}
-		ensureApplication(sourceID, sourceName, sourceCode, sourceRuntime, sourceStatus, sourceProjectID, sourceProjectName, sourceProjectCode)
-		ensureApplication(targetID, targetName, targetCode, targetRuntime, targetStatus, targetProjectID, targetProjectName, targetProjectCode)
+		ensureApplication(sourceID, sourceName, sourceCode, sourceRuntime, sourceStatus, sourceEndpoint, sourceProjectID, sourceProjectName, sourceProjectCode)
+		ensureApplication(targetID, targetName, targetCode, targetRuntime, targetStatus, targetEndpoint, targetProjectID, targetProjectName, targetProjectCode)
 		edges = append(edges, TopologyEdge{ID: "relation:" + id, SourceID: sourceID, TargetID: targetID, Relation: "depends_on", Metadata: map[string]any{"status": status}})
 	}
 	if err := relationRows.Err(); err != nil {
@@ -1431,21 +1436,64 @@ func (s *store) CreateTopologyAnnotation(ctx context.Context, projectID string, 
 	if err := s.projectExists(ctx, projectID); err != nil {
 		return TopologyNode{}, err
 	}
-	if input.Metadata == nil {
-		input.Metadata = map[string]any{}
+	metadataFields := map[string]any{
+		"project_name":     input.ProjectName,
+		"application_name": input.ApplicationName,
+		"endpoint":         input.Endpoint,
+		"description":      input.Description,
 	}
-	metadata, err := json.Marshal(input.Metadata)
+	if input.SourceApplicationID != "" {
+		metadataFields["dependency_source_application_id"] = input.SourceApplicationID
+	}
+	metadata, err := json.Marshal(metadataFields)
 	if err != nil {
 		return TopologyNode{}, fmt.Errorf("encode topology annotation metadata: %w", err)
 	}
 	var node TopologyNode
+	name := topologyAnnotationName(input)
 	if err := s.pool.QueryRow(ctx, `INSERT INTO project_topology_annotations(project_id,name,metadata)
-VALUES($1::uuid,$2,$3::jsonb) RETURNING id::text,name,metadata`, projectID, strings.TrimSpace(input.Name), metadata).Scan(&node.ID, &node.Name, &node.Metadata); err != nil {
+VALUES($1::uuid,$2,$3::jsonb) RETURNING id::text,name,metadata`, projectID, name, metadata).Scan(&node.ID, &node.Name, &node.Metadata); err != nil {
 		return TopologyNode{}, fmt.Errorf("create project topology annotation: %w", err)
 	}
 	node.Kind = "annotation"
 	node.ProjectID = projectID
 	return node, nil
+}
+
+func nonEmptyStrings(values ...string) []string {
+	items := make([]string, 0, len(values))
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			items = append(items, value)
+		}
+	}
+	return items
+}
+
+func topologyAnnotationName(input TopologyAnnotationInput) string {
+	return strings.Join(nonEmptyStrings(input.ProjectName, input.ApplicationName), " / ")
+}
+
+func topologyEndpoint(config map[string]any) string {
+	for _, key := range []string{"endpoint", "url", "base_url", "address"} {
+		if value, ok := config[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	host, _ := config["host"].(string)
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	switch port := config["port"].(type) {
+	case string:
+		if strings.TrimSpace(port) != "" {
+			return host + ":" + strings.TrimSpace(port)
+		}
+	case float64:
+		return host + ":" + strconv.FormatInt(int64(port), 10)
+	}
+	return host
 }
 
 func (s *store) AddTopologyResource(ctx context.Context, projectID string, input TopologyResourceInput) error {

@@ -20,12 +20,14 @@ type testStore struct {
 	candidates     []Application
 	workspace      Workspace
 	listenerWrites chan string
+	annotation     TopologyAnnotationInput
 }
 type testBindingValidator struct{ err error }
 
 type testListenerResolver struct {
 	values map[string][]string
 	calls  *int
+	err    error
 }
 
 func (v testBindingValidator) ValidateApplicationBinding(context.Context, string, string, map[string]any) error {
@@ -36,7 +38,7 @@ func (r testListenerResolver) ResolveApplicationListeners(_ context.Context, _ s
 	if r.calls != nil {
 		*r.calls++
 	}
-	return r.values[resourceID], nil
+	return r.values[resourceID], r.err
 }
 
 type blockingListenerResolver struct {
@@ -45,6 +47,17 @@ type blockingListenerResolver struct {
 }
 
 func (r blockingListenerResolver) ResolveApplicationListeners(context.Context, string, string, map[string]any) ([]string, error) {
+	r.entered <- struct{}{}
+	<-r.release
+	return []string{"127.0.0.1:8080"}, nil
+}
+
+type concurrentListenerResolver struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r concurrentListenerResolver) ResolveApplicationListeners(context.Context, string, string, map[string]any) ([]string, error) {
 	r.entered <- struct{}{}
 	<-r.release
 	return []string{"127.0.0.1:8080"}, nil
@@ -107,7 +120,8 @@ func (*testStore) Topology(context.Context, string) (Topology, error)     { retu
 func (*testStore) SetTopologyPosition(context.Context, string, string, TopologyPositionInput) error {
 	return nil
 }
-func (*testStore) CreateTopologyAnnotation(context.Context, string, TopologyAnnotationInput) (TopologyNode, error) {
+func (s *testStore) CreateTopologyAnnotation(_ context.Context, _ string, input TopologyAnnotationInput) (TopologyNode, error) {
+	s.annotation = input
 	return TopologyNode{}, nil
 }
 func (*testStore) AddTopologyResource(context.Context, string, TopologyResourceInput) error {
@@ -131,30 +145,135 @@ func TestCreateValidatesProjectAndCode(t *testing.T) {
 	}
 }
 
-func TestWorkspaceDoesNotResolveListeningAddress(t *testing.T) {
-	calls := 0
+func TestCreateTopologyAnnotationRequiresProjectOrApplication(t *testing.T) {
+	store := &testStore{}
+	service := NewService(store)
+	if _, err := service.CreateTopologyAnnotation(context.Background(), "project-1", TopologyAnnotationInput{Endpoint: "https://example.test", Description: "payment gateway"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("endpoint-only annotation error = %v, want ErrInvalid", err)
+	}
+	if _, err := service.CreateTopologyAnnotation(context.Background(), "project-1", TopologyAnnotationInput{ProjectName: " orders ", ApplicationName: " payments ", Endpoint: " https://pay.example.test ", Description: " external "}); err != nil {
+		t.Fatalf("valid annotation rejected: %v", err)
+	}
+	if got := store.annotation; got.ProjectName != "orders" || got.ApplicationName != "payments" || got.Endpoint != "https://pay.example.test" || got.Description != "external" {
+		t.Fatalf("annotation input = %#v, want trimmed entity fields", got)
+	}
+}
+
+func TestWorkspaceRefreshesListeningAddressAsynchronously(t *testing.T) {
 	store := &testStore{workspace: Workspace{Applications: []Application{{
 		ID:               "application-1",
+		UpdatedAt:        time.Now(),
 		ListeningAddress: "10.0.0.8:8080",
 		Instances: []Instance{
-			{RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a"},
-			{RuntimeKind: RuntimeDocker, TargetResourceID: "runtime-b"},
+			{RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}},
 		},
-	}}}}
+	}}}, listenerWrites: make(chan string, 1)}
 	service := NewService(store)
-	service.SetListenerResolver(testListenerResolver{values: map[string][]string{
-		"runtime-a": {"10.0.0.1:8080"},
-		"runtime-b": {"10.0.0.2:8080", "10.0.0.1:8080"},
-	}, calls: &calls})
-	workspace, err := service.Workspace(context.Background(), "project-1")
-	if err != nil {
+	resolver := blockingListenerResolver{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	service.SetListenerResolver(resolver)
+	result := make(chan Workspace, 1)
+	errs := make(chan error, 1)
+	go func() {
+		workspace, err := service.Workspace(context.Background(), "project-1")
+		if err != nil {
+			errs <- err
+			return
+		}
+		result <- workspace
+	}()
+	select {
+	case err := <-errs:
 		t.Fatalf("Workspace() error = %v", err)
+	case workspace := <-result:
+		if got := workspace.Applications[0].ListeningAddress; got != "10.0.0.8:8080" {
+			t.Fatalf("ListeningAddress = %q, want stored value", got)
+		}
+	case <-time.After(time.Second):
+		close(resolver.release)
+		t.Fatal("Workspace() waited for listener resolution")
 	}
-	if got := workspace.Applications[0].ListeningAddress; got != "10.0.0.8:8080" {
-		t.Fatalf("ListeningAddress = %q, want stored value", got)
+	select {
+	case <-resolver.entered:
+	case <-time.After(time.Second):
+		close(resolver.release)
+		t.Fatal("workspace listener resolution did not start")
 	}
-	if calls != 0 {
-		t.Fatalf("listener resolver calls = %d, want 0 on workspace read", calls)
+	close(resolver.release)
+	select {
+	case got := <-store.listenerWrites:
+		if got != "127.0.0.1:8080" {
+			t.Fatalf("saved listener address = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("workspace listener address was not saved")
+	}
+}
+
+func TestScheduleListeningAddressDeduplicatesInFlightRefreshes(t *testing.T) {
+	store := &testStore{listenerWrites: make(chan string, 1)}
+	service := NewService(store)
+	resolver := blockingListenerResolver{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	service.SetListenerResolver(resolver)
+	item := Application{ID: "application-1", UpdatedAt: time.Now(), Instances: []Instance{{RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}}}}
+	service.scheduleListeningAddress(context.Background(), item)
+	service.scheduleListeningAddress(context.Background(), item)
+	select {
+	case <-resolver.entered:
+	case <-time.After(time.Second):
+		close(resolver.release)
+		t.Fatal("listener resolution did not start")
+	}
+	select {
+	case <-resolver.entered:
+		close(resolver.release)
+		t.Fatal("duplicate listener resolution started")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(resolver.release)
+	select {
+	case <-store.listenerWrites:
+	case <-time.After(time.Second):
+		t.Fatal("listener address was not saved")
+	}
+}
+
+func TestScheduleListeningAddressResolvesBindingsConcurrently(t *testing.T) {
+	store := &testStore{listenerWrites: make(chan string, 1)}
+	service := NewService(store)
+	resolver := concurrentListenerResolver{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	service.SetListenerResolver(resolver)
+	service.scheduleListeningAddress(context.Background(), Application{ID: "application-1", UpdatedAt: time.Now(), Instances: []Instance{
+		{RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}},
+		{RuntimeKind: RuntimeDocker, TargetResourceID: "runtime-b", Selector: map[string]any{"container_name": "orders"}},
+	}})
+	for range 2 {
+		select {
+		case <-resolver.entered:
+		case <-time.After(time.Second):
+			close(resolver.release)
+			t.Fatal("listener bindings were not resolved concurrently")
+		}
+	}
+	close(resolver.release)
+	select {
+	case <-store.listenerWrites:
+	case <-time.After(time.Second):
+		t.Fatal("listener address was not saved")
+	}
+}
+
+func TestScheduleListeningAddressPreservesStoredAddressOnFailure(t *testing.T) {
+	store := &testStore{listenerWrites: make(chan string, 1)}
+	service := NewService(store)
+	service.SetListenerResolver(testListenerResolver{err: errors.New("runtime unavailable")})
+	service.scheduleListeningAddress(context.Background(), Application{ID: "application-1", UpdatedAt: time.Now(), ListeningAddress: "10.0.0.8:8080", Instances: []Instance{{RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}}}})
+	select {
+	case got := <-store.listenerWrites:
+		if got != "10.0.0.8:8080" {
+			t.Fatalf("saved listener address = %q, want stored value", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("listener address was not saved after failed refresh")
 	}
 }
 

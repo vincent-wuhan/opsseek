@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"io"
@@ -19,6 +20,10 @@ type repositoryBundleService interface {
 	PreviewDraft(ctx context.Context, subtype, url, branch, commitID, username, password string) (repositorysvc.PreviewResult, error)
 	Revisions(ctx context.Context, id string) ([]repositorytool.BranchRevisions, error)
 	RevisionsDraft(ctx context.Context, subtype, url, username, password string) ([]repositorytool.BranchRevisions, error)
+}
+
+type repositoryBundleUploadLocker interface {
+	LockBundleUpload(context.Context, string) (func(), error)
 }
 
 type repositoryPreviewRequest struct {
@@ -38,6 +43,18 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		maxBundleBytes = 512 << 20
 	}
 	h := func(w http.ResponseWriter, r *http.Request) {
+		if locker, ok := service.(repositoryBundleUploadLocker); ok {
+			release, err := locker.LockBundleUpload(r.Context(), chi.URLParam(r, "resourceID"))
+			if errors.Is(err, repositorysvc.ErrBundleUploadInProgress) {
+				writeError(w, r, http.StatusConflict, "bundle_upload_in_progress", "Another upload for this repository is already in progress")
+				return
+			}
+			if err != nil {
+				writeInternalError(w, r, "lock repository bundle upload", err)
+				return
+			}
+			defer release()
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBundleBytes+repositoryBundleMultipartOverhead)
 		if err := r.ParseMultipartForm(maxBundleBytes); err != nil {
 			writeError(w, r, 400, "invalid_upload", err.Error())

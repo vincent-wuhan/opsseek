@@ -40,7 +40,7 @@
       <header>
         <div>
           <h2>如何生成并上传 Git Bundle</h2>
-          <p>Bundle 会包含仓库历史，上传后可选择分支和 commit。</p>
+          <p>初次上传需包含目标提交可达的历史；可按实际范围选择打包方式。</p>
         </div>
         <button
           class="close-button"
@@ -52,20 +52,98 @@
       </header>
       <ol>
         <li>
-          <strong>在仓库工作副本中生成并验证</strong>
+          <strong>打包全部本地引用</strong>
           <pre><code
               >git bundle create opsseek.bundle --all
 git bundle verify opsseek.bundle</code
             ></pre>
         </li>
         <li>
-          <strong>选择文件并点击上传</strong>
-          <p>
-            上传成功后，页面会显示仓库目录预览。编辑已有资源时，不选新文件即可保留当前
-            Bundle。
-          </p>
+          <strong>仅打包当前分支的最新提交</strong>
+          <pre><code
+              >git bundle create opsseek.bundle "$(git branch --show-current)"
+git bundle verify opsseek.bundle</code
+            ></pre>
+        </li>
+        <li>
+          <strong>仅打包指定分支的最新提交</strong>
+          <pre><code
+              >BRANCH=release
+git bundle create opsseek.bundle "$BRANCH"
+git bundle verify opsseek.bundle</code
+            ></pre>
+        </li>
+        <li>
+          <strong>打包指定分支的指定提交</strong>
+          <p>在临时裸仓库中定位提交，不会修改当前工作副本中的分支。</p>
+          <pre><code
+              >(
+  BRANCH=release; COMMIT=&lt;commit-id&gt;; TMP="$(mktemp -d)"
+  trap 'rm -rf "$TMP"' EXIT
+  git clone --quiet --bare . "$TMP/repository.git" &amp;&amp;
+    git -C "$TMP/repository.git" update-ref "refs/heads/$BRANCH" "$COMMIT" &amp;&amp;
+    git -C "$TMP/repository.git" bundle create "$PWD/opsseek.bundle" "refs/heads/$BRANCH"
+)
+git bundle verify opsseek.bundle</code
+            ></pre>
+        </li>
+        <li>
+          <strong>从已上传的提交增量更新</strong>
+          <p>仅当平台已保存基础提交时使用，首次上传不能使用此方式。</p>
+          <pre><code
+              >BASE_COMMIT=&lt;平台已保存的旧提交&gt;
+BRANCH=main
+git bundle create opsseek.bundle "$BASE_COMMIT..$BRANCH"
+git bundle verify opsseek.bundle</code
+            ></pre>
         </li>
       </ol>
+      <div class="bundle-comparison" aria-label="Bundle 打包方式差异">
+        <table>
+          <thead>
+            <tr
+              ><th>方式</th><th>打包内容</th><th>未上传过</th><th>已上传过</th
+              ></tr
+            >
+          </thead>
+          <tbody>
+            <tr>
+              <th>全部本地引用</th>
+              <td>全部分支、标签及其可达历史</td>
+              <td>可用</td>
+              <td>可用</td>
+            </tr>
+            <tr>
+              <th>当前分支最新提交</th>
+              <td>当前分支最新提交及其可达历史</td>
+              <td>可用</td>
+              <td>可用</td>
+            </tr>
+            <tr>
+              <th>指定分支最新提交</th>
+              <td>指定分支最新提交及其可达历史</td>
+              <td>可用</td>
+              <td>可用</td>
+            </tr>
+            <tr>
+              <th>指定分支的指定提交</th>
+              <td>指定提交及其可达历史，并保留指定分支引用</td>
+              <td>可用</td>
+              <td>可用</td>
+            </tr>
+            <tr>
+              <th>增量更新</th>
+              <td>基础提交之后的新增对象和目标分支引用</td>
+              <td>不可用</td>
+              <td>基础提交已存在时可用</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        选择文件并点击上传。上传成功后，页面会显示仓库目录预览；编辑已有资源时，不选新文件即可保留当前
+        Bundle。
+      </p>
       {#if !workflow}
         <div class="api-heading">
           <strong>也可通过 API 上传</strong><button
@@ -103,7 +181,7 @@ git bundle verify opsseek.bundle</code
   }
   :global(.dialog.repository-guide-dialog) {
     width: min(620px, calc(100vw - 36px));
-    max-height: min(80vh, 720px);
+    max-height: min(calc(100dvh - 36px), 720px);
     padding: 0;
     overflow: auto;
     border: 1px solid var(--theme-border);
@@ -177,5 +255,55 @@ git bundle verify opsseek.bundle</code
       Menlo,
       monospace;
     white-space: pre;
+  }
+  .bundle-comparison {
+    width: 100%;
+    max-width: 100%;
+    border: 1px solid var(--theme-border);
+    border-radius: 5px;
+  }
+  .bundle-comparison table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    color: var(--theme-fg);
+    font-size: 10px;
+    line-height: 1.5;
+  }
+  .bundle-comparison th,
+  .bundle-comparison td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--theme-border);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .bundle-comparison th:nth-child(1),
+  .bundle-comparison td:nth-child(1) {
+    width: 24%;
+  }
+  .bundle-comparison th:nth-child(2),
+  .bundle-comparison td:nth-child(2) {
+    width: 42%;
+  }
+  .bundle-comparison th:nth-child(3),
+  .bundle-comparison td:nth-child(3),
+  .bundle-comparison th:nth-child(4),
+  .bundle-comparison td:nth-child(4) {
+    width: 17%;
+  }
+  .bundle-comparison thead th {
+    background: var(--theme-bg-subtle);
+    color: var(--theme-fg-strong);
+    font-weight: 700;
+  }
+  .bundle-comparison tbody th {
+    color: var(--theme-fg-strong);
+    font-weight: 600;
+  }
+  .bundle-comparison tbody tr:last-child th,
+  .bundle-comparison tbody tr:last-child td {
+    border-bottom: 0;
   }
 </style>

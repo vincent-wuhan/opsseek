@@ -74,7 +74,7 @@ func TestLoadDefaults(t *testing.T) {
 	if !cfg.LogHealthIgnore {
 		t.Fatalf("Load() LogHealthIgnore = false, want true")
 	}
-	if cfg.ShutdownTimeout != 10*time.Second || cfg.DependencyTimeout != 2*time.Second {
+	if cfg.ShutdownTimeout != 10*time.Second || cfg.DependencyTimeout != 2*time.Second || cfg.ReadTimeout != 15*time.Minute {
 		t.Fatalf("Load() returned unexpected timeouts: %#v", cfg)
 	}
 	if cfg.BasePath != "/test-ops" {
@@ -116,14 +116,15 @@ func TestLoadUsesSafeDiagnosisCollaborationLimits(t *testing.T) {
 
 func TestLoadAcceptsHTTPSOriginsAndHTTPLimits(t *testing.T) {
 	t.Setenv("OPSK_ALLOWED_ORIGINS", "https://ops.example.com, http://localhost:5173, https://OPS.EXAMPLE.COM")
-	t.Setenv("OPSK_HTTP_MAX_BODY_BYTES", "4096")
+	t.Setenv("OPSK_HTTP_MAX_BODY_SIZE", "4KiB")
+	t.Setenv("OPSK_HTTP_READ_TIMEOUT", "2m")
 	t.Setenv("OPSK_HTTP_RATE_LIMIT_PER_MINUTE", "120")
 	t.Setenv("OPSK_OTEL_ENDPOINT", "https://otel.example.com")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if len(cfg.AllowedOrigins) != 2 || cfg.HTTPMaxBodyBytes != 4096 || cfg.HTTPRateLimitPerMinute != 120 {
+	if len(cfg.AllowedOrigins) != 2 || cfg.HTTPMaxBodyBytes != 4096 || cfg.ReadTimeout != 2*time.Minute || cfg.HTTPRateLimitPerMinute != 120 {
 		t.Fatalf("Load() HTTP config = %#v", cfg)
 	}
 	if cfg.OTLPExporterEndpoint != "https://otel.example.com" {
@@ -135,7 +136,8 @@ func TestLoadRejectsInvalidOriginsAndHTTPLimits(t *testing.T) {
 	for _, test := range []struct{ key, value string }{
 		{key: "OPSK_ALLOWED_ORIGINS", value: "https://example.com/path"},
 		{key: "OPSK_ALLOWED_ORIGINS", value: "javascript:alert(1)"},
-		{key: "OPSK_HTTP_MAX_BODY_BYTES", value: "100"},
+		{key: "OPSK_HTTP_MAX_BODY_SIZE", value: "100B"},
+		{key: "OPSK_HTTP_READ_TIMEOUT", value: "0s"},
 		{key: "OPSK_HTTP_RATE_LIMIT_PER_MINUTE", value: "0"},
 	} {
 		t.Run(test.key+test.value, func(t *testing.T) {
@@ -144,6 +146,48 @@ func TestLoadRejectsInvalidOriginsAndHTTPLimits(t *testing.T) {
 				t.Fatalf("Load() error = nil for %s=%q", test.key, test.value)
 			}
 		})
+	}
+}
+
+func TestLoadParsesRepositoryBundleSize(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  int64
+	}{
+		{"10MiB", 10 << 20},
+		{"100MB", 100 * 1000 * 1000},
+		{"1GiB", 1 << 30},
+		{"1GB", 1000 * 1000 * 1000},
+		{"10485760", 10 << 20},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			t.Setenv("OPSK_REPOSITORY_MAX_BUNDLE_SIZE", test.value)
+			cfg, err := Load()
+			if err != nil || cfg.RepositoryMaxBundleBytes != test.want {
+				t.Fatalf("Load() bundle size = %d, want %d, err=%v", cfg.RepositoryMaxBundleBytes, test.want, err)
+			}
+		})
+	}
+	for _, value := range []string{"", "12XB", "0B", "512KiB", "5GiB", "1.5GiB"} {
+		t.Run("invalid_"+value, func(t *testing.T) {
+			t.Setenv("OPSK_REPOSITORY_MAX_BUNDLE_SIZE", value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load() accepted invalid bundle size %q", value)
+			}
+		})
+	}
+}
+
+func TestLoadParsesAllSizeEnvironments(t *testing.T) {
+	t.Setenv("OPSK_HTTP_MAX_BODY_SIZE", "5MiB")
+	t.Setenv("OPSK_CONNECTOR_MAX_RESPONSE_SIZE", "4MB")
+	t.Setenv("OPSK_REPOSITORY_MAX_BUNDLE_SIZE", "1GiB")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTPMaxBodyBytes != 5<<20 || cfg.ConnectorMaxResponseBytes != 4*1000*1000 || cfg.RepositoryMaxBundleBytes != 1<<30 {
+		t.Fatalf("Load() size config = %#v", cfg)
 	}
 }
 
@@ -219,7 +263,7 @@ func TestLoadUsesGenericStorageEnvironment(t *testing.T) {
 func TestLoadAcceptsConnectorLimits(t *testing.T) {
 	t.Setenv("OPSK_CONNECTOR_TIMEOUT", "3s")
 	t.Setenv("OPSK_CONNECTOR_MAX_CONCURRENCY", "12")
-	t.Setenv("OPSK_CONNECTOR_MAX_RESPONSE_BYTES", "2097152")
+	t.Setenv("OPSK_CONNECTOR_MAX_RESPONSE_SIZE", "2MiB")
 
 	cfg, err := Load()
 	if err != nil {
@@ -237,7 +281,7 @@ func TestLoadRejectsInvalidConnectorLimits(t *testing.T) {
 	}{
 		{key: "OPSK_CONNECTOR_TIMEOUT", value: "0s"},
 		{key: "OPSK_CONNECTOR_MAX_CONCURRENCY", value: "0"},
-		{key: "OPSK_CONNECTOR_MAX_RESPONSE_BYTES", value: "128"},
+		{key: "OPSK_CONNECTOR_MAX_RESPONSE_SIZE", value: "128B"},
 	}
 	for _, test := range tests {
 		t.Run(test.key, func(t *testing.T) {

@@ -1,7 +1,6 @@
 package migrations
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -11,23 +10,11 @@ func TestLoadOrdersEmbeddedMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load() error = %v", err)
 	}
-	if len(items) != 5 {
-		t.Fatalf("load() returned %d migrations, want the initial baseline and four forward migrations", len(items))
+	if len(items) != 1 {
+		t.Fatalf("load() returned %d migrations, want one initial baseline", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
 		t.Fatalf("loaded migration = %#v, want version 1 initial", items[0])
-	}
-	if items[1].version != 2 || items[1].name != "oceanbase_default_port" {
-		t.Fatalf("loaded migration = %#v, want version 2 oceanbase_default_port", items[1])
-	}
-	if items[2].version != 3 || items[2].name != "mongodb_resource_and_document_database" {
-		t.Fatalf("unexpected MongoDB migration: %#v", items[2])
-	}
-	if items[3].version != 4 || items[3].name != "application_listener_address" {
-		t.Fatalf("unexpected listener-address migration: %#v", items[3])
-	}
-	if items[4].version != 5 || items[4].name != "mongodb_agent_toolkit" {
-		t.Fatalf("unexpected MongoDB Agent migration: %#v", items[4])
 	}
 	for _, item := range items {
 		if item.sql == "" || item.checksum == "" {
@@ -49,28 +36,27 @@ func TestMongoDBResourceSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sql := items[2].sql
-	start, end := strings.Index(sql, "'{"), strings.Index(sql, "}'::jsonb")
-	if start < 0 || end < start {
+	sql := items[0].sql
+	mongoIndex := strings.Index(sql, "'MongoDB'")
+	if mongoIndex < 0 {
 		t.Fatal("MongoDB schema missing")
 	}
-	var schema struct {
-		Required   []string `json:"required"`
-		Properties map[string]struct {
-			Default   any  `json:"default"`
-			Sensitive bool `json:"sensitive"`
-		} `json:"properties"`
+	start := strings.LastIndex(sql[:mongoIndex], "INSERT INTO resource_schemas")
+	if start < 0 {
+		t.Fatal("MongoDB schema missing")
 	}
-	if err := json.Unmarshal([]byte(sql[start+1:end+1]), &schema); err != nil {
-		t.Fatal(err)
+	end := strings.Index(sql[start:], "\n")
+	if end < 0 {
+		t.Fatal("MongoDB schema missing")
 	}
-	if len(schema.Required) != 1 || schema.Required[0] != "host" || schema.Properties["port"].Default != float64(27017) {
-		t.Fatalf("unexpected MongoDB schema: %#v", schema)
-	}
-	for _, key := range []string{"username", "password"} {
-		if !schema.Properties[key].Sensitive {
-			t.Errorf("%s must be encrypted", key)
+	mongo := sql[start : start+end]
+	for _, expected := range []string{"\"port\": {\"type\": \"integer\", \"title\": \"端口\", \"default\": 27017", "\"username\": {\"type\": \"string\", \"title\": \"用户名\", \"sensitive\": true}", "\"password\": {\"type\": \"string\", \"title\": \"密码\", \"sensitive\": true}", "MongoDB 文档数据库资源，支持 Direct 和 Agent 只读诊断工具。"} {
+		if !strings.Contains(mongo, expected) {
+			t.Errorf("MongoDB schema missing %q", expected)
 		}
+	}
+	if strings.Contains(mongo, "\"required\"") {
+		t.Error("MongoDB schema still requires host")
 	}
 }
 
@@ -85,10 +71,28 @@ func TestBaselineDefinesLatestColumnsWithoutIncrementalChanges(t *testing.T) {
 			t.Errorf("baseline contains historical change %q", forbidden)
 		}
 	}
-	for _, expected := range []string{"CREATE TABLE project_topology_annotations", "CREATE TABLE project_topology_positions", "CREATE TABLE project_topology_edges", "scope_shared boolean", "collaboration smallint", "lease_owner text"} {
+	for _, expected := range []string{"CREATE TABLE project_topology_annotations", "CREATE TABLE project_topology_positions", "CREATE TABLE project_topology_edges", "scope_shared boolean", "collaboration smallint", "lease_owner text", "listening_address text", "listening_address_pending boolean", "\"default\": 2883", "'Elasticsearch'", "Elasticsearch 文档数据库资源，支持集群、索引和分片诊断。", "'MongoDB'"} {
 		if !strings.Contains(sql, expected) {
 			t.Errorf("baseline missing final definition %q", expected)
 		}
+	}
+}
+
+func TestLoadPriorActiveMigrations(t *testing.T) {
+	items, err := loadPriorActive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 5 {
+		t.Fatalf("loadPriorActive() returned %d migrations, want 5", len(items))
+	}
+	for index, item := range items {
+		if item.version != int64(index+1) || item.sql == "" || item.checksum == "" {
+			t.Fatalf("unexpected archived migration: %#v", item)
+		}
+	}
+	if items[0].name != "initial" || items[4].name != "mongodb_agent_toolkit" {
+		t.Fatalf("unexpected archived migration names: %#v", items)
 	}
 }
 

@@ -46,3 +46,18 @@ func TestApplicationUpdateQueryFiltersBeforeReturning(t *testing.T) {
 		}
 	}
 }
+
+func TestTopologyAnnotationNameCombinesProjectAndApplication(t *testing.T) {
+	for _, test := range []struct {
+		input TopologyAnnotationInput
+		want  string
+	}{
+		{input: TopologyAnnotationInput{ProjectName: "orders", ApplicationName: "payments"}, want: "orders / payments"},
+		{input: TopologyAnnotationInput{ProjectName: "orders"}, want: "orders"},
+		{input: TopologyAnnotationInput{ApplicationName: "payments"}, want: "payments"},
+	} {
+		if got := topologyAnnotationName(test.input); got != test.want {
+			t.Errorf("topologyAnnotationName(%#v) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}

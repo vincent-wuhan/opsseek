@@ -1105,7 +1105,13 @@ export const api = {
     ),
   createProjectTopologyAnnotation: (
     projectId: string,
-    body: { name: string; metadata?: Record<string, unknown> }
+    body: {
+      project_name?: string;
+      application_name?: string;
+      endpoint?: string;
+      description?: string;
+      dependency_source_application_id?: string;
+    }
   ) =>
     request<ProjectTopology['nodes'][number]>(
       `api/v1/projects/${projectId}/topology/annotations`,

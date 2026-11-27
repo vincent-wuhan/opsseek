@@ -76,8 +76,7 @@
   const NODE_WIDTH = 180;
   const NODE_HEIGHT = 60;
   const resourceKinds = Object.keys(resourceCategoryOptions).filter(
-    (kind) =>
-      kind !== '全部' && resourceDomainFor(kind) !== '运行时'
+    (kind) => kind !== '全部' && resourceDomainFor(kind) !== '运行时'
   );
   const applicationRuntimes = [
     { kind: 'virtual_machine', label: '虚拟机应用' },
@@ -134,36 +133,35 @@
   $: matchingApplicationIDs = new Set(
     hasSearch
       ? displayNodes
-          .filter(
-              (node) => {
-              if (node.kind !== 'application') return false;
-              const application = applications.find(
-                (item) => item.id === node.id
-              );
-              const labels = Object.entries(
-                (application?.labels ??
-                  node.metadata?.labels ?? {}) as Record<string, string>
-              )
-                .map(([key, value]) => `${key}=${value}`)
-                .join(' ');
-              const searchable = {
-                name: node.name,
-                code: application?.code ?? String(node.metadata?.code ?? ''),
-                runtime:
-                  application?.runtime_kind ??
-                  String(node.metadata?.runtime_kind ?? ''),
-                status: application?.status ?? String(node.metadata?.status ?? ''),
-                label: labels
-              };
-              return (
-                matchesSearchFields(
-                  searchable,
-                  normalizedSearchQuery,
-                  searchFields
-                )
-              );
-            }
-          )
+          .filter((node) => {
+            if (node.kind !== 'application') return false;
+            const application = applications.find(
+              (item) => item.id === node.id
+            );
+            const labels = Object.entries(
+              (application?.labels ?? node.metadata?.labels ?? {}) as Record<
+                string,
+                string
+              >
+            )
+              .map(([key, value]) => `${key}=${value}`)
+              .join(' ');
+            const searchable = {
+              name: node.name,
+              code: application?.code ?? String(node.metadata?.code ?? ''),
+              runtime:
+                application?.runtime_kind ??
+                String(node.metadata?.runtime_kind ?? ''),
+              status:
+                application?.status ?? String(node.metadata?.status ?? ''),
+              label: labels
+            };
+            return matchesSearchFields(
+              searchable,
+              normalizedSearchQuery,
+              searchFields
+            );
+          })
           .map((node) => node.id)
       : []
   );
@@ -318,14 +316,18 @@
     const letters = [...category];
     return letters.length === 2 ? [letters[0], '', letters[1]] : letters;
   }
-  function nodeSubtitle(node: Node) {
+  function nodeEndpoint(node: Node) {
     if (node.kind === 'application') {
-      const address = applications.find((item) => item.id === node.id)
-        ?.listening_address;
-      return `${String(node.metadata?.instance_count ?? 0)} 实例${address ? ` · ${address}` : ''}`;
+      const application = applications.find((item) => item.id === node.id);
+      if (application?.listening_address_pending) return '获取中…';
+      return (
+        application?.listening_address ?? String(node.metadata?.endpoint ?? '')
+      ).trim();
     }
-    if (node.kind === 'resource') return node.resource_kind ?? '资源';
-    return String(node.metadata?.description ?? '').trim();
+    return String(node.metadata?.endpoint ?? '').trim();
+  }
+  function nodeSubtitle(node: Node) {
+    return `端点：${nodeEndpoint(node) || '—'}`;
   }
   function nodeScopeObjectName(node: Node) {
     if (node.kind === 'application') return node.project_name || project.name;
@@ -1260,7 +1262,8 @@
                         : ''}
                 <button
                   class="topology-palette-item resource"
-                  class:runtime-tone={resourceDomainFor(resource.kind) === '运行时'}
+                  class:runtime-tone={resourceDomainFor(resource.kind) ===
+                    '运行时'}
                   disabled={added}
                   draggable={!added}
                   on:dragstart={(event) =>
@@ -1418,7 +1421,8 @@
               class:runtime-node={isRuntime(node)}
               class:entity-node={node.kind === 'annotation'}
               class:dimmed={faded}
-              class:selected={activeNodeID === node.id || matchingApplicationIDs.has(node.id)}
+              class:selected={activeNodeID === node.id ||
+                matchingApplicationIDs.has(node.id)}
               class:dragging={nodeDrag?.id === node.id}
               style={`left:${point.x}px;top:${point.y}px;`}
               on:pointerenter={() => hoverNode(node)}
@@ -1443,7 +1447,9 @@
                             size={15}
                           />{:else if node.kind === 'resource'}<ResourceBrandIcon
                             resource={{ kind: node.resource_kind ?? 'Host' }}
-                            fallback={resourceCategoryIcon(node.resource_kind ?? 'Host')}
+                            fallback={resourceCategoryIcon(
+                              node.resource_kind ?? 'Host'
+                            )}
                             size={15}
                             brandOnly
                           />{:else}<Icon size={15} />{/if}</span
@@ -1461,8 +1467,9 @@
                           ]}</span
                         >{/if}</span
                     ></span
-                  ><span class="topology-node-divider" aria-hidden="true"></span
-                  ><span class="topology-node-row topology-node-secondary"
+                  ><span class="topology-node-divider" aria-hidden="true"
+                  ></span><span
+                    class="topology-node-row topology-node-secondary"
                     ><small>{nodeSubtitle(node)}</small><small
                       class="topology-node-object"
                       >{nodeScopeObjectName(node)}</small
@@ -1514,9 +1521,10 @@
                         ><PendingIcon size={15} /></span
                       ><strong>{pendingTitle}</strong></span
                     ></span
-                  ><span class="topology-node-divider" aria-hidden="true"></span
-                  ><span class="topology-node-row topology-node-secondary"></span
-                  ></span
+                  ><span class="topology-node-divider" aria-hidden="true"
+                  ></span><span
+                    class="topology-node-row topology-node-secondary"
+                  ></span></span
                 >
               </div>
             </article>
@@ -1614,6 +1622,12 @@
               >{#if selectedNode.kind === 'annotation'}<dl>
                   <dt>项目</dt>
                   <dd>{String(selectedNode.metadata?.project_name ?? '—')}</dd>
+                  <dt>应用</dt>
+                  <dd>
+                    {String(selectedNode.metadata?.application_name ?? '—')}
+                  </dd>
+                  <dt>端点</dt>
+                  <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
                   <dt>说明</dt>
                   <dd>{String(selectedNode.metadata?.description ?? '—')}</dd>
                 </dl>{:else if selectedNode.kind === 'application'}<dl>
@@ -1621,10 +1635,8 @@
                   <dd>{String(selectedNode.metadata?.status ?? '未知')}</dd>
                   <dt>实例数量</dt>
                   <dd>{String(selectedNode.metadata?.instance_count ?? 0)}</dd>
-                  <dt>监听地址</dt>
-                  <dd>{applications.find((item) => item.id === selectedNode.id)?.listening_address_pending
-                    ? '获取中…'
-                    : applications.find((item) => item.id === selectedNode.id)?.listening_address || '—'}</dd>
+                  <dt>端点</dt>
+                  <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
                   <dt>所属项目</dt>
                   <dd>{selectedNode.project_name || project.name}</dd>
                 </dl>{:else}<dl>
@@ -1632,6 +1644,8 @@
                   <dd>{selectedNode.resource_kind}</dd>
                   <dt>连接方式</dt>
                   <dd>{String(selectedNode.metadata?.subtype ?? 'Direct')}</dd>
+                  <dt>端点</dt>
+                  <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
                   <dt>范围</dt>
                   <dd>{scopeLabel(selectedNode) || '项目'}</dd>
                 </dl>{/if}{#if !hoverDetailActive && mode === 'edit' && ((selectedNode.kind === 'application' && selectedNode.project_id === project.id) || selectedNode.kind === 'annotation' || (selectedNode.kind === 'resource' && selectedNode.metadata?.topology_member))}<div
@@ -1662,8 +1676,7 @@
                 aria-label="拖动关系详情"
                 on:pointerdown={(event) => beginDetailDrag(event, 'edge')}
               >
-                <span><Link2 size={15} /><strong>关系详情</strong></span
-                ><button
+                <span><Link2 size={15} /><strong>关系详情</strong></span><button
                   class="icon-button topology-detail-close"
                   class:hidden={hoverDetailActive}
                   type="button"
@@ -2227,8 +2240,7 @@
     background: var(--topology-tone);
     border: 1px solid var(--theme-bg-raised);
     border-radius: 50%;
-    box-shadow: 0 0 0 1px
-      var(--topology-anchor);
+    box-shadow: 0 0 0 1px var(--topology-anchor);
   }
   .anchor-top {
     top: -8px;

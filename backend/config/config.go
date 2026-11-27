@@ -91,7 +91,7 @@ func Load() (Config, error) {
 		NATSURL:                      strings.TrimSpace(os.Getenv("OPSK_NATS_URL")),
 		NATSPrefix:                   envOrDefault("OPSK_NATS_PREFIX", "opsseek"),
 		ReadHeaderTimeout:            5 * time.Second,
-		ReadTimeout:                  15 * time.Second,
+		ReadTimeout:                  15 * time.Minute,
 		// Diagnosis uses a long-lived SSE response. Keep the server-level write
 		// deadline above the Engine's 30-minute execution budget so an idle
 		// tool/model turn cannot terminate the stream prematurely.
@@ -138,7 +138,10 @@ func Load() (Config, error) {
 	if cfg.AllowedOrigins, err = originsFromEnv("OPSK_ALLOWED_ORIGINS"); err != nil {
 		return Config{}, err
 	}
-	if cfg.HTTPMaxBodyBytes, err = int64FromEnv("OPSK_HTTP_MAX_BODY_BYTES", 5<<20, 1024, 64<<20); err != nil {
+	if cfg.HTTPMaxBodyBytes, err = byteSizeFromEnv("OPSK_HTTP_MAX_BODY_SIZE", 5<<20, 1024, 64<<20); err != nil {
+		return Config{}, err
+	}
+	if cfg.ReadTimeout, err = durationFromEnv("OPSK_HTTP_READ_TIMEOUT", cfg.ReadTimeout); err != nil {
 		return Config{}, err
 	}
 	if cfg.HTTPRateLimitPerMinute, err = intFromEnv("OPSK_HTTP_RATE_LIMIT_PER_MINUTE", 600, 1, 100000); err != nil {
@@ -156,7 +159,7 @@ func Load() (Config, error) {
 	if cfg.ConnectorMaxConcurrency, err = intFromEnv("OPSK_CONNECTOR_MAX_CONCURRENCY", 8, 1, 128); err != nil {
 		return Config{}, err
 	}
-	if cfg.ConnectorMaxResponseBytes, err = int64FromEnv("OPSK_CONNECTOR_MAX_RESPONSE_BYTES", 4<<20, 1024, 64<<20); err != nil {
+	if cfg.ConnectorMaxResponseBytes, err = byteSizeFromEnv("OPSK_CONNECTOR_MAX_RESPONSE_SIZE", 4<<20, 1024, 64<<20); err != nil {
 		return Config{}, err
 	}
 	if cfg.InspectionScheduleInterval, err = durationFromEnv("OPSK_INSPECTION_SCHEDULE_INTERVAL", 15*time.Second); err != nil {
@@ -174,7 +177,7 @@ func Load() (Config, error) {
 	if cfg.MCPEnhancedSecurity, err = boolFromEnv("OPSK_MCP_ENHANCED_SECURITY", false); err != nil {
 		return Config{}, err
 	}
-	if cfg.RepositoryMaxBundleBytes, err = int64FromEnv("OPSK_REPOSITORY_MAX_BUNDLE_BYTES", 512<<20, 1<<20, 4<<30); err != nil {
+	if cfg.RepositoryMaxBundleBytes, err = byteSizeFromEnv("OPSK_REPOSITORY_MAX_BUNDLE_SIZE", 512<<20, 1<<20, 4<<30); err != nil {
 		return Config{}, err
 	}
 	if cfg.CacheBackend != "memory" && cfg.CacheBackend != "postgres" && cfg.CacheBackend != "redis" {
@@ -436,14 +439,31 @@ func intFromEnv(key string, fallback, minimum, maximum int) (int, error) {
 	return parsed, nil
 }
 
-func int64FromEnv(key string, fallback, minimum, maximum int64) (int64, error) {
+func byteSizeFromEnv(key string, fallback, minimum, maximum int64) (int64, error) {
 	value, ok := os.LookupEnv(key)
 	if !ok {
 		return fallback, nil
 	}
-	parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-	if err != nil || parsed < minimum || parsed > maximum {
-		return 0, fmt.Errorf("%s must be an integer between %d and %d", key, minimum, maximum)
+	value = strings.TrimSpace(value)
+	lower := strings.ToLower(value)
+	multiplier := int64(1)
+	for _, unit := range []struct {
+		suffix     string
+		multiplier int64
+	}{
+		{"kib", 1 << 10}, {"mib", 1 << 20}, {"gib", 1 << 30},
+		{"kb", 1000}, {"mb", 1000 * 1000}, {"gb", 1000 * 1000 * 1000},
+		{"b", 1},
+	} {
+		if strings.HasSuffix(lower, unit.suffix) {
+			value = strings.TrimSpace(value[:len(value)-len(unit.suffix)])
+			multiplier = unit.multiplier
+			break
+		}
 	}
-	return parsed, nil
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || parsed < 0 || parsed > maximum/multiplier || parsed*multiplier < minimum || parsed*multiplier > maximum {
+		return 0, fmt.Errorf("%s must be a size between %dB and %dB", key, minimum, maximum)
+	}
+	return parsed * multiplier, nil
 }

@@ -83,8 +83,11 @@ type Topology struct {
 }
 
 type TopologyAnnotationInput struct {
-	Name     string         `json:"name"`
-	Metadata map[string]any `json:"metadata"`
+	ProjectName         string `json:"project_name"`
+	ApplicationName     string `json:"application_name"`
+	Endpoint            string `json:"endpoint"`
+	Description         string `json:"description"`
+	SourceApplicationID string `json:"dependency_source_application_id,omitempty"`
 }
 
 type TopologyResourceInput struct {

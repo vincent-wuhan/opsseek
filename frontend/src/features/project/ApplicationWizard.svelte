@@ -131,9 +131,10 @@
     projectId?: string;
     projectText?: string;
     applicationText?: string;
+    endpoint?: string;
+    description?: string;
     relationKind: 'depends_on';
   };
-  type ExternalDependencyDraft = { projectName: string; description: string };
   const runtimeChoices: Array<{
     kind: ApplicationRuntimeKind;
     label: string;
@@ -160,12 +161,14 @@
     }
   ];
   const applicationDependencyColumns: ReadonlyTableColumn[] = [
-    { key: 'project', label: '依赖项目', width: '42%' },
-    { key: 'application', label: '依赖应用', width: '48%' },
+    { key: 'project', label: '依赖项目', width: '23%' },
+    { key: 'application', label: '依赖应用', width: '23%' },
+    { key: 'endpoint', label: '端点', width: '22%' },
+    { key: 'description', label: '描述', width: '24%' },
     {
       key: 'actions',
       label: '操作',
-      width: '10%',
+      width: '8%',
       className: 'application-dependency-actions'
     }
   ];
@@ -522,8 +525,22 @@
           )
           .map((node) => ({
             targetApplicationId: '',
-            projectText: String(node.metadata?.dependency_project_name ?? ''),
-            applicationText: String(node.metadata?.description ?? node.name),
+            projectText: String(
+              node.metadata?.project_name ??
+                node.metadata?.dependency_project_name ??
+                ''
+            ),
+            applicationText: String(
+              node.metadata?.application_name ??
+                node.metadata?.description ??
+                node.name
+            ),
+            endpoint: String(node.metadata?.endpoint ?? ''),
+            description: String(
+              node.metadata?.application_name
+                ? (node.metadata?.description ?? '')
+                : ''
+            ),
             relationKind: 'depends_on' as const
           }))
       ]
@@ -1079,7 +1096,7 @@
   function updateApplicationDependency(
     key: string,
     index: number,
-    field: 'project' | 'application',
+    field: 'project' | 'application' | 'endpoint' | 'description',
     value: string
   ) {
     const draft = candidateDrafts[key];
@@ -1089,31 +1106,33 @@
       'applicationRelations',
       draft.applicationRelations.map((item, itemIndex) =>
         itemIndex === index
-          ? field === 'project'
-            ? {
-                ...item,
-                projectId: projects.some((project) => project.id === value)
-                  ? value
-                  : '',
-                projectText: projects.some((project) => project.id === value)
-                  ? ''
-                  : value,
-                targetApplicationId: '',
-                applicationText: ''
-              }
-            : {
-                ...item,
-                targetApplicationId: applicationCatalog.some(
-                  (application) => application.id === value
-                )
-                  ? value
-                  : '',
-                applicationText: applicationCatalog.some(
-                  (application) => application.id === value
-                )
-                  ? ''
-                  : value
-              }
+          ? field === 'endpoint' || field === 'description'
+            ? { ...item, [field]: value }
+            : field === 'project'
+              ? {
+                  ...item,
+                  projectId: projects.some((project) => project.id === value)
+                    ? value
+                    : '',
+                  projectText: projects.some((project) => project.id === value)
+                    ? ''
+                    : value,
+                  targetApplicationId: '',
+                  applicationText: ''
+                }
+              : {
+                  ...item,
+                  targetApplicationId: applicationCatalog.some(
+                    (application) => application.id === value
+                  )
+                    ? value
+                    : '',
+                  applicationText: applicationCatalog.some(
+                    (application) => application.id === value
+                  )
+                    ? ''
+                    : value
+                }
           : item
       )
     );
@@ -1399,14 +1418,22 @@
           status: 'active'
         })),
       externalDependencies: draft.applicationRelations
-        .filter((relation) => Boolean(relation.applicationText?.trim()))
+        .filter(
+          (relation) =>
+            !relation.targetApplicationId &&
+            Boolean(
+              relation.projectText?.trim() || relation.applicationText?.trim()
+            )
+        )
         .map((relation) => ({
           projectName:
             relation.projectText?.trim() ||
             projects.find((project) => project.id === relation.projectId)
               ?.name ||
             '',
-          description: relation.applicationText!.trim()
+          applicationName: relation.applicationText?.trim() || '',
+          endpoint: relation.endpoint?.trim() || '',
+          description: relation.description?.trim() || ''
         })),
       instances
     };
@@ -2128,6 +2155,36 @@
                               String(event.detail)
                             )}
                         />
+                      {:else if column.key === 'endpoint'}
+                        {#if !row.targetApplicationId && (row.projectText || row.applicationText)}
+                          <TextInput
+                            value={row.endpoint || ''}
+                            placeholder="https://service.example.com"
+                            ariaLabel="依赖端点"
+                            on:value={(event) =>
+                              updateApplicationDependency(
+                                activeCandidate.key,
+                                row.index,
+                                'endpoint',
+                                String(event.detail)
+                              )}
+                          />
+                        {:else}<span>—</span>{/if}
+                      {:else if column.key === 'description'}
+                        {#if !row.targetApplicationId && (row.projectText || row.applicationText)}
+                          <TextInput
+                            value={row.description || ''}
+                            placeholder="依赖说明（可选）"
+                            ariaLabel="依赖描述"
+                            on:value={(event) =>
+                              updateApplicationDependency(
+                                activeCandidate.key,
+                                row.index,
+                                'description',
+                                String(event.detail)
+                              )}
+                          />
+                        {:else}<span>—</span>{/if}
                       {:else}
                         <button
                           class="icon-button danger-action"

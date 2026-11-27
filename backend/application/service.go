@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"opsseek/backend/authorization"
@@ -55,7 +57,7 @@ type BindingValidator interface {
 
 // ListenerResolver reads the current listening endpoint for an application
 // instance. It is intentionally optional because runtime inspection must not
-// make ordinary application reads unavailable.
+// delay ordinary application reads.
 type ListenerResolver interface {
 	ResolveApplicationListeners(context.Context, string, string, map[string]any) ([]string, error)
 }
@@ -65,9 +67,11 @@ type listenerAddressWriter interface {
 }
 
 type Service struct {
-	store            Store
-	bindingValidator BindingValidator
-	listenerResolver ListenerResolver
+	store             Store
+	bindingValidator  BindingValidator
+	listenerResolver  ListenerResolver
+	listenerRefreshMu sync.Mutex
+	listenerRefreshes map[string]struct{}
 }
 
 type diagnosticCandidateStore interface {
@@ -85,7 +89,9 @@ type diagnosticScopeContextStore interface {
 	DiagnosticScopeContext(context.Context, string) (DiagnosticScopeContext, error)
 }
 
-func NewService(store Store) *Service { return &Service{store: store} }
+func NewService(store Store) *Service {
+	return &Service{store: store, listenerRefreshes: make(map[string]struct{})}
+}
 func (s *Service) SetBindingValidator(validator BindingValidator) {
 	s.bindingValidator = validator
 }
@@ -307,13 +313,21 @@ func (s *Service) Get(ctx context.Context, id string) (Application, error) {
 	if err != nil {
 		return Application{}, err
 	}
+	s.scheduleListeningAddress(ctx, item)
 	return item, nil
 }
 func (s *Service) List(ctx context.Context, pid string) ([]Application, error) {
 	if strings.TrimSpace(pid) == "" {
 		return nil, ErrInvalid
 	}
-	return s.store.List(ctx, pid)
+	items, err := s.store.List(ctx, pid)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		s.scheduleListeningAddress(ctx, item)
+	}
+	return items, nil
 }
 
 // DiagnosticCandidates lists applications under the currently selected
@@ -722,6 +736,9 @@ func (s *Service) Workspace(ctx context.Context, pid string) (Workspace, error) 
 	if err != nil {
 		return Workspace{}, err
 	}
+	for _, item := range workspace.Applications {
+		s.scheduleListeningAddress(ctx, item)
+	}
 	return workspace, nil
 }
 
@@ -730,20 +747,75 @@ func (s *Service) scheduleListeningAddress(ctx context.Context, item Application
 	if s.listenerResolver == nil || !ok || item.ID == "" || len(item.Instances) == 0 {
 		return
 	}
+	s.listenerRefreshMu.Lock()
+	if _, refreshing := s.listenerRefreshes[item.ID]; refreshing {
+		s.listenerRefreshMu.Unlock()
+		return
+	}
+	s.listenerRefreshes[item.ID] = struct{}{}
+	s.listenerRefreshMu.Unlock()
 	background := context.WithoutCancel(ctx)
 	go func() {
-		resolveCtx, cancel := context.WithTimeout(background, 30*time.Second)
+		defer func() {
+			s.listenerRefreshMu.Lock()
+			delete(s.listenerRefreshes, item.ID)
+			s.listenerRefreshMu.Unlock()
+		}()
+		resolveCtx, cancel := context.WithTimeout(background, 10*time.Second)
 		defer cancel()
+		bindings := make([]Instance, 0, len(item.Instances))
+		seenBindings := make(map[string]struct{}, len(item.Instances))
+		bindingEncodingFailed := false
+		for _, instance := range item.Instances {
+			selector, err := json.Marshal(instance.Selector)
+			if err != nil {
+				slog.Warn("encode application listener selector", "application_id", item.ID, "error", err)
+				bindingEncodingFailed = true
+				continue
+			}
+			key := instance.RuntimeKind + "\x00" + instance.TargetResourceID + "\x00" + string(selector)
+			if _, exists := seenBindings[key]; exists {
+				continue
+			}
+			seenBindings[key] = struct{}{}
+			bindings = append(bindings, instance)
+		}
+		type result struct {
+			values []string
+			err    error
+		}
+		results := make(chan result, len(bindings))
+		workers := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for _, instance := range bindings {
+			wg.Add(1)
+			go func(instance Instance) {
+				defer wg.Done()
+				select {
+				case workers <- struct{}{}:
+					defer func() { <-workers }()
+				case <-resolveCtx.Done():
+					results <- result{err: resolveCtx.Err()}
+					return
+				}
+				values, err := s.listenerResolver.ResolveApplicationListeners(resolveCtx, instance.RuntimeKind, instance.TargetResourceID, instance.Selector)
+				results <- result{values: values, err: err}
+			}(instance)
+		}
+		go func() {
+			wg.Wait()
+			close(results)
+		}()
 		seen := map[string]struct{}{}
 		addresses := make([]string, 0, len(item.Instances))
-		for _, instance := range item.Instances {
-			values, err := s.listenerResolver.ResolveApplicationListeners(resolveCtx, instance.RuntimeKind, instance.TargetResourceID, instance.Selector)
-			if err != nil {
-				slog.Warn("resolve application listener address", "application_id", item.ID, "error", err)
-				addresses = nil
-				break
+		failed := bindingEncodingFailed
+		for result := range results {
+			if result.err != nil {
+				slog.Warn("resolve application listener address", "application_id", item.ID, "error", result.err)
+				failed = true
+				continue
 			}
-			for _, value := range values {
+			for _, value := range result.values {
 				value = strings.TrimSpace(value)
 				if value == "" {
 					continue
@@ -755,9 +827,14 @@ func (s *Service) scheduleListeningAddress(ctx context.Context, item Application
 				addresses = append(addresses, value)
 			}
 		}
+		address := item.ListeningAddress
+		if !failed {
+			sort.Strings(addresses)
+			address = strings.Join(addresses, "、")
+		}
 		writeCtx, writeCancel := context.WithTimeout(background, 5*time.Second)
 		defer writeCancel()
-		if err := writer.SetListeningAddress(writeCtx, item.ID, item.UpdatedAt, strings.Join(addresses, "、")); err != nil {
+		if err := writer.SetListeningAddress(writeCtx, item.ID, item.UpdatedAt, address); err != nil {
 			slog.Warn("store application listener address", "application_id", item.ID, "error", err)
 		}
 	}()
@@ -775,7 +852,12 @@ func (s *Service) SetTopologyPosition(ctx context.Context, pid, nodeID string, i
 	return s.store.SetTopologyPosition(ctx, strings.TrimSpace(pid), strings.TrimSpace(nodeID), input)
 }
 func (s *Service) CreateTopologyAnnotation(ctx context.Context, pid string, input TopologyAnnotationInput) (TopologyNode, error) {
-	if strings.TrimSpace(pid) == "" || strings.TrimSpace(input.Name) == "" {
+	input.ProjectName = strings.TrimSpace(input.ProjectName)
+	input.ApplicationName = strings.TrimSpace(input.ApplicationName)
+	input.Endpoint = strings.TrimSpace(input.Endpoint)
+	input.Description = strings.TrimSpace(input.Description)
+	input.SourceApplicationID = strings.TrimSpace(input.SourceApplicationID)
+	if strings.TrimSpace(pid) == "" || (input.ProjectName == "" && input.ApplicationName == "") {
 		return TopologyNode{}, ErrInvalid
 	}
 	return s.store.CreateTopologyAnnotation(ctx, strings.TrimSpace(pid), input)

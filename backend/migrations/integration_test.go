@@ -270,6 +270,46 @@ func TestLegacyHistoryConsolidatesWithoutRebuildingTables(t *testing.T) {
 	}
 }
 
+func TestPriorHistoryConsolidatesWithoutRebuildingTables(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	prior, err := loadPriorActive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `CREATE TABLE schema_migrations(version bigint PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range prior[:len(prior)-1] {
+		if _, err := pool.Exec(ctx, item.sql); err != nil {
+			t.Fatalf("prior migration %d: %v", item.version, err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations(version,name,checksum) VALUES($1,$2,$3)`, item.version, item.name, item.checksum); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `CREATE TABLE prior_baseline_preservation_probe(value text); INSERT INTO prior_baseline_preservation_probe VALUES('keep')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("history count=%d err=%v", count, err)
+	}
+	var value string
+	if err := pool.QueryRow(ctx, `SELECT value FROM prior_baseline_preservation_probe`).Scan(&value); err != nil || value != "keep" {
+		t.Fatalf("existing data lost: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='applications' AND column_name IN ('listening_address','listening_address_pending')`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("listener columns=%d err=%v", count, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resource_schemas WHERE kind='MongoDB' AND description='MongoDB 文档数据库资源，支持 Direct 和 Agent 只读诊断工具。'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("final MongoDB schema count=%d err=%v", count, err)
+	}
+}
+
 func integrationPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	databaseURL := os.Getenv("OPSK_TEST_DATABASE_URL")

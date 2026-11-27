@@ -60,8 +60,11 @@ type createApplicationBatchRequest struct {
 	Items []createApplicationRequest `json:"items"`
 }
 type createTopologyAnnotationRequest struct {
-	Name     string         `json:"name"`
-	Metadata map[string]any `json:"metadata"`
+	ProjectName         string `json:"project_name"`
+	ApplicationName     string `json:"application_name"`
+	Endpoint            string `json:"endpoint"`
+	Description         string `json:"description"`
+	SourceApplicationID string `json:"dependency_source_application_id"`
 }
 type topologyPositionRequest struct {
 	X int `json:"x"`
@@ -188,7 +191,7 @@ func (h applicationHandler) createTopologyAnnotation(w http.ResponseWriter, r *h
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := service.CreateTopologyAnnotation(r.Context(), chi.URLParam(r, "projectID"), application.TopologyAnnotationInput{Name: body.Name, Metadata: body.Metadata})
+	item, err := service.CreateTopologyAnnotation(r.Context(), chi.URLParam(r, "projectID"), application.TopologyAnnotationInput{ProjectName: body.ProjectName, ApplicationName: body.ApplicationName, Endpoint: body.Endpoint, Description: body.Description, SourceApplicationID: body.SourceApplicationID})
 	if err != nil {
 		writeApplicationError(w, r, err)
 		return

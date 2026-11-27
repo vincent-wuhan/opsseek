@@ -53,6 +53,8 @@ export type ApplicationDraft = {
   }>;
   externalDependencies?: Array<{
     projectName: string;
+    applicationName: string;
+    endpoint: string;
     description: string;
   }>;
   instances: ApplicationInstanceDraft[];
@@ -91,17 +93,20 @@ export const applicationKeywordFromSelector = (
   selector: Record<string, unknown> | undefined
 ) => {
   if (kind === 'virtual_machine')
-    return String(selector?.process_command_line ?? '')
-      .trim()
-      .split(/\s+/)[0]
-      ?.slice(0, 128) ?? '';
-  if (kind === 'containerized')
-    return String(selector?.container_name ?? '');
+    return (
+      String(selector?.process_command_line ?? '')
+        .trim()
+        .split(/\s+/)[0]
+        ?.slice(0, 128) ?? ''
+    );
+  if (kind === 'containerized') return String(selector?.container_name ?? '');
   return '';
 };
 
 export const javaArtifactFromCommandLine = (commandLine: string) => {
-  const match = commandLine.match(/(?:^|\s)-jar\s+(?:"([^"]+\.jar)"|'([^']+\.jar)'|([^\s]+\.jar))/i);
+  const match = commandLine.match(
+    /(?:^|\s)-jar\s+(?:"([^"]+\.jar)"|'([^']+\.jar)'|([^\s]+\.jar))/i
+  );
   const path = match?.[1] ?? match?.[2] ?? match?.[3] ?? '';
   return path.split(/[\\/]/).at(-1) ?? '';
 };
@@ -109,9 +114,7 @@ export const javaArtifactFromCommandLine = (commandLine: string) => {
 export const preserveConfiguredValue = (current: string, fallback: string) =>
   current.trim() ? current : fallback;
 
-export const normalizeRepositoryBinding = (
-  binding: Record<string, string>
-) => {
+export const normalizeRepositoryBinding = (binding: Record<string, string>) => {
   const result = { ...binding };
   const legacyRevision = result.revision?.trim() ?? '';
   delete result.revision;

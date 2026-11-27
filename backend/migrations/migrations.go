@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed sql/*.sql sql/archive/0001_initial_pre_0095.sql sql/archive/008*.sql sql/archive/009*.sql
+//go:embed sql/*.sql sql/archive/0001_initial_pre_0006.sql sql/archive/0001_initial_pre_0095.sql sql/archive/0002_oceanbase_default_port.sql sql/archive/0003_mongodb_resource_and_document_database.sql sql/archive/0004_application_listener_address.sql sql/archive/0005_mongodb_agent_toolkit.sql sql/archive/008*.sql sql/archive/009*.sql
 var migrationFiles embed.FS
 
 const (
@@ -98,11 +98,23 @@ func consolidateLegacyHistory(ctx context.Context, conn *pgxpool.Conn, baseline 
 	if name == baseline.name && checksum == baseline.checksum {
 		return nil
 	}
+	prior, err := loadPriorActive()
+	if err != nil {
+		return err
+	}
+	if name == prior[0].name && checksum == prior[0].checksum {
+		return rebaselineHistory(ctx, conn, baseline, prior, nil)
+	}
+
 	legacy, err := loadLegacy()
 	if err != nil {
 		return err
 	}
-	applied, err := prepareMigrationHistory(ctx, conn, legacy)
+	return rebaselineHistory(ctx, conn, baseline, legacy, prior[1:])
+}
+
+func rebaselineHistory(ctx context.Context, conn *pgxpool.Conn, baseline migration, source, extra []migration) error {
+	applied, err := prepareMigrationHistory(ctx, conn, source)
 	if err != nil {
 		return err
 	}
@@ -111,10 +123,15 @@ func consolidateLegacyHistory(ctx context.Context, conn *pgxpool.Conn, baseline 
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	for _, item := range legacy {
+	for _, item := range source {
 		if _, exists := applied[item.version]; exists {
 			continue
 		}
+		if _, err := tx.Exec(ctx, item.sql); err != nil {
+			return fmt.Errorf("complete archived migration %d: %w", item.version, err)
+		}
+	}
+	for _, item := range extra {
 		if _, err := tx.Exec(ctx, item.sql); err != nil {
 			return fmt.Errorf("complete archived migration %d: %w", item.version, err)
 		}
@@ -236,6 +253,37 @@ func load() ([]migration, error) {
 
 func loadLegacy() ([]migration, error) {
 	return loadDirectory("sql/archive", true)
+}
+
+func loadPriorActive() ([]migration, error) {
+	paths := []string{
+		"sql/archive/0001_initial_pre_0006.sql",
+		"sql/archive/0002_oceanbase_default_port.sql",
+		"sql/archive/0003_mongodb_resource_and_document_database.sql",
+		"sql/archive/0004_application_listener_address.sql",
+		"sql/archive/0005_mongodb_agent_toolkit.sql",
+	}
+	items := make([]migration, 0, len(paths))
+	for _, path := range paths {
+		content, err := migrationFiles.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read migration %q: %w", path, err)
+		}
+		if len(strings.TrimSpace(string(content))) == 0 {
+			return nil, errors.New("migration " + path + " is empty")
+		}
+		parts := strings.SplitN(strings.TrimSuffix(filepath.Base(path), ".sql"), "_", 2)
+		version, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || version <= 0 {
+			return nil, fmt.Errorf("invalid migration version in %q", path)
+		}
+		name := parts[1]
+		if version == 1 {
+			name = "initial"
+		}
+		items = append(items, migration{version: version, name: name, checksum: migrationChecksum(content), sql: string(content)})
+	}
+	return items, nil
 }
 
 func loadDirectory(directory string, legacy bool) ([]migration, error) {

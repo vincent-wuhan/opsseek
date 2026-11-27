@@ -38,6 +38,11 @@ type Service struct {
 	mu      sync.Mutex
 	storage StorageConfig
 }
+
+const bundleUploadLockSeed int64 = 0x4f50534b42554e44
+
+var ErrBundleUploadInProgress = errors.New("bundle upload already in progress")
+
 type StorageConfig struct {
 	Backend, Root, Endpoint, Bucket, Prefix, AccessKey, SecretKey string
 	UseSSL                                                        bool
@@ -146,6 +151,47 @@ func NewServiceWithStorage(cfg StorageConfig, maxBytes int64, resources interfac
 	}
 	return &Service{root: cfg.Root, maxBytes: maxBytes, resources: resources, storage: cfg}
 }
+
+// LockBundleUpload prevents concurrent uploads for the same resource across processes.
+func (s *Service) LockBundleUpload(ctx context.Context, id string) (func(), error) {
+	if s == nil || s.storage.Postgres == nil {
+		return nil, errors.New("PostgreSQL bundle upload lock is not configured")
+	}
+	conn, err := s.storage.Postgres.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire bundle upload lock connection: %w", err)
+	}
+	var acquired bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, $2))`, id, bundleUploadLockSeed).Scan(&acquired); err != nil {
+		closeBundleUploadLockConnection(conn)
+		return nil, fmt.Errorf("acquire bundle upload lock: %w", err)
+	}
+	if !acquired {
+		conn.Release()
+		return nil, ErrBundleUploadInProgress
+	}
+	return func() { releaseBundleUploadLock(conn, id) }, nil
+}
+
+func releaseBundleUploadLock(conn *pgxpool.Conn, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var released bool
+	err := conn.QueryRow(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, $2))`, id, bundleUploadLockSeed).Scan(&released)
+	if err == nil && released {
+		conn.Release()
+		return
+	}
+	closeBundleUploadLockConnection(conn)
+}
+
+func closeBundleUploadLockConnection(conn *pgxpool.Conn) {
+	raw := conn.Hijack()
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer closeCancel()
+	_ = raw.Close(closeCtx)
+}
+
 func (s *Service) UploadBundle(ctx context.Context, id string, r io.Reader, size int64) (UploadResult, error) {
 	if s == nil || s.resources == nil {
 		return UploadResult{}, errors.New("repository service unavailable")
