@@ -130,9 +130,7 @@ type publishSkillVersionRequest struct {
 	ReleaseNote string `json:"release_note,omitempty"`
 }
 type updateSkillRequest struct {
-	Identifier *string   `json:"identifier"`
-	Tags       *[]string `json:"tags"`
-	Status     *string   `json:"status"`
+	Status *string `json:"status"`
 }
 type setSkillDefaultRequest struct {
 	ScopeID        string `json:"scope_id"`
@@ -236,6 +234,7 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 			writeJSON(w, http.StatusOK, map[string]any{"items": toolcatalog.List()})
 		})
 		router.With(guard(authorization.SkillManage)).Post("/skills/import/preview", h.previewSkillImport)
+		router.With(guard(authorization.SkillManage)).Post("/skills/import/extract", h.extractSkillImport)
 		router.With(guard(authorization.SkillManage)).Post("/skills/import", h.importSkills)
 		router.With(guard(authorization.SkillRead)).Get("/skill-versions/{versionID}", h.getSkillVersion)
 		router.With(guard(authorization.SkillRead)).Get("/skill-versions/{versionID}/file", h.readSkillFile)
@@ -566,7 +565,7 @@ func (h aiHandler) updateSkill(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.skills.Update(r.Context(), chi.URLParam(r, "skillID"), skill.SkillPatch{Identifier: body.Identifier, Tags: body.Tags, Status: body.Status})
+	item, err := h.skills.Update(r.Context(), chi.URLParam(r, "skillID"), skill.SkillPatch{Status: body.Status})
 	if err != nil {
 		writeAIError(w, r, err)
 		return

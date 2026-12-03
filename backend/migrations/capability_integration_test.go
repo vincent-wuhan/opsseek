@@ -26,9 +26,9 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	}
 	skills := skill.NewService(skill.NewStore(pool), skill.NewCatalog(pool), nil)
 	doc := func(body string) []skill.FileInput {
-		return []skill.FileInput{{Path: "SKILL.md", Content: []byte("---\nname: sample\ndescription: 测试技能\n---\n" + body)}}
+		return []skill.FileInput{{Path: "SKILL.md", Content: []byte("---\nname: sample\ndescription: 测试技能\nmetadata:\n  version: 0.1.0\n---\n" + body)}}
 	}
-	versions, err := skills.Import(ctx, "", skill.ImportInput{ScopeID: scope, Filename: "SKILL.md", Content: doc("初始内容")[0].Content, Selections: []skill.ImportSelection{{Root: ".", Identifier: "sample"}}})
+	versions, err := skills.Import(ctx, "", skill.ImportInput{ScopeID: scope, Filename: "SKILL.md", Content: doc("初始内容")[0].Content, Selections: []skill.ImportSelection{{Root: "."}}})
 	if err != nil {
 		t.Fatal(err)
 	}

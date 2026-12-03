@@ -1539,14 +1539,12 @@ CREATE TABLE skills (
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_id uuid NOT NULL,
     name text NOT NULL,
-    identifier text NOT NULL,
     tags jsonb DEFAULT '[]'::jsonb NOT NULL,
     maintainer text DEFAULT ''::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    CONSTRAINT skills_identifier_check CHECK (((length(btrim(identifier)) >= 1) AND (length(btrim(identifier)) <= 200))),
     CONSTRAINT skills_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT skills_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
     CONSTRAINT skills_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text]))),
@@ -2403,7 +2401,7 @@ CREATE INDEX sessions_user_id_idx ON sessions USING btree (user_id, created_at D
 
 CREATE INDEX skill_versions_skill_idx ON skill_versions USING btree (skill_id, version DESC);
 
-CREATE UNIQUE INDEX skills_scope_identifier_unique ON skills USING btree (scope_id, lower(identifier)) WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX skills_name_unique ON skills USING btree (lower(name)) WHERE (deleted_at IS NULL);
 
 CREATE INDEX skills_scope_idx ON skills USING btree (scope_id) WHERE (deleted_at IS NULL);
 

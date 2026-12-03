@@ -7,6 +7,8 @@
   export let invalidMessage = '请检查此项填写内容。';
   export let errorId = '';
   export let help = '';
+  export let labelNote = '';
+  export let labelNoteTone: 'muted' | 'warning' = 'warning';
   export let className = '';
   export let asLabel = true;
 </script>
@@ -17,14 +19,25 @@
   class:invalid={invalid || Boolean(error)}
   data-error={error || (invalid ? invalidMessage : undefined)}
 >
-  <FieldLabel
-    text={label}
-    {required}
-    invalid={invalid || Boolean(error)}
-    className="form-field-label"
-  />
+  <div class="form-field-heading">
+    <FieldLabel
+      text={label}
+      {required}
+      invalid={invalid || Boolean(error)}
+      className="form-field-label"
+    />
+    {#if labelNote}<small
+        class="form-field-label-note"
+        class:warning={labelNoteTone === 'warning'}
+        aria-label={labelNote}
+        data-tooltip={labelNote}
+      ></small>{/if}
+  </div>
   <slot />
-  {#if error || invalid}<small id={errorId || undefined} class="form-field-error" role="alert">{error || invalidMessage}</small
+  {#if error || invalid}<small
+      id={errorId || undefined}
+      class="form-field-error"
+      role="alert">{error || invalidMessage}</small
     >{:else if help}<small class="form-field-message">{help}</small>{/if}
 </svelte:element>
 
@@ -38,8 +51,72 @@
     font-size: 12px;
     font-weight: 400;
   }
+  .form-field-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
   .form-field-label {
     display: block;
+  }
+  .form-field-label-note {
+    position: relative;
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    color: var(--theme-fg-muted);
+    cursor: help;
+    opacity: 0.72;
+  }
+  .form-field-label-note::before {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    content: 'i';
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 12px;
+    place-items: center;
+  }
+  .form-field-label-note::after {
+    position: absolute;
+    z-index: 60;
+    top: calc(100% + 6px);
+    left: 0;
+    width: max-content;
+    max-width: min(320px, calc(100vw - 32px));
+    padding: 6px 9px;
+    border-radius: 4px;
+    color: var(--theme-fg);
+    background: var(--theme-bg-surface);
+    box-shadow: var(--theme-shadow-soft);
+    content: attr(data-tooltip);
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.35;
+    opacity: 0;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    transform: translateY(-2px);
+    transition:
+      opacity 120ms ease,
+      transform 120ms ease;
+    visibility: hidden;
+  }
+  .form-field-label-note:hover::after {
+    opacity: 1;
+    transform: translateY(0);
+    visibility: visible;
+  }
+  .form-field-label-note.warning {
+    color: var(--theme-warning);
+    opacity: 1;
+  }
+  .form-field-label-note.warning::before {
+    content: '!';
   }
   .form-field-message {
     color: var(--theme-fg-muted);
@@ -73,8 +150,20 @@
     border-bottom-color: var(--theme-bg-danger-soft);
     content: '';
   }
-  .form-field.invalid { z-index: 3; }
-  .form-field.invalid :global(:is(input, select, textarea, .dropdown-select-trigger, .grouped-select-trigger, .visual-editor)) {
+  .form-field.invalid {
+    z-index: 3;
+  }
+  .form-field.invalid
+    :global(
+      :is(
+        input,
+        select,
+        textarea,
+        .dropdown-select-trigger,
+        .grouped-select-trigger,
+        .visual-editor
+      )
+    ) {
     border-color: var(--theme-danger);
     box-shadow: 0 0 0 1px var(--theme-danger);
   }

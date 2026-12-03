@@ -79,8 +79,8 @@ func ParseDocument(raw []byte) (ParsedDocument, error) {
 		case "license":
 			fm.License = str
 		case "compatibility":
-			if strings.TrimSpace(str) == "" || utf8.RuneCountInString(str) > 500 {
-				return ParsedDocument{}, invalid("compatibility must contain 1–500 characters")
+			if utf8.RuneCountInString(str) > 500 {
+				return ParsedDocument{}, invalid("compatibility must contain at most 500 characters")
 			}
 			fm.Compatibility = str
 		case "allowed-tools":
@@ -99,6 +99,9 @@ func ParseDocument(raw []byte) (ParsedDocument, error) {
 				return ParsedDocument{}, invalid("metadata values must be strings")
 			}
 			fm.Metadata[key] = str
+		}
+		if displayName := strings.TrimSpace(fm.Metadata["display"]); displayName != "" && utf8.RuneCountInString(displayName) > 100 {
+			return ParsedDocument{}, invalid("metadata.display must contain at most 100 characters")
 		}
 	}
 	return ParsedDocument{FrontMatter: fm, Body: strings.Join(lines[closing+1:], "\n"), ContentSHA256: contentHash(raw)}, nil

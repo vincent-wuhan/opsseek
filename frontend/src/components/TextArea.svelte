@@ -10,6 +10,7 @@
   export let spellcheck: boolean | 'true' | 'false' = false;
   export let ariaLabel = '';
   export let className = '';
+  export let element: HTMLTextAreaElement | undefined = undefined;
   export let maxlength: number | undefined = undefined;
   export let minlength: number | undefined = undefined;
 
@@ -18,6 +19,7 @@
 
 <span class={`textarea-wrap ${className}`.trim()}>
   <textarea
+    bind:this={element}
     bind:value
     {rows}
     {placeholder}

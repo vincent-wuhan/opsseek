@@ -380,8 +380,10 @@ export interface SkillCatalogItem {
   id: string;
   scope_id: string;
   name: string;
-  identifier: string;
+  display?: string;
   description: string;
+  objects?: string;
+  version?: string;
   source: 'built-in' | 'imported' | 'user';
   default_version_id: string;
   tags: string[];
@@ -475,10 +477,17 @@ export interface SkillPackage {
   issues: SkillPackageIssue[];
   sha256: string;
 }
+export interface ExtractedSkillPackage {
+  root: string;
+  files: { path: string; content: string }[];
+}
 export interface SkillImportSelection {
   root: string;
   skill_id?: string;
-  identifier?: string;
+  display?: string;
+  description?: string;
+  objects?: string[];
+  tags?: string[];
 }
 export interface SkillVersion {
   id: string;
@@ -537,7 +546,7 @@ export interface InspectionTask {
   target_resource_ids: string[];
   target_application_ids: string[];
   target_labels: Record<string, string>;
-	labels: Record<string, string>;
+  labels: Record<string, string>;
   expert_id?: string;
   expert_version_id?: string;
   expert_group_id?: string;
@@ -560,8 +569,8 @@ export interface InspectionRun {
   window_start: string;
   window_end: string;
   report_markdown?: string;
-	result_level: 'normal' | 'reminder' | 'warning' | 'critical';
-	notification_requested: boolean;
+  result_level: 'normal' | 'reminder' | 'warning' | 'critical';
+  notification_requested: boolean;
   notification_reason?: string;
   tool_call_count?: number;
   total_tokens?: number;
@@ -581,27 +590,28 @@ export interface InspectionAlert {
 }
 
 export interface InspectionRuleCondition {
-	field: 'scope_type' | 'result_level' | 'task_label';
-	label_key?: string;
-	operator: 'equals' | 'not_equals' | 'contains' | 'not_contains' | 'prefix' | 'suffix';
-	values: string[];
-	value_match: 'all' | 'any';
+  field: 'scope_type' | 'result_level' | 'task_label';
+  label_key?: string;
+  operator:
+    'equals' | 'not_equals' | 'contains' | 'not_contains' | 'prefix' | 'suffix';
+  values: string[];
+  value_match: 'all' | 'any';
 }
 
 export interface InspectionNotificationRule {
-	id: string;
-	scope_id: string;
-	name: string;
-	status: 'active' | 'disabled';
-	conditions: InspectionRuleCondition[];
-	condition_match: 'all' | 'any';
-	active_start?: string;
-	active_end?: string;
-	timezone?: string;
-	priority: number;
-	subject_template: string;
-	body_template: string;
-	channel_ids: string[];
+  id: string;
+  scope_id: string;
+  name: string;
+  status: 'active' | 'disabled';
+  conditions: InspectionRuleCondition[];
+  condition_match: 'all' | 'any';
+  active_start?: string;
+  active_end?: string;
+  timezone?: string;
+  priority: number;
+  subject_template: string;
+  body_template: string;
+  channel_ids: string[];
 }
 export interface InspectionSummary {
   task_count: number;
@@ -1039,9 +1049,12 @@ export async function uploadWithProgress<T>(
       xhr.setRequestHeader('Accept', 'application/json');
       xhr.upload.onprogress = (event) => {
         if (!event.lengthComputable || event.total <= 0) return;
-        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        onProgress(
+          Math.min(100, Math.round((event.loaded / event.total) * 100))
+        );
       };
-      xhr.onload = () => resolve({ status: xhr.status, body: xhr.responseText });
+      xhr.onload = () =>
+        resolve({ status: xhr.status, body: xhr.responseText });
       xhr.onerror = () =>
         reject(
           new ApiError(0, {
@@ -1154,7 +1167,13 @@ export async function uploadWithProgressEvents<T>(
 
   if (response.status === 401 && retry && !path.includes('/auth/')) {
     if (await refreshSession()) {
-      return uploadWithProgressEvents<T>(path, body, onProgress, onPhase, false);
+      return uploadWithProgressEvents<T>(
+        path,
+        body,
+        onProgress,
+        onPhase,
+        false
+      );
     }
   }
 
@@ -1629,23 +1648,26 @@ export const api = {
       `api/v1/skills/import/preview?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST', body, signal }
     ),
+  extractSkillImport: (scopeId: string, body: FormData, signal?: AbortSignal) =>
+    request<{ item: ExtractedSkillPackage }>(
+      `api/v1/skills/import/extract?scope_id=${encodeURIComponent(scopeId)}`,
+      { method: 'POST', body, signal }
+    ),
   importSkills: (scopeId: string, body: FormData) =>
     request<{ items: SkillVersion[] }>(
       `api/v1/skills/import?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST', body }
     ),
-  copySkill: (versionId: string, scopeId: string, identifier: string) =>
+  copySkill: (versionId: string, scopeId: string, name: string) =>
     request<SkillVersion>(
       `api/v1/skill-versions/${versionId}/copy`,
-      json({ scope_id: scopeId, identifier })
+      json({ scope_id: scopeId, name })
     ),
   deleteSkill: (skillId: string) =>
     request<void>(`api/v1/skills/${skillId}`, { method: 'DELETE' }),
   updateSkill: (
     skillId: string,
     body: {
-      identifier?: string;
-      tags?: string[];
       status?: string;
     }
   ) =>
@@ -1991,22 +2013,28 @@ export const api = {
       `api/v1/notification-channels/${encodeURIComponent(id)}/test?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST' }
     ),
-	inspectionNotificationRules: (scopeId: string) =>
-		request<InspectionNotificationRule[]>(
-			`api/v1/inspection-notification-rules?scope_id=${encodeURIComponent(scopeId)}`
-		),
-	createInspectionNotificationRule: (body: Record<string, unknown>) =>
-		request<InspectionNotificationRule>('api/v1/inspection-notification-rules', json(body)),
-	updateInspectionNotificationRule: (id: string, body: Record<string, unknown>) =>
-		request<InspectionNotificationRule>(
-			`api/v1/inspection-notification-rules/${encodeURIComponent(id)}`,
-			{ ...json(body), method: 'PUT' }
-		),
-	deleteInspectionNotificationRule: (id: string, scopeId: string) =>
-		request<void>(
-			`api/v1/inspection-notification-rules/${encodeURIComponent(id)}?scope_id=${encodeURIComponent(scopeId)}`,
-			{ method: 'DELETE' }
-		),
+  inspectionNotificationRules: (scopeId: string) =>
+    request<InspectionNotificationRule[]>(
+      `api/v1/inspection-notification-rules?scope_id=${encodeURIComponent(scopeId)}`
+    ),
+  createInspectionNotificationRule: (body: Record<string, unknown>) =>
+    request<InspectionNotificationRule>(
+      'api/v1/inspection-notification-rules',
+      json(body)
+    ),
+  updateInspectionNotificationRule: (
+    id: string,
+    body: Record<string, unknown>
+  ) =>
+    request<InspectionNotificationRule>(
+      `api/v1/inspection-notification-rules/${encodeURIComponent(id)}`,
+      { ...json(body), method: 'PUT' }
+    ),
+  deleteInspectionNotificationRule: (id: string, scopeId: string) =>
+    request<void>(
+      `api/v1/inspection-notification-rules/${encodeURIComponent(id)}?scope_id=${encodeURIComponent(scopeId)}`,
+      { method: 'DELETE' }
+    ),
   createInspectionTask: (body: Record<string, unknown>) =>
     request<InspectionTask>('api/v1/inspection-tasks', json(body)),
   updateInspectionTask: (id: string, body: Record<string, unknown>) =>

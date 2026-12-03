@@ -11,10 +11,10 @@ func TestLoadOrdersEmbeddedMigrations(t *testing.T) {
 		t.Fatalf("load() error = %v", err)
 	}
 	if len(items) != 1 {
-		t.Fatalf("load() returned %d migrations, want one initial baseline", len(items))
+		t.Fatalf("load() returned %d migrations, want initial baseline only", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
-		t.Fatalf("loaded migration = %#v, want version 1 initial", items[0])
+		t.Fatalf("loaded migrations = %#v, want initial baseline", items)
 	}
 	for _, item := range items {
 		if item.sql == "" || item.checksum == "" {
@@ -28,6 +28,33 @@ func TestLoadOrdersEmbeddedMigrations(t *testing.T) {
 		if items[index-1].version >= items[index].version {
 			t.Fatalf("migrations are not ordered: %#v", items)
 		}
+	}
+}
+
+func TestInitialSkillCatalogUsesStandardSkillName(t *testing.T) {
+	items, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := items[0].sql
+	for _, expected := range []string{
+		"CREATE UNIQUE INDEX skills_name_unique",
+		"ON skills USING btree (lower(name))",
+	} {
+		if !strings.Contains(sql, expected) {
+			t.Errorf("initial skill catalog missing %q", expected)
+		}
+	}
+	start := strings.Index(sql, "CREATE TABLE skills (")
+	if start < 0 {
+		t.Fatal("skills table definition is missing")
+	}
+	end := strings.Index(sql[start:], "\n);\n\nCREATE TABLE teams")
+	if end < 0 {
+		t.Fatal("skills table definition is incomplete")
+	}
+	if strings.Contains(sql[start:start+end], "identifier") {
+		t.Error("skills table still defines obsolete identifier")
 	}
 }
 

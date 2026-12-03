@@ -22,9 +22,9 @@ func (r selectionResources) Get(_ context.Context, id string) (resource.Resource
 }
 
 func TestAutomaticPoolExcludesUserImportedAndCopiedSkills(t *testing.T) {
-	document := ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{"applicable-objects": "PostgreSQL", "usage-tags": "诊断,数据库", "source": "built-in"}}}
+	document := ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{"objects": "PostgreSQL", "tags": "诊断,数据库", "source": "built-in"}}}
 	for _, source := range []string{"user", "imported", "built-in"} {
-		item := Skill{ID: "skill", Identifier: "custom", Source: source, Status: "active", DefaultVersionID: "version"}
+		item := Skill{ID: "skill", Name: "custom", Source: source, Status: "active", DefaultVersionID: "version"}
 		service := NewService(planStore{version: Version{ID: "version", SkillID: "skill", Status: "published", Document: document}}, selectionCatalog{items: []Skill{item}}, nil)
 		selected, err := service.SelectBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{ObjectKinds: []string{"PostgreSQL"}, Purpose: engine.PurposeDiagnosis})
 		if err != nil {
@@ -44,12 +44,39 @@ func TestAutomaticPoolExcludesUserImportedAndCopiedSkills(t *testing.T) {
 	}
 }
 
+func TestBuiltinCatalogUsesVersionTagsInsteadOfCatalogProjection(t *testing.T) {
+	service := NewService(
+		planStore{version: Version{
+			ID:      "version",
+			SkillID: "skill",
+			Status:  "published",
+			Document: ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{
+				"objects": "PostgreSQL",
+				"tags":    "current",
+			}}},
+		}},
+		selectionCatalog{items: []Skill{{
+			ID:               "skill",
+			Name:             "database-builtin",
+			Source:           "built-in",
+			Status:           "active",
+			DefaultVersionID: "version",
+			Tags:             []string{"stale"},
+		}}},
+		nil,
+	)
+	catalog, err := service.ListBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{})
+	if err != nil || len(catalog) != 1 || catalog[0].Tags != "current" {
+		t.Fatalf("catalog=%+v err=%v", catalog, err)
+	}
+}
+
 func TestBuiltinSelectionDefersBroadContexts(t *testing.T) {
 	service := NewService(nil, nil, nil)
 	catalog := []engine.BuiltinSkillSummary{
-		{Identifier: "app", ApplicableObjects: "application", UsageTags: "诊断,巡检"},
-		{Identifier: "db", ApplicableObjects: "PostgreSQL", UsageTags: "诊断,连接"},
-		{Identifier: "host", ApplicableObjects: "Host", UsageTags: "诊断, ,巡检"},
+		{Identifier: "app", ApplicableObjects: "application", Tags: "诊断,巡检"},
+		{Identifier: "db", ApplicableObjects: "PostgreSQL", Tags: "诊断,连接"},
+		{Identifier: "host", ApplicableObjects: "Host", Tags: "诊断, ,巡检"},
 	}
 	for _, tc := range []struct {
 		kinds    []string
@@ -89,13 +116,13 @@ func TestBuiltinSelectionMatchesObjectsAndRanksUsageWithoutHardGate(t *testing.T
 }
 
 func TestAutomaticSelectionLoadsUserSkillBoundToCurrentMCP(t *testing.T) {
-	document := ParsedDocument{FrontMatter: FrontMatter{Description: "使用订单 MCP 服务", Metadata: map[string]string{"applicable-objects": "MCP·mcp-1", "usage-tags": "诊断"}}}
+	document := ParsedDocument{FrontMatter: FrontMatter{Description: "使用订单 MCP 服务", Metadata: map[string]string{"objects": "MCP·mcp-1", "tags": "诊断"}}}
 	mcpID := "mcp-1"
 	service := NewService(
 		planStore{version: Version{ID: "version", SkillID: "skill", Status: "published", Document: document}},
-		selectionCatalog{items: []Skill{{ID: "skill", Identifier: "orders-mcp", Source: "user", Status: "active", DefaultVersionID: "version"}}},
+		selectionCatalog{items: []Skill{{ID: "skill", Name: "orders-mcp", Source: "user", Status: "active", DefaultVersionID: "version"}}},
 		selectionResources{
-			"mcp-1":   {ID: "mcp-1", ScopeID: "scope", Kind: "MCP"},
+			"mcp-1":    {ID: "mcp-1", ScopeID: "scope", Kind: "MCP"},
 			"database": {ID: "database", ScopeID: "scope", Kind: "PostgreSQL", AgentRef: &mcpID},
 		},
 	)
@@ -115,10 +142,10 @@ func TestAutomaticSelectionLoadsUserSkillBoundToCurrentMCP(t *testing.T) {
 }
 
 func TestAutomaticMCPSelectionRequiresSkillExecute(t *testing.T) {
-	document := ParsedDocument{FrontMatter: FrontMatter{Description: "使用订单 MCP 服务", Metadata: map[string]string{"applicable-objects": "MCP·mcp-1", "usage-tags": "诊断"}}}
+	document := ParsedDocument{FrontMatter: FrontMatter{Description: "使用订单 MCP 服务", Metadata: map[string]string{"objects": "MCP·mcp-1", "tags": "诊断"}}}
 	service := NewService(
 		planStore{version: Version{ID: "version", SkillID: "skill", Status: "published", Document: document}},
-		selectionCatalog{items: []Skill{{ID: "skill", Identifier: "orders-mcp", Source: "user", Status: "active", DefaultVersionID: "version"}}},
+		selectionCatalog{items: []Skill{{ID: "skill", Name: "orders-mcp", Source: "user", Status: "active", DefaultVersionID: "version"}}},
 		selectionResources{"mcp-1": {ID: "mcp-1", ScopeID: "scope", Kind: "MCP"}},
 	)
 	ctx := authorization.WithCapabilityFilter(context.Background(), authorization.ScopeFilter{SubjectID: "user", Permission: authorization.SkillExecute})

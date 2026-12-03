@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-const testSkillDocument = "---\nname: demo-skill\ndescription: Inspect application evidence.\nmetadata:\n  version: \"1.0\"\n  author: example\nallowed-tools: Read Bash(git:*)\nx-extension:\n  enabled: true\n---\n# Investigation\nRead [tool docs](references/tools.md).\n"
+const testSkillDocument = "---\nname: demo-skill\ndescription: Inspect application evidence.\nmetadata:\n  version: \"1.0.0\"\n  author: example\nallowed-tools: Read Bash(git:*)\nx-extension:\n  enabled: true\n---\n# Investigation\nRead [tool docs](references/tools.md).\n"
 
 func TestParseDocumentPreservesStandardMetadata(t *testing.T) {
 	parsed, err := ParseDocument([]byte(testSkillDocument))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.FrontMatter.Name != "demo-skill" || parsed.FrontMatter.Metadata["version"] != "1.0" || *parsed.FrontMatter.AllowedTools != "Read Bash(git:*)" {
+	if parsed.FrontMatter.Name != "demo-skill" || parsed.FrontMatter.Metadata["version"] != "1.0.0" || *parsed.FrontMatter.AllowedTools != "Read Bash(git:*)" {
 		t.Fatalf("unexpected metadata: %#v", parsed.FrontMatter)
 	}
 	if parsed.FrontMatter.Fields["x-extension"] == nil || !strings.Contains(parsed.Body, "# Investigation") {
@@ -42,6 +42,16 @@ func TestParseDocumentAllowsMinimalStandardWithoutSchemas(t *testing.T) {
 	}
 }
 
+func TestParseDocumentPreservesEmptyCompatibility(t *testing.T) {
+	parsed, err := ParseDocument([]byte("---\nname: a\ndescription: minimal\ncompatibility: ''\n---"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := parsed.FrontMatter.Fields["compatibility"]; !ok || parsed.FrontMatter.Compatibility != "" {
+		t.Fatalf("empty compatibility was not preserved: %#v", parsed.FrontMatter)
+	}
+}
+
 func TestParseDocumentRejectsInvalidBoundary(t *testing.T) {
 	for name, raw := range map[string]string{
 		"missing frontmatter":   "# SKILL",
@@ -58,7 +68,6 @@ func TestParseDocumentRejectsInvalidBoundary(t *testing.T) {
 		"alias":                 "---\nname: demo\ndescription: test\nx: &x [*x]\n---",
 		"metadata types":        "---\nname: demo\ndescription: test\nmetadata: {version: 1.0}\n---",
 		"tools array":           "---\nname: demo\ndescription: test\nallowed-tools: [Read]\n---",
-		"empty compatibility":   "---\nname: demo\ndescription: test\ncompatibility: ''\n---",
 		"too much nesting":      "---\nname: demo\ndescription: test\nx: " + strings.Repeat("[", 34) + "0" + strings.Repeat("]", 34) + "\n---",
 		"non finite number":     "---\nname: demo\ndescription: test\nx: .nan\n---",
 		"oversized frontmatter": "---\nname: demo\ndescription: test\nx: " + strings.Repeat("a", maxFrontMatterBytes) + "\n---",

@@ -31,6 +31,7 @@
   export let allValue = '__all__';
   export let multiple = false;
   export let taggedSelection = false;
+  export let compactTags = false;
   export let reorderableSelection = false;
   export let variant: 'standard' | 'underline' | 'pill' | 'soft' = 'standard';
   export let iconTone: 'default' | 'scope' | 'resource' = 'default';
@@ -44,6 +45,7 @@
   let open = false;
   let query = '';
   let root: HTMLDivElement;
+  let trigger: HTMLDivElement;
   let customValue = '';
   let menuStyle = '';
   let draggedValue = '';
@@ -127,7 +129,7 @@
   async function positionMenu() {
     await tick();
     if (!open || !root) return;
-    const rect = root.getBoundingClientRect();
+    const rect = (trigger ?? root).getBoundingClientRect();
     const padding = 8;
     const gap = 5;
     const availableHeight = Math.max(
@@ -135,7 +137,7 @@
       window.innerHeight - rect.bottom - gap - padding
     );
     const optionsHeight = Math.max(0, availableHeight - (searchable ? 48 : 0));
-    menuStyle = `top: ${Math.round(rect.bottom + gap)}px; left: ${Math.round(rect.left)}px; width: ${Math.round(rect.width)}px; max-height: ${Math.round(availableHeight)}px; --dropdown-select-options-height: ${Math.round(optionsHeight)}px;`;
+    menuStyle = `max-height: ${Math.round(availableHeight)}px; --dropdown-select-options-height: ${Math.round(optionsHeight)}px;`;
   }
 
   function handleViewportChange() {
@@ -251,10 +253,15 @@
   data-error={invalid && invalidMode === 'bubble' ? invalidMessage : undefined}
   bind:this={root}
 >
-  <div class="dropdown-select-trigger" class:editable={allowCustom}>
+  <div
+    class="dropdown-select-trigger"
+    class:editable={allowCustom}
+    bind:this={trigger}
+  >
     {#if multiple && taggedSelection}
       <div
         class="dropdown-select-tags"
+        class:compact-tags={compactTags}
         role="button"
         tabindex={disabled ? -1 : 0}
         aria-label={ariaLabel}
@@ -300,8 +307,8 @@
             aria-label={`${ariaLabel}（输入后按回车添加）`}
             on:input={handleCustomInput}
             on:keydown|stopPropagation={handleCustomKeydown}
-          />{:else if !selectedOptions.length}<span class="dropdown-select-value placeholder"
-            >{placeholder}</span
+          />{:else if !selectedOptions.length}<span
+            class="dropdown-select-value placeholder">{placeholder}</span
           >{/if}
       </div>
     {:else if allowCustom}
@@ -399,7 +406,8 @@
                   class="dropdown-select-icon-glyph"
                   style:filter={option.monochromeIcon
                     ? 'brightness(0) invert(1)'
-                    : undefined}><IconValue value={option.icon} size={14} /></span
+                    : undefined}
+                  ><IconValue value={option.icon} size={14} /></span
                 ></span
               >{/if}
             <span class="dropdown-select-option-copy"
@@ -499,6 +507,15 @@
     padding: 4px 7px;
     box-sizing: border-box;
     cursor: pointer;
+  }
+  .dropdown-select-tags.compact-tags {
+    flex-wrap: nowrap;
+    height: 34px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .dropdown-select-tags.compact-tags::-webkit-scrollbar {
+    display: none;
   }
   .dropdown-select-tag {
     position: relative;
@@ -604,8 +621,12 @@
     pointer-events: none;
   }
   .dropdown-select-menu {
-    position: fixed;
+    box-sizing: border-box;
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
     z-index: 1000;
+    width: 100%;
     padding: 5px;
     overflow: hidden;
     background: var(--theme-bg-raised);

@@ -563,8 +563,8 @@
     const skill = kind === 'skill' ? (item as SkillCatalogItem) : null;
     const expert = kind === 'expert' ? (item as ExpertCatalogItem) : null;
     const expertGroup = kind === 'expert-group' ? (item as ExpertGroupCatalogItem) : null;
-    const tokenValue = skill?.identifier ?? expert?.identifier ?? '';
-    const tokenName = skill?.name ?? expert?.name ?? '';
+    const tokenValue = skill?.name ?? expert?.identifier ?? '';
+    const tokenName = skill?.display ?? skill?.name ?? expert?.name ?? '';
     const groupTokenValue = expertGroup?.identifier ?? '';
     const groupTokenName = expertGroup?.name ?? '';
     const token = `${kind === 'skill' ? '/' : kind === 'expert-group' ? '#' : '@'}${kind === 'expert-group' ? groupTokenValue : tokenValue}(${kind === 'expert-group' ? groupTokenName : tokenName})`;
@@ -584,7 +584,7 @@
     const previousToken =
       kind === 'skill'
         ? previous
-          ? `/${(previous as SkillCatalogItem).identifier}(${(previous as SkillCatalogItem).name})`
+          ? `/${(previous as SkillCatalogItem).name}(${(previous as SkillCatalogItem).display ?? (previous as SkillCatalogItem).name})`
           : ''
         : kind === 'expert-group'
           ? previous
@@ -1002,8 +1002,8 @@
   }
   $: filteredComposerSkills = skills.filter((item) =>
     composerReferenceMatches(
-      item.identifier,
       item.name,
+      item.display ?? item.name,
       item.tags,
       diagnosisComposerMenuSearch
     )
@@ -1492,7 +1492,7 @@
                     role="option"
                     aria-selected={diagnosisComposerSkillID === item.id}
                     on:click={() => chooseComposerItem('skill', item)}
-                    ><strong>/{item.identifier}({item.name})</strong><span
+                    ><strong>/{item.name}({item.display ?? item.name})</strong><span
                       >{diagnosisComposerSkillID === item.id
                         ? '已选择'
                         : item.tags.join(' · ')}</span

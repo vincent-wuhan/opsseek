@@ -17,6 +17,15 @@ import (
 	"opsseek/backend/migrations"
 )
 
+func catalogSkill(items []Skill, id string) (Skill, bool) {
+	for _, item := range items {
+		if item.ID == id {
+			return item, true
+		}
+	}
+	return Skill{}, false
+}
+
 func TestSkillPackageLifecycle(t *testing.T) {
 	url := os.Getenv("OPSK_TEST_DATABASE_URL")
 	if url == "" {
@@ -62,7 +71,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		archiveEntry{"demo-skill/SKILL.md", testSkillDocument, 0},
 		archiveEntry{"demo-skill/assets/binary", "\x00\xff\r\n", 0},
 		archiveEntry{"demo-skill/scripts/check.sh", "exit 99", 0755}),
-		Selections: []ImportSelection{{Root: "demo-skill"}}}
+		Selections: []ImportSelection{{Root: "demo-skill", Tags: []string{"published"}}}}
 	if _, err = service.Preview(ctx, input); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +108,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if _, err = service.Import(ctx, "", input); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate: %v", err)
 	}
-	for _, selection := range []ImportSelection{{Root: "forged-root"}, {Root: "demo-skill", Identifier: "Invalid Identifier"}} {
+	for _, selection := range []ImportSelection{{Root: "forged-root"}, {Root: "demo-skill", SkillID: "not-a-skill"}} {
 		forged := input
 		forged.Selections = []ImportSelection{selection}
 		if _, err = service.Import(ctx, "", forged); err == nil {
@@ -115,6 +124,10 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	}
 	if _, err = service.Publish(ctx, v.SkillID, v.ID, "首次发布"); err != nil {
 		t.Fatal(err)
+	}
+	items, err = service.ListSkills(ctx, scope)
+	if err != nil || len(items) != 1 || len(items[0].Tags) != 1 || items[0].Tags[0] != "published" {
+		t.Fatalf("published catalog tags: %+v %v", items, err)
 	}
 	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
 		t.Fatal(err)
@@ -134,10 +147,19 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		}
 	}
 	copy, err := service.Copy(ctx, "", v.ID, scope, "demo-copy")
-	if err != nil || copy.SkillID == v.SkillID || copy.ContentSHA256 != v.ContentSHA256 {
+	if err != nil || copy.SkillID == v.SkillID || copy.ContentSHA256 == v.ContentSHA256 {
 		t.Fatalf("copy: %+v %v", copy, err)
 	}
+	items, err = service.ListSkills(ctx, scope)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("copy catalog: %+v %v", items, err)
+	}
+	copied, found := catalogSkill(items, copy.SkillID)
+	if !found || len(copied.Tags) != 1 || copied.Tags[0] != "published" {
+		t.Fatalf("copied draft tags: %+v", copied)
+	}
 	input.Selections[0].SkillID = v.SkillID
+	input.Selections[0].Tags = []string{"draft"}
 	updated, err := service.Import(ctx, "", input)
 	if err != nil || updated[0].Version != 2 {
 		t.Fatalf("update: %+v %v", updated, err)
@@ -145,6 +167,11 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	resolved, err = service.Resolve(ctx, scope, v.SkillID, "")
 	if err != nil || resolved.ID != v.ID {
 		t.Fatalf("draft replaced published default: %+v %v", resolved, err)
+	}
+	items, err = service.ListSkills(ctx, scope)
+	original, found := catalogSkill(items, v.SkillID)
+	if err != nil || len(items) != 2 || !found || len(original.Tags) != 1 || original.Tags[0] != "published" {
+		t.Fatalf("draft changed published catalog tags: %+v %v", items, err)
 	}
 	editedDocument := []byte(strings.Replace(testSkillDocument, "Inspect evidence.", "Inspect updated evidence.", 1))
 	edited, err := service.UpdateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: "补充调查边界", Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
@@ -158,29 +185,37 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if _, err = service.Publish(ctx, edited.SkillID, edited.ID, "发布修改后的调查边界"); err != nil {
 		t.Fatalf("publish edited draft: %v", err)
 	}
+	items, err = service.ListSkills(ctx, scope)
+	original, found = catalogSkill(items, v.SkillID)
+	if err != nil || len(items) != 2 || !found || len(original.Tags) != 1 || original.Tags[0] != "draft" {
+		t.Fatalf("published draft did not update catalog tags: %+v %v", items, err)
+	}
 	derived, err := service.CreateVersion(ctx, "", CreateVersionInput{
 		SkillID:         v.SkillID,
-		SourceVersionID: v.ID,
+		SourceVersionID: edited.ID,
 		ReleaseNote:     "补充调查边界",
 		Files:           []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}},
 	})
-	if err != nil || derived.SourceVersionID != v.ID || derived.ReleaseNote != "补充调查边界" {
+	if err != nil || derived.SourceVersionID != edited.ID || derived.ReleaseNote != "补充调查边界" {
 		t.Fatalf("derived version: %+v %v", derived, err)
+	}
+	if _, err = service.CreateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID, SourceVersionID: v.ID, Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}}); err == nil {
+		t.Fatal("accepted a new version based on an old published version")
 	}
 	if _, err = service.CreateVersion(ctx, "", CreateVersionInput{SkillID: copy.SkillID, SourceVersionID: v.ID, Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}}); err == nil {
 		t.Fatal("accepted a source version from another skill")
 	}
 
-	// The first candidate must roll back when a later identifier conflicts.
+	// The first candidate must roll back when a later name conflicts.
 	multi := ImportInput{ScopeID: scope, Filename: "multi.zip", Content: zipSkills(t,
-		archiveEntry{"one/demo-skill/SKILL.md", testSkillDocument, 0},
-		archiveEntry{"two/demo-other/SKILL.md", strings.ReplaceAll(testSkillDocument, "demo-skill", "demo-other"), 0}),
-		Selections: []ImportSelection{{Root: "one/demo-skill", Identifier: "rolled-back"}, {Root: "two/demo-other", Identifier: "demo-skill"}}}
+		archiveEntry{"one/rolled-back/SKILL.md", strings.ReplaceAll(testSkillDocument, "demo-skill", "rolled-back"), 0},
+		archiveEntry{"two/demo-skill/SKILL.md", testSkillDocument, 0}),
+		Selections: []ImportSelection{{Root: "one/rolled-back"}, {Root: "two/demo-skill"}}}
 	if _, err = service.Import(ctx, "", multi); !errors.Is(err, ErrConflict) {
 		t.Fatalf("atomic conflict: %v", err)
 	}
 	var count int
-	if err = pool.QueryRow(ctx, "SELECT count(*) FROM skills WHERE identifier='rolled-back'").Scan(&count); err != nil || count != 0 {
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM skills WHERE name='rolled-back'").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("partial import survived: %d %v", count, err)
 	}
 	denied := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{})
@@ -247,14 +282,14 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := NewStore(pool)
-	pkg := builtinTestPackage(t, "builtin-example", "first")
+	pkg := builtinTestPackage(t, "builtin-example-builtin", "first")
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 1 {
 		t.Fatalf("first install: %d %v", installed, err)
 	}
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 0 {
 		t.Fatalf("same install: %d %v", installed, err)
 	}
-	updated := builtinTestPackage(t, "builtin-example", "changed")
+	updated := builtinTestPackage(t, "builtin-example-builtin", "changed")
 	if installed, err := store.InstallBuiltins(ctx, []Package{updated}); err != nil || installed != 1 {
 		t.Fatalf("changed install: %d %v", installed, err)
 	}
@@ -263,7 +298,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	}
 	var source, currentHash string
 	var versions, published int
-	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.id=s.builtin_default_version_id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE identifier='builtin-example'`).Scan(&source, &currentHash, &versions, &published); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.id=s.builtin_default_version_id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE name='builtin-example-builtin'`).Scan(&source, &currentHash, &versions, &published); err != nil {
 		t.Fatal(err)
 	}
 	if source != "built-in" || currentHash != pkg.SHA256 || versions != 2 || published != 2 {
@@ -275,7 +310,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	}
 	service := NewService(store, NewCatalog(pool), nil)
 	var builtInID, builtInVersionID string
-	if err = pool.QueryRow(ctx, `SELECT s.id::text,v.id::text FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.identifier='builtin-example' ORDER BY v.version DESC LIMIT 1`).Scan(&builtInID, &builtInVersionID); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT s.id::text,v.id::text FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.name='builtin-example-builtin' ORDER BY v.version DESC LIMIT 1`).Scan(&builtInID, &builtInVersionID); err != nil {
 		t.Fatal(err)
 	}
 	if err = service.Delete(ctx, builtInID); !errors.Is(err, authorization.ErrForbidden) {
@@ -289,11 +324,11 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT source FROM skills WHERE id=$1::uuid`, copy.SkillID).Scan(&copySource); err != nil || copySource != "user" {
 		t.Fatalf("built-in copy: source=%q err=%v", copySource, err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO skills(id,scope_id,name,identifier,description,source,maintainer) VALUES(gen_random_uuid(),$1::uuid,'collision','builtin-collision','test','user','')`, scopeID); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO skills(id,scope_id,name,description,source,maintainer) VALUES(gen_random_uuid(),$1::uuid,'builtin-collision-builtin','test','user','')`, scopeID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.InstallBuiltins(ctx, []Package{builtinTestPackage(t, "builtin-collision", "body")}); err == nil || !strings.Contains(err.Error(), "conflicts") {
-		t.Fatalf("user identifier was overwritten: %v", err)
+	if _, err = store.InstallBuiltins(ctx, []Package{builtinTestPackage(t, "builtin-collision-builtin", "body")}); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("user skill name was overwritten: %v", err)
 	}
 }
 

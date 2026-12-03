@@ -5,13 +5,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"path"
-	"slices"
-	"strings"
-
+	"gopkg.in/yaml.v3"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/resource"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 )
 
 type ResourceReader interface {
@@ -60,12 +62,8 @@ func (s *Service) Import(ctx context.Context, actorID string, input ImportInput)
 		if p.HasErrors() {
 			return nil, invalid("selected skill has validation errors: " + selection.Root)
 		}
-		identifier := strings.TrimSpace(selection.Identifier)
-		if identifier == "" {
-			identifier = p.Document.FrontMatter.Name
-		}
-		if !skillNamePattern.MatchString(identifier) || len(identifier) > 64 {
-			return nil, invalid("skill identifier must use 1–64 lowercase letters, digits or single internal hyphens")
+		if err := validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
+			return nil, err
 		}
 		if selection.SkillID != "" {
 			item, err := s.mutableSkill(ctx, selection.SkillID)
@@ -80,10 +78,162 @@ func (s *Service) Import(ctx context.Context, actorID string, input ImportInput)
 			}
 			targets[item.ID] = true
 		}
-		selected = append(selected, packageImport{Package: p, SkillID: selection.SkillID, Identifier: identifier})
+		p, err = applyImportSelection(p, selection)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = packageSkillVersion(p); err != nil {
+			return nil, err
+		}
+		selected = append(selected, packageImport{Package: p, SkillID: selection.SkillID})
 	}
 	return s.store.Import(ctx, input.ScopeID, actorID, path.Base(input.Filename), selected)
 }
+
+func applyImportSelection(pkg Package, selection ImportSelection) (Package, error) {
+	files := make(map[string][]byte, len(pkg.Files))
+	for _, file := range pkg.Files {
+		files[file.Path] = file.Content
+	}
+	raw, ok := files["SKILL.md"]
+	if !ok {
+		return Package{}, invalid("selected skill does not contain SKILL.md")
+	}
+	document, err := ParseDocument(raw)
+	if err != nil {
+		return Package{}, err
+	}
+	fields := document.FrontMatter.Fields
+	metadata := map[string]any{}
+	if existing, ok := fields["metadata"].(map[string]any); ok {
+		for key, value := range existing {
+			metadata[key] = value
+		}
+	}
+	if selection.ApplicableObjects != nil {
+		metadata["objects"] = strings.Join(normalizeSkillValues(selection.ApplicableObjects), ", ")
+	}
+	if selection.Tags != nil {
+		metadata["tags"] = strings.Join(normalizeSkillValues(selection.Tags), ", ")
+	}
+	if selection.DisplayName != nil {
+		if displayName := strings.TrimSpace(*selection.DisplayName); displayName != "" {
+			metadata["display"] = displayName
+		} else {
+			delete(metadata, "display")
+		}
+	}
+	if selection.Description != nil {
+		fields["description"] = strings.TrimSpace(*selection.Description)
+	}
+	if selection.Compatibility != nil {
+		fields["compatibility"] = strings.TrimSpace(*selection.Compatibility)
+	} else if _, exists := fields["compatibility"]; !exists {
+		fields["compatibility"] = ""
+	}
+	if selection.License != nil {
+		fields["license"] = strings.TrimSpace(*selection.License)
+	} else if _, exists := fields["license"]; !exists {
+		fields["license"] = "MIT"
+	}
+	if selection.AllowedTools != nil {
+		fields["allowed-tools"] = strings.TrimSpace(*selection.AllowedTools)
+	} else if _, exists := fields["allowed-tools"]; !exists {
+		fields["allowed-tools"] = ""
+	}
+	if selection.Version != nil {
+		metadata["version"] = strings.TrimSpace(*selection.Version)
+	}
+	if len(metadata) > 0 {
+		fields["metadata"] = metadata
+	} else {
+		delete(fields, "metadata")
+	}
+	encoded, err := yaml.Marshal(fields)
+	if err != nil {
+		return Package{}, invalid("unable to encode SKILL.md fields")
+	}
+	updated := []byte("---\n" + string(encoded) + "---\n" + document.Body)
+	files["SKILL.md"] = updated
+	rooted := make(map[string][]byte, len(files))
+	for name, content := range files {
+		rooted[path.Join(pkg.Root, name)] = content
+	}
+	packages, err := packagesFromFiles(rooted)
+	if err != nil {
+		return Package{}, err
+	}
+	if len(packages) != 1 {
+		return Package{}, invalid("selected skill package is invalid")
+	}
+	return packages[0], nil
+}
+
+func skillMetadataValues(value string) []string {
+	return strings.FieldsFunc(value, func(r rune) bool {
+		return r == ',' || r == '，' || r == ';' || r == '；'
+	})
+}
+
+func normalizeSkillValues(values []string) []string {
+	result := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value != "" && !seen[value] {
+			seen[value] = true
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+var skillVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+type skillVersion [3]uint64
+
+func parseSkillVersion(value string) (skillVersion, error) {
+	value = strings.TrimSpace(value)
+	match := skillVersionPattern.FindStringSubmatch(value)
+	if match == nil {
+		return skillVersion{}, invalid("metadata.version must use MAJOR.MINOR.PATCH, for example 1.2.3")
+	}
+	var version skillVersion
+	for index := range version {
+		part, err := strconv.ParseUint(match[index+1], 10, 64)
+		if err != nil {
+			return skillVersion{}, invalid("metadata.version contains an unsupported number")
+		}
+		version[index] = part
+	}
+	return version, nil
+}
+
+func packageSkillVersion(p Package) (skillVersion, error) {
+	return parseSkillVersion(p.Document.FrontMatter.Metadata["version"])
+}
+
+func requiredSkillVersion(document ParsedDocument) (skillVersion, error) {
+	return parseSkillVersion(document.FrontMatter.Metadata["version"])
+}
+
+func (v skillVersion) greaterThan(other skillVersion) bool {
+	for index := range v {
+		if v[index] != other[index] {
+			return v[index] > other[index]
+		}
+	}
+	return false
+}
+
+func publishedSkillVersion(version Version) (skillVersion, error) {
+	value := strings.TrimSpace(version.Document.FrontMatter.Metadata["version"])
+	if value == "" {
+		return skillVersion{0, 0, uint64(version.Version)}, nil
+	}
+	return parseSkillVersion(value)
+}
+
 func (s *Service) CreateVersion(ctx context.Context, actorID string, input CreateVersionInput) (Version, error) {
 	item, err := s.mutableSkill(ctx, input.SkillID)
 	if err != nil {
@@ -91,6 +241,15 @@ func (s *Service) CreateVersion(ctx context.Context, actorID string, input Creat
 	}
 	p, err := packageFromInput(input.Files)
 	if err != nil {
+		return Version{}, err
+	}
+	if p.Document.FrontMatter.Name != item.Name {
+		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
+	}
+	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
+		return Version{}, err
+	}
+	if _, err = packageSkillVersion(p); err != nil {
 		return Version{}, err
 	}
 	input.SourceVersionID = strings.TrimSpace(input.SourceVersionID)
@@ -121,6 +280,15 @@ func (s *Service) UpdateVersion(ctx context.Context, actorID string, input Creat
 	if err != nil {
 		return Version{}, err
 	}
+	if p.Document.FrontMatter.Name != item.Name {
+		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
+	}
+	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
+		return Version{}, err
+	}
+	if _, err = packageSkillVersion(p); err != nil {
+		return Version{}, err
+	}
 	input.SourceVersionID = strings.TrimSpace(input.SourceVersionID)
 	if input.SourceVersionID == strings.TrimSpace(input.VersionID) {
 		return Version{}, invalid("a draft version cannot reference itself")
@@ -132,15 +300,13 @@ func (s *Service) UpdateVersion(ctx context.Context, actorID string, input Creat
 	if current.SkillID != item.ID {
 		return Version{}, ErrNotFound
 	}
-	if input.SourceVersionID != "" && input.SourceVersionID != current.SourceVersionID {
-		base, err := s.GetVersion(ctx, input.SourceVersionID)
-		if err != nil {
-			return Version{}, err
-		}
-		if base.SkillID != item.ID {
-			return Version{}, invalid("source version must belong to the skill")
-		}
+	if current.Status != "draft" {
+		return Version{}, invalid("only draft skill versions may be edited")
 	}
+	if input.SourceVersionID != "" && input.SourceVersionID != current.SourceVersionID {
+		return Version{}, invalid("draft skill version source cannot change")
+	}
+	input.SourceVersionID = current.SourceVersionID
 	return s.store.UpdateVersion(ctx, item.ID, strings.TrimSpace(input.VersionID), input.SourceVersionID, strings.TrimSpace(input.ReleaseNote), p)
 }
 func packageFromInput(input []FileInput) (Package, error) {
@@ -170,6 +336,37 @@ func packageFromInput(input []FileInput) (Package, error) {
 			if _, exists := files[parent]; exists {
 				return Package{}, invalid("skill file is also a parent directory")
 			}
+		}
+	}
+	document, err := ParseDocument(files["SKILL.md"])
+	if err != nil {
+		return Package{}, err
+	}
+	fields := document.FrontMatter.Fields
+	changed := false
+	if _, exists := fields["license"]; !exists {
+		fields["license"] = "MIT"
+		changed = true
+	}
+	if _, exists := fields["allowed-tools"]; !exists {
+		fields["allowed-tools"] = ""
+		changed = true
+	}
+	if changed {
+		encoded, err := yaml.Marshal(fields)
+		if err != nil {
+			return Package{}, invalid("unable to encode SKILL.md fields")
+		}
+		files["SKILL.md"] = []byte("---\n" + string(encoded) + "---\n" + document.Body)
+		total = 0
+		for _, content := range files {
+			if len(content) > MaxPackageFileBytes {
+				return Package{}, invalid("skill package exceeds file or total size limit")
+			}
+			total += len(content)
+		}
+		if total > MaxExpandedBytes {
+			return Package{}, invalid("skill package exceeds file or total size limit")
 		}
 	}
 	packages, err := packagesFromFiles(files)
@@ -233,12 +430,12 @@ func (s *Service) Export(ctx context.Context, versionID string) (string, []byte,
 	}
 	return v.Document.FrontMatter.Name + ".zip", buf.Bytes(), nil
 }
-func (s *Service) Copy(ctx context.Context, actorID, versionID, scopeID, identifier string) (Version, error) {
+func (s *Service) Copy(ctx context.Context, actorID, versionID, scopeID, name string) (Version, error) {
 	if scopeID == "" || !allowsScope(ctx, scopeID) {
 		return Version{}, authorization.ErrForbidden
 	}
-	if !skillNamePattern.MatchString(identifier) || len(identifier) > 64 {
-		return Version{}, invalid("invalid destination identifier")
+	if err := validateUserSkillName(name); err != nil {
+		return Version{}, err
 	}
 	v, err := s.GetVersion(ctx, versionID)
 	if err != nil {
@@ -256,7 +453,14 @@ func (s *Service) Copy(ctx context.Context, actorID, versionID, scopeID, identif
 	if err != nil {
 		return Version{}, err
 	}
-	versions, err := s.store.Import(ctx, scopeID, actorID, "copy:"+v.ID, []packageImport{{Package: p, Identifier: identifier, Source: "user", SourceVersionID: v.ID}})
+	p, err = renamePackage(p, name)
+	if err != nil {
+		return Version{}, err
+	}
+	if _, err = packageSkillVersion(p); err != nil {
+		return Version{}, err
+	}
+	versions, err := s.store.Import(ctx, scopeID, actorID, "copy:"+v.ID, []packageImport{{Package: p, Source: "user", SourceVersionID: v.ID}})
 	if err != nil {
 		return Version{}, err
 	}
@@ -272,6 +476,26 @@ func (s *Service) Publish(ctx context.Context, id, versionID, releaseNote string
 	}
 	if version.SkillID != id || version.Status != "draft" {
 		return Version{}, invalid("only draft skill versions may be published")
+	}
+	candidate, err := requiredSkillVersion(version.Document)
+	if err != nil {
+		return Version{}, err
+	}
+	versions, err := s.store.ListVersions(ctx, id)
+	if err != nil {
+		return Version{}, err
+	}
+	for _, previous := range versions {
+		if previous.ID == version.ID || previous.Status != "published" {
+			continue
+		}
+		published, err := publishedSkillVersion(previous)
+		if err != nil {
+			return Version{}, err
+		}
+		if candidate != published && !candidate.greaterThan(published) {
+			return Version{}, invalid("metadata.version must be greater than every published skill version")
+		}
 	}
 	return s.store.PublishVersion(ctx, id, versionID, strings.TrimSpace(releaseNote))
 }
@@ -292,32 +516,6 @@ func (s *Service) Update(ctx context.Context, id string, patch SkillPatch) (Skil
 	if err != nil {
 		return Skill{}, err
 	}
-	if patch.Identifier != nil {
-		identifier := strings.TrimSpace(*patch.Identifier)
-		if !skillNamePattern.MatchString(identifier) || len(identifier) > 64 {
-			return Skill{}, invalid("skill identifier must use 1–64 lowercase letters, digits or single internal hyphens")
-		}
-		patch.Identifier = &identifier
-	}
-	if patch.Tags != nil {
-		tags := make([]string, 0, len(*patch.Tags))
-		seen := make(map[string]struct{}, len(*patch.Tags))
-		for _, raw := range *patch.Tags {
-			tag := strings.TrimSpace(raw)
-			if tag == "" {
-				continue
-			}
-			if len(tag) > 100 {
-				return Skill{}, invalid("skill tag is too long")
-			}
-			if _, exists := seen[tag]; exists {
-				continue
-			}
-			seen[tag] = struct{}{}
-			tags = append(tags, tag)
-		}
-		patch.Tags = &tags
-	}
 	if patch.Status != nil {
 		status := strings.TrimSpace(*patch.Status)
 		if status != "active" && status != "disabled" {
@@ -325,10 +523,42 @@ func (s *Service) Update(ctx context.Context, id string, patch SkillPatch) (Skil
 		}
 		patch.Status = &status
 	}
-	if patch.Identifier == nil && patch.Tags == nil && patch.Status == nil {
+	if patch.Status == nil {
 		return item, nil
 	}
 	return s.store.UpdateSkill(ctx, item.ID, patch)
+}
+
+func validateUserSkillName(name string) error {
+	name = strings.TrimSpace(name)
+	if !skillNamePattern.MatchString(name) || len(name) > 64 {
+		return invalid("skill name must use 1–64 lowercase letters, digits or single internal hyphens")
+	}
+	if strings.HasSuffix(name, "-builtin") {
+		return invalid("only built-in skills may use the -builtin suffix")
+	}
+	return nil
+}
+
+func renamePackage(pkg Package, name string) (Package, error) {
+	files := make([]FileInput, 0, len(pkg.Files))
+	for _, file := range pkg.Files {
+		content := file.Content
+		if file.Path == "SKILL.md" {
+			document, err := ParseDocument(content)
+			if err != nil {
+				return Package{}, err
+			}
+			document.FrontMatter.Fields["name"] = name
+			encoded, err := yaml.Marshal(document.FrontMatter.Fields)
+			if err != nil {
+				return Package{}, invalid("unable to encode SKILL.md fields")
+			}
+			content = []byte("---\n" + string(encoded) + "---\n" + document.Body)
+		}
+		files = append(files, FileInput{Path: file.Path, Content: content})
+	}
+	return packageFromInput(files)
 }
 func (s *Service) SetDefault(ctx context.Context, actorID, scopeID, id, versionID string) (Default, error) {
 	if scopeID == "" || !allowsScope(ctx, scopeID) {
@@ -423,18 +653,17 @@ func executionPlan(v Version) engine.ExecutionPlan {
 	return engine.ExecutionPlan{SourceSkillID: v.SkillID, SourceVersionID: v.ID, ContentSHA256: v.ContentSHA256, Name: fm.Name, Description: fm.Description, Instruction: v.Document.Body, ToolHints: tools}
 }
 
-// ResolveBuiltinPlan resolves only a trusted, visible platform skill. The
-// identifier is selected by server-side diagnosis routing, never SKILL.md data.
-func (s *Service) ResolveBuiltinPlan(ctx context.Context, scopeID, identifier string) (engine.ExecutionPlan, error) {
-	scopeID, identifier = strings.TrimSpace(scopeID), strings.TrimSpace(identifier)
-	if scopeID == "" || identifier == "" || !allowsScope(ctx, scopeID) {
+// ResolveBuiltinPlan resolves only a trusted, visible platform skill by name.
+func (s *Service) ResolveBuiltinPlan(ctx context.Context, scopeID, name string) (engine.ExecutionPlan, error) {
+	scopeID, name = strings.TrimSpace(scopeID), strings.TrimSpace(name)
+	if scopeID == "" || name == "" || !allowsScope(ctx, scopeID) {
 		return engine.ExecutionPlan{}, authorization.ErrForbidden
 	}
 	finder, ok := s.store.(builtinSkillFinder)
 	if !ok {
 		return engine.ExecutionPlan{}, fmt.Errorf("built-in skill lookup is unavailable")
 	}
-	item, err := finder.FindBuiltin(ctx, scopeID, identifier)
+	item, err := finder.FindBuiltin(ctx, scopeID, name)
 	if err != nil {
 		return engine.ExecutionPlan{}, err
 	}
@@ -451,16 +680,16 @@ func (s *Service) ResolveBuiltinPlan(ctx context.Context, scopeID, identifier st
 	return executionPlan(v), nil
 }
 
-func (s *Service) ResolveBuiltinPlanVersion(ctx context.Context, scopeID, identifier, versionID string) (engine.ExecutionPlan, error) {
-	scopeID, identifier, versionID = strings.TrimSpace(scopeID), strings.TrimSpace(identifier), strings.TrimSpace(versionID)
-	if scopeID == "" || identifier == "" || versionID == "" || !allowsScope(ctx, scopeID) {
+func (s *Service) ResolveBuiltinPlanVersion(ctx context.Context, scopeID, name, versionID string) (engine.ExecutionPlan, error) {
+	scopeID, name, versionID = strings.TrimSpace(scopeID), strings.TrimSpace(name), strings.TrimSpace(versionID)
+	if scopeID == "" || name == "" || versionID == "" || !allowsScope(ctx, scopeID) {
 		return engine.ExecutionPlan{}, authorization.ErrForbidden
 	}
 	finder, ok := s.store.(builtinSkillFinder)
 	if !ok {
 		return engine.ExecutionPlan{}, fmt.Errorf("built-in skill lookup is unavailable")
 	}
-	item, err := finder.FindBuiltin(ctx, scopeID, identifier)
+	item, err := finder.FindBuiltin(ctx, scopeID, name)
 	if err != nil {
 		return engine.ExecutionPlan{}, err
 	}

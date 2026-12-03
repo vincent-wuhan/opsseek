@@ -82,6 +82,7 @@ func TestParsePackagesPortableArchivesAndOriginalBytes(t *testing.T) {
 		{"repository/skills/demo-skill/SKILL.md", testSkillDocument, 0},
 		{"repository/skills/demo-skill/references/tools.md", "# Actual tools\r\n", 0},
 		{"repository/skills/demo-skill/assets/binary.dat", "\x00\xff", 0},
+		{"repository/skills/demo-skill/examples/incident.md", "# Example\n", 0},
 		{"repository/skills/demo-skill/scripts/check.sh", "exit 99", 0755},
 		{"repository/README.md", "not imported", 0},
 	}
@@ -101,7 +102,7 @@ func TestParsePackagesPortableArchivesAndOriginalBytes(t *testing.T) {
 				t.Fatalf("unexpected packages: %#v", packages)
 			}
 			item := packages[0]
-			if len(item.Files) != 4 || hasIssue(item, "missing_reference") || !hasIssue(item, "script_not_executable") {
+			if len(item.Files) != 5 || hasIssue(item, "missing_reference") || !hasIssue(item, "script_not_executable") {
 				t.Fatalf("incomplete package: %#v", item)
 			}
 			if item.Files[0].Path != "SKILL.md" || !bytes.Equal(item.Files[0].Content, []byte(testSkillDocument)) {

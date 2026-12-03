@@ -7,27 +7,27 @@ import (
 const Kind = "Skill"
 
 type Skill struct {
-	ReferenceCount   int       `json:"reference_count"`
-	ID               string    `json:"id"`
-	ScopeID          string    `json:"scope_id"`
-	Name             string    `json:"name"`
-	Identifier       string    `json:"identifier"`
-	Description      string    `json:"description"`
-	Source           string    `json:"source"`
-	DefaultVersionID string    `json:"default_version_id"`
-	Tags             []string  `json:"tags"`
-	Maintainer       string    `json:"maintainer"`
-	Status           string    `json:"status"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ReferenceCount    int       `json:"reference_count"`
+	ID                string    `json:"id"`
+	ScopeID           string    `json:"scope_id"`
+	DisplayName       string    `json:"display"`
+	Name              string    `json:"name"`
+	Description       string    `json:"description"`
+	ApplicableObjects string    `json:"objects"`
+	SkillVersion      string    `json:"version"`
+	Source            string    `json:"source"`
+	DefaultVersionID  string    `json:"default_version_id"`
+	Tags              []string  `json:"tags"`
+	Maintainer        string    `json:"maintainer"`
+	Status            string    `json:"status"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // SkillPatch changes management metadata only. Portable skill content remains
 // inside the versioned SKILL.md package.
 type SkillPatch struct {
-	Identifier *string
-	Tags       *[]string
-	Status     *string
+	Status *string
 }
 
 // FrontMatter contains portable Agent Skills fields, never Scope or grants.
@@ -80,9 +80,16 @@ type FileInput struct {
 }
 
 type ImportSelection struct {
-	Root       string `json:"root"`
-	SkillID    string `json:"skill_id,omitempty"`
-	Identifier string `json:"identifier,omitempty"`
+	Root              string   `json:"root"`
+	SkillID           string   `json:"skill_id,omitempty"`
+	DisplayName       *string  `json:"display,omitempty"`
+	Description       *string  `json:"description,omitempty"`
+	License           *string  `json:"license,omitempty"`
+	Compatibility     *string  `json:"compatibility,omitempty"`
+	AllowedTools      *string  `json:"allowed_tools,omitempty"`
+	Version           *string  `json:"version,omitempty"`
+	ApplicableObjects []string `json:"objects,omitempty"`
+	Tags              []string `json:"tags,omitempty"`
 }
 
 type ImportInput struct {
@@ -95,7 +102,6 @@ type ImportInput struct {
 type packageImport struct {
 	Package         Package
 	SkillID         string
-	Identifier      string
 	Source          string
 	SourceVersionID string
 	ReleaseNote     string

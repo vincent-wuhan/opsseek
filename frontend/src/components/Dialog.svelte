@@ -16,10 +16,12 @@
   export let resizable = true;
   export let overflowMode: 'clip' | 'scroll' | 'expand' = 'scroll';
   export let autoHeight = false;
+  export let fullscreen = false;
   export let initialTopRatio = 0.15;
   export let onBackdrop: () => void = () => {};
 
   let dialogElement: HTMLDialogElement;
+  let fullscreenFrame: number | undefined;
   let targetMaskStyle = '';
   let positionInitialized = false;
   let userResized = false;
@@ -92,9 +94,29 @@
     dialogElement.style.transform = 'none';
   }
 
+  function setFullscreenGeometry() {
+    const margin = 12;
+    dialogElement.style.margin = '0';
+    dialogElement.style.right = 'auto';
+    dialogElement.style.bottom = 'auto';
+    dialogElement.style.left = `${margin}px`;
+    dialogElement.style.top = `${margin}px`;
+    dialogElement.style.width = `${Math.max(minWidth, window.innerWidth - margin * 2)}px`;
+    dialogElement.style.height = `${Math.max(minHeight, window.innerHeight - margin * 2)}px`;
+    dialogElement.style.maxWidth = 'none';
+    dialogElement.style.maxHeight = 'none';
+    dialogElement.style.transform = 'none';
+  }
+
   function positionDialog(preservePosition = false) {
     preservePosition = preservePosition && positionInitialized;
     updateTargetMask();
+    if (fullscreen) {
+      setFullscreenGeometry();
+      return;
+    }
+    dialogElement.style.maxWidth = '';
+    dialogElement.style.maxHeight = '';
     const target = positionTarget
       ? document.querySelector<HTMLElement>(positionTarget)
       : null;
@@ -165,6 +187,7 @@
   }
 
   function handlePointerDown(event: PointerEvent) {
+    if (fullscreen) return;
     const target = event.target as HTMLElement | null;
     if (!target || target.closest('.dialog-resize-handle')) return;
     const header = target.closest('.modal-dialog-header');
@@ -268,6 +291,8 @@
     window.addEventListener('scroll', updateTargetMask, true);
     return () => {
       cancelAnimationFrame(frame);
+      if (fullscreenFrame !== undefined)
+        cancelAnimationFrame(fullscreenFrame);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', handleWindowResize);
       window.removeEventListener('scroll', updateTargetMask, true);
@@ -277,6 +302,15 @@
       if (dialogElement.open) dialogElement.close();
     };
   });
+
+  $: if (dialogElement) {
+    fullscreen;
+    if (fullscreenFrame !== undefined) cancelAnimationFrame(fullscreenFrame);
+    fullscreenFrame = requestAnimationFrame(() => {
+      fullscreenFrame = undefined;
+      if (dialogElement) positionDialog();
+    });
+  }
 </script>
 
 <div

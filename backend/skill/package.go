@@ -273,7 +273,7 @@ func underRoot(name, root string) bool {
 	return root == "." || name == root || strings.HasPrefix(name, root+"/")
 }
 
-var localReferencePattern = regexp.MustCompile("\\]\\(([^\\s)]+)\\)|`((?:references|assets|scripts)/[^`]+)`")
+var localReferencePattern = regexp.MustCompile("\\]\\(([^\\s)]+)\\)|`((?:references|assets|examples|scripts)/[^`]+)`")
 
 func packageReferenceIssues(item Package) []PackageIssue {
 	issues := make([]PackageIssue, 0)

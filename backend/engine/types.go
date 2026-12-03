@@ -131,7 +131,7 @@ type BuiltinSkillSummary struct {
 	VersionID         string `json:"version_id"`
 	Description       string `json:"description"`
 	ApplicableObjects string `json:"applicable_objects"`
-	UsageTags         string `json:"usage_tags"`
+	Tags              string `json:"tags"`
 }
 
 // The catalog advertises visible built-ins plus user skills that are explicitly

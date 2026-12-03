@@ -97,6 +97,35 @@ func (h aiHandler) previewSkillImport(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
+
+type extractedSkillPackage struct {
+	Root  string            `json:"root"`
+	Files []skill.FileInput `json:"files"`
+}
+
+func (h aiHandler) extractSkillImport(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizeSkillUpload(w, r) {
+		return
+	}
+	input, ok := readSkillUpload(w, r)
+	if !ok {
+		return
+	}
+	packages, err := h.skills.Preview(r.Context(), input)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	if len(packages) != 1 || packages[0].HasErrors() {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "请导入一个格式有效的单技能包")
+		return
+	}
+	item := extractedSkillPackage{Root: packages[0].Root, Files: make([]skill.FileInput, 0, len(packages[0].Files))}
+	for _, file := range packages[0].Files {
+		item.Files = append(item.Files, skill.FileInput{Path: file.Path, Content: file.Content})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": item})
+}
 func (h aiHandler) importSkills(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeSkillUpload(w, r) {
 		return
@@ -146,8 +175,8 @@ func (h aiHandler) exportSkill(w http.ResponseWriter, r *http.Request) {
 }
 func (h aiHandler) copySkill(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ScopeID    string `json:"scope_id"`
-		Identifier string `json:"identifier"`
+		ScopeID string `json:"scope_id"`
+		Name    string `json:"name"`
 	}
 	if !decodeRequest(w, r, &body) {
 		return
@@ -163,7 +192,7 @@ func (h aiHandler) copySkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Copy also needs read access to the source; keep the read filter in context.
-	v, err := h.skills.Copy(r.Context(), currentUser(r).ID, chi.URLParam(r, "versionID"), body.ScopeID, body.Identifier)
+	v, err := h.skills.Copy(r.Context(), currentUser(r).ID, chi.URLParam(r, "versionID"), body.ScopeID, body.Name)
 	if err != nil {
 		writeAIError(w, r, err)
 		return

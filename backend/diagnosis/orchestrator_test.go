@@ -335,7 +335,7 @@ func TestOrchestratorDoesNotReuseOldVersionForNewUserSkill(t *testing.T) {
 func TestOrchestratorDoesNotPinAutomaticSkillToUserMessage(t *testing.T) {
 	store := newRecordingStore()
 	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
-		if err := request.EventSink(engine.Event{Type: "execution.skill.activated", Payload: map[string]any{"source": "context", "skill_id": "application-operations", "skill_version_id": "version-context"}}); err != nil {
+		if err := request.EventSink(engine.Event{Type: "execution.skill.activated", Payload: map[string]any{"source": "context", "skill_id": "application-builtin", "skill_version_id": "version-context"}}); err != nil {
 			return engine.Result{}, err
 		}
 		return engine.Result{Output: "已完成。"}, nil

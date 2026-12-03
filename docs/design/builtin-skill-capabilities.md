@@ -8,38 +8,38 @@
 
 | 资源类型 | 技能标识 | Direct / 原生能力 | Agent / 动态能力 | 工具与结果的实现来源 |
 |---|---|---|---|---|
-| Host | host-operations | Linux 本地/SSH，主机、进程、监听、文件日志 | MCP Host 固定允许列表（含进程监听） | `backend/connector/host_tools.go`、`backend/mcp/engine_tools.go`、`backend/tool/host/` |
-| Docker | docker-operations | dockerd API；containerd gRPC 有限适配 | MCP Docker 固定允许列表（含容器监听）；仍受 daemon 能力限制 | `backend/connector/docker_tools.go`、`backend/mcp/engine_tools.go`、`backend/tool/docker/` |
-| Kubernetes | kubernetes-operations | API、工作负载、Pod、事件、日志与 Metrics API | MCP Kubernetes 固定允许列表 | `backend/connector/kubernetes_tools.go`、`backend/tool/kubernetes/` |
-| PostgreSQL | postgresql-operations | 固定诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/postgresql_tools.go`、`backend/tool/postgresql/` |
-| MySQL | mysql-operations | 固定诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/mysql_tools.go`、`backend/tool/mysql/` |
-| Oracle | oracle-operations | 固定诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/oracle_tools.go`、`backend/tool/oracle/` |
-| OceanBase | oceanbase-operations | MySQL/Oracle 租户模式诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/oceanbase_tools.go`、`backend/tool/oceanbase/` |
-| MongoDB | mongodb-operations | 统计、集合、索引、有限字段采样与受限集合查询 | 发现服务须提供 MongoDB 同名工具；仓库尚无独立 MongoDB MCP 启动程序 | `backend/connector/mongodb_tools.go`、`backend/tool/mongodb/` |
-| Redis | redis-operations | INFO、慢日志与白名单只读命令 | MCP 同名工具目录 | `backend/connector/redis_tools.go`、`backend/tool/redis/` |
-| TongRDS | tongrds-operations | Redis 兼容协议的健康、内存、客户端、复制、慢日志、键空间与白名单只读命令 | Direct 与同名 MCP 工具目录 | `backend/connector/tongrds_tools.go`、`backend/tool/tongrds/` |
-| Nacos | nacos-operations | 服务、实例、配置元数据及内容 | MCP 同名工具目录 | `backend/connector/nacos_tools.go`、`backend/tool/nacos/` |
-| Kafka | kafka-operations | 元数据、分区、消费组、积压 | MCP 同名工具目录 | `backend/connector/kafka_tools.go`、`backend/tool/kafka/` |
-| RabbitMQ | rabbitmq-operations | Management API 有界查询 | MCP 同名工具目录 | `backend/connector/rabbitmq_tools.go`、`backend/tool/rabbitmq/` |
-| NATS | nats-operations | Core NATS 连通性、服务器信息、可选连接摘要与 JetStream Stream/Consumer | MCP 同名工具目录 | `backend/connector/nats_tools.go`、`backend/tool/nats/` |
-| Elasticsearch | elasticsearch-operations | 集群、节点、索引、分片、mapping 与受限 Query DSL 检索 | MCP 同名工具目录 | `backend/connector/elasticsearch_tools.go`、`backend/tool/elasticsearch/` |
-| MinIO | minio-operations | S3 桶、对象元数据、版本和生命周期 | MCP 同名工具目录 | `backend/connector/minio_tools.go`、`backend/tool/minio/` |
-| Repository | repository-operations | Git/Bundle 只读固定版本快照 | MCP Repository 目录，接口版本以发现结果为准 | `backend/connector/repository_tools.go`、`backend/tool/repository/` |
-| Prometheus | prometheus-operations | `connector.query_metrics`、`connector.get_alerts` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/prometheus.go` |
-| Loki | loki-operations | `connector.query_logs` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/loki.go` |
-| MCP | mcp-operations | 不适用 | 运行时发现并授权的工具，无固定静态清单 | `backend/mcp/engine_tools.go`、`backend/mcp/resource_service.go` |
-| Artifact | artifact-operations | 无原生仓库检索/制品读取工具 | 无专用 Agent 映射 | 配置关系；可使用已授权运行时、代码库或动态 MCP 的相关证据，但不能虚构制品下载工具 |
-| KnowledgeBase | knowledgebase-operations | 尚无按此类型绑定的知识检索适配器 | 无专用 Agent 映射 | 通用引擎文档检索不等同于该知识库资源的检索接入 |
-| Nginx | nginx-operations | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时的进程、文件日志、配置与已接入监控取证 |
-| TongHttpServer | tong-http-server-operations | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时及明确可用的监控/日志取证，不假定 Nginx 配置兼容 |
-| Tempo | tempo-operations | 无专用链路查询适配器 | 无专用 Agent 映射 | 仅可使用实际发现、已授权的 MCP 链路工具或现有日志证据 |
-| Jaeger | jaeger-operations | 无专用链路查询适配器 | 无专用 Agent 映射 | 同上，不虚构 trace 查询工具 |
-| Skywalking | skywalking-operations | 无专用 GraphQL/链路适配器 | 无专用 Agent 映射 | 同上，不把监控配置当作已采集的拓扑 |
-| Alertmanager | alertmanager-operations | 无专用告警/静默查询适配器 | 无专用 Agent 映射 | Prometheus 活跃告警不是 Alertmanager 路由/静默状态；不得混称 |
+| Host | host-builtin | Linux 本地/SSH，主机、进程、监听、文件日志 | MCP Host 固定允许列表（含进程监听） | `backend/connector/host_tools.go`、`backend/mcp/engine_tools.go`、`backend/tool/host/` |
+| Docker | docker-builtin | dockerd API；containerd gRPC 有限适配 | MCP Docker 固定允许列表（含容器监听）；仍受 daemon 能力限制 | `backend/connector/docker_tools.go`、`backend/mcp/engine_tools.go`、`backend/tool/docker/` |
+| Kubernetes | kubernetes-builtin | API、工作负载、Pod、事件、日志与 Metrics API | MCP Kubernetes 固定允许列表 | `backend/connector/kubernetes_tools.go`、`backend/tool/kubernetes/` |
+| PostgreSQL | postgresql-builtin | 固定诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/postgresql_tools.go`、`backend/tool/postgresql/` |
+| MySQL | mysql-builtin | 固定诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/mysql_tools.go`、`backend/tool/mysql/` |
+| Oracle | oracle-builtin | 固定诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/oracle_tools.go`、`backend/tool/oracle/` |
+| OceanBase | oceanbase-builtin | MySQL/Oracle 租户模式诊断与有界只读 SELECT/WITH 查询 | MCP 同名工具目录 | `backend/connector/oceanbase_tools.go`、`backend/tool/oceanbase/` |
+| MongoDB | mongodb-builtin | 统计、集合、索引、有限字段采样与受限集合查询 | 发现服务须提供 MongoDB 同名工具；仓库尚无独立 MongoDB MCP 启动程序 | `backend/connector/mongodb_tools.go`、`backend/tool/mongodb/` |
+| Redis | redis-builtin | INFO、慢日志与白名单只读命令 | MCP 同名工具目录 | `backend/connector/redis_tools.go`、`backend/tool/redis/` |
+| TongRDS | tongrds-builtin | Redis 兼容协议的健康、内存、客户端、复制、慢日志、键空间与白名单只读命令 | Direct 与同名 MCP 工具目录 | `backend/connector/tongrds_tools.go`、`backend/tool/tongrds/` |
+| Nacos | nacos-builtin | 服务、实例、配置元数据及内容 | MCP 同名工具目录 | `backend/connector/nacos_tools.go`、`backend/tool/nacos/` |
+| Kafka | kafka-builtin | 元数据、分区、消费组、积压 | MCP 同名工具目录 | `backend/connector/kafka_tools.go`、`backend/tool/kafka/` |
+| RabbitMQ | rabbitmq-builtin | Management API 有界查询 | MCP 同名工具目录 | `backend/connector/rabbitmq_tools.go`、`backend/tool/rabbitmq/` |
+| NATS | nats-builtin | Core NATS 连通性、服务器信息、可选连接摘要与 JetStream Stream/Consumer | MCP 同名工具目录 | `backend/connector/nats_tools.go`、`backend/tool/nats/` |
+| Elasticsearch | elasticsearch-builtin | 集群、节点、索引、分片、mapping 与受限 Query DSL 检索 | MCP 同名工具目录 | `backend/connector/elasticsearch_tools.go`、`backend/tool/elasticsearch/` |
+| MinIO | minio-builtin | S3 桶、对象元数据、版本和生命周期 | MCP 同名工具目录 | `backend/connector/minio_tools.go`、`backend/tool/minio/` |
+| Repository | repository-builtin | Git/Bundle 只读固定版本快照 | MCP Repository 目录，接口版本以发现结果为准 | `backend/connector/repository_tools.go`、`backend/tool/repository/` |
+| Prometheus | prometheus-builtin | `connector.query_metrics`、`connector.get_alerts` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/prometheus.go` |
+| Loki | loki-builtin | `connector.query_logs` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/loki.go` |
+| MCP | mcp-builtin | 不适用 | 运行时发现并授权的工具，无固定静态清单 | `backend/mcp/engine_tools.go`、`backend/mcp/resource_service.go` |
+| Artifact | artifact-builtin | 无原生仓库检索/制品读取工具 | 无专用 Agent 映射 | 配置关系；可使用已授权运行时、代码库或动态 MCP 的相关证据，但不能虚构制品下载工具 |
+| KnowledgeBase | knowledgebase-builtin | 尚无按此类型绑定的知识检索适配器 | 无专用 Agent 映射 | 通用引擎文档检索不等同于该知识库资源的检索接入 |
+| Nginx | nginx-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时的进程、文件日志、配置与已接入监控取证 |
+| TongHttpServer | tong-http-server-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时及明确可用的监控/日志取证，不假定 Nginx 配置兼容 |
+| Tempo | tempo-builtin | 无专用链路查询适配器 | 无专用 Agent 映射 | 仅可使用实际发现、已授权的 MCP 链路工具或现有日志证据 |
+| Jaeger | jaeger-builtin | 无专用链路查询适配器 | 无专用 Agent 映射 | 同上，不虚构 trace 查询工具 |
+| Skywalking | skywalking-builtin | 无专用 GraphQL/链路适配器 | 无专用 Agent 映射 | 同上，不把监控配置当作已采集的拓扑 |
+| Alertmanager | alertmanager-builtin | 无专用告警/静默查询适配器 | 无专用 Agent 映射 | Prometheus 活跃告警不是 Alertmanager 路由/静默状态；不得混称 |
 
-另有 `application-operations`，负责应用→实例→运行时、资源绑定和依赖的取证路由，不重复资源工具手册。
+另有 `application-builtin`，负责应用→实例→运行时、资源绑定和依赖的取证路由，不重复资源工具手册。
 
-这些是通用运维技能，不是只能在诊断中使用的技能；可用于巡检、状态汇报或优化建议。内置文件的版本元数据包含 `applicable-objects` 与 `usage-tags`，前者筛选当前授权对象，后者结合问题排序。`applicable-objects` 可以包含具体 MCP 实例的稳定标识 `MCP·<资源ID>`，多个对象按“或”匹配。只有数据库来源为 `built-in` 的技能参与通用自动选择；用户技能仅在精确绑定的 MCP 已进入上下文时作为实例候选预加载。诊断、子智能体和巡检共用此规则，详见 [技能激活](skills-and-experts.md#7-技能激活)。
+这些是通用运维技能，不是只能在诊断中使用的技能；可用于巡检、状态汇报或优化建议。内置文件的版本元数据包含 `objects` 与 `tags`，前者筛选当前授权对象，后者结合问题排序。`objects` 可以包含具体 MCP 实例的稳定标识 `MCP·<资源ID>`，多个对象按“或”匹配。只有数据库来源为 `built-in` 的技能参与通用自动选择；用户技能仅在精确绑定的 MCP 已进入上下文时作为实例候选预加载。诊断、子智能体和巡检共用此规则，详见 [技能激活](skills-and-experts.md#7-技能激活)。
 
 ## 2. 接入共同边界
 
@@ -92,8 +92,8 @@
 | 当前来源 | 保留或迁移目的地 | 切换时机 |
 |---|---|---|
 | `backend/diagnosis/response_contract.go` 的通用诊断规则 | 保留运行层：证据、安全、历史、自然进度、输出格式 | 不包装成可选技能 |
-| 同文件应用诊断段 | `application-operations/SKILL.md`：对象层级、绑定和按问题取证 | R004 接通激活后移除硬编码入口，避免过渡期丢能力 |
-| 同文件仓库诊断段 | `repository-operations/SKILL.md`：固定版本、相对路径和源码边界 | 同上 |
+| 同文件应用诊断段 | `application-builtin/SKILL.md`：对象层级、绑定和按问题取证 | R004 接通激活后移除硬编码入口，避免过渡期丢能力 |
+| 同文件仓库诊断段 | `repository-builtin/SKILL.md`：固定版本、相对路径和源码边界 | 同上 |
 | `backend/diagnosis/scope_tools.go` | 参数 Schema/可信范围约束留工具层，项目调查组织由通用诊断契约与自动上下文技能承担 | R004/R005，不复制到每个资源技能 |
 | SQL 中旧简短技能正文及 Go definitions | R001 已删除；后续仅嵌入标准包并按内容摘要安装 | R002；不会从 SQL 再写第二份正文 |
 | Engine 预算、取消、子智能体结果 Schema | 保留执行协议 | 不迁入可覆盖技能 |

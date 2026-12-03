@@ -1,6 +1,67 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import MarkdownEditor from './MarkdownEditor.svelte';
+
+const { MockVditor } = vi.hoisted(() => ({
+  MockVditor: class {
+    static lastPreview:
+      | {
+          markdown?: { codeBlockPreview?: boolean };
+          hljs?: { enable?: boolean };
+        }
+      | undefined;
+    private value: string;
+    private readonly content: HTMLDivElement;
+    private readonly input?: (value: string) => void;
+
+    constructor(
+      host: HTMLElement,
+      options: {
+        value?: string;
+        preview?: {
+          markdown?: { codeBlockPreview?: boolean };
+          hljs?: { enable?: boolean };
+        };
+        input?: (value: string) => void;
+        after?: () => void;
+      }
+    ) {
+      this.value = options.value ?? '';
+      this.input = options.input;
+      MockVditor.lastPreview = options.preview;
+      this.content = document.createElement('div');
+      this.content.className = 'vditor-wysiwyg';
+      this.content.contentEditable = 'true';
+      this.content.textContent = this.value;
+      this.content.addEventListener('input', () => {
+        this.value = this.content.textContent ?? '';
+        this.input?.(this.value);
+      });
+      host.append(this.content);
+      queueMicrotask(() => options.after?.());
+    }
+
+    getValue() {
+      return this.value;
+    }
+    setValue(value: string) {
+      this.value = value;
+      this.content.textContent = value;
+    }
+    insertValue(value: string) {
+      this.setValue(this.value + value);
+      this.input?.(this.value);
+    }
+    focus() {}
+    disabled() {}
+    enable() {}
+    destroy() {
+      this.content.remove();
+    }
+  }
+}));
+
+vi.mock('vditor', () => ({ default: MockVditor }));
 
 let component: ReturnType<typeof mount>;
 afterEach(async () => {
@@ -16,32 +77,33 @@ it('keeps source intact when switching modes and preserves tables and code after
     props: { value: source }
   });
   flushSync();
-  const click = (text: string) => {
-    const button = [...document.querySelectorAll('button')].find(
-      (b) => b.textContent === text
+  const click = (label: string) => {
+    const button = document.querySelector<HTMLButtonElement>(
+      `button[aria-label="${label}"]`
     )!;
     button.click();
     flushSync();
   };
-  click('所见即所得');
-  expect(document.querySelector('.tiptap table')?.textContent).toContain(
+  click('切换至所见即所得');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushSync();
+  expect(document.querySelector('.vditor-wysiwyg')?.textContent).toContain(
     '数据库'
   );
-  expect(document.querySelector('.tiptap pre')?.textContent).toContain(
+  expect(document.querySelector('.vditor-wysiwyg')?.textContent).toContain(
     'SELECT count(*)'
   );
-  click('Markdown');
+  click('切换至 Markdown 源码');
   expect(document.querySelector('textarea')!.value).toBe(source);
-  click('所见即所得');
-  const title = document.querySelector('.tiptap h1')!;
-  title.textContent = '修改标题';
-  // A real DOM edit is observed by ProseMirror and serialized back to Markdown.
-  document
-    .querySelector('.tiptap')!
-    .dispatchEvent(new InputEvent('input', { bubbles: true }));
+  click('切换至所见即所得');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushSync();
+  const editor = document.querySelector('.vditor-wysiwyg')!;
+  editor.textContent = source.replace('# 中文标题', '# 修改标题');
+  editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
   await new Promise((resolve) => setTimeout(resolve, 20));
   flushSync();
-  click('Markdown');
+  click('切换至 Markdown 源码');
   const updated = document.querySelector('textarea')!.value;
   expect(updated).toContain('修改标题');
   expect(updated).toContain('数据库');
@@ -57,9 +119,106 @@ it('retains unsupported Markdown in source mode instead of dropping it', () => {
   });
   flushSync();
   expect(
-    [...document.querySelectorAll('button')].find(
-      (button) => button.textContent === '所见即所得'
+    document.querySelector<HTMLButtonElement>(
+      'button[aria-label="切换至所见即所得"]'
     )?.disabled
   ).toBe(true);
   expect(document.querySelector('textarea')!.value).toBe(source);
+});
+
+it('preserves SKILL.md frontmatter while visually editing its Markdown body', async () => {
+  const frontmatter =
+    '---\nname: demo-skill\ndescription: 检查服务\nmetadata:\n  display: 演示技能\n---\n\n';
+  component = mount(MarkdownEditor, {
+    target: document.body,
+    props: { value: frontmatter + '# 原始标题', preserveFrontmatter: true }
+  });
+  flushSync();
+  document
+    .querySelector<HTMLButtonElement>('button[aria-label="切换至所见即所得"]')!
+    .click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushSync();
+  const editor = document.querySelector('.vditor-wysiwyg')!;
+  editor.textContent = '# 更新标题';
+  editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  flushSync();
+  document
+    .querySelector<HTMLButtonElement>(
+      'button[aria-label="切换至 Markdown 源码"]'
+    )!
+    .click();
+  flushSync();
+  expect(document.querySelector('textarea')!.value).toContain(frontmatter);
+  expect(document.querySelector('textarea')!.value).toContain('更新标题');
+});
+
+it('keeps formatting actions and mode controls in the editor toolbar', () => {
+  component = mount(MarkdownEditor, {
+    target: document.body,
+    props: { value: '# 标题' }
+  });
+  flushSync();
+  expect(document.querySelectorAll('.editor-toolbar-button')).toHaveLength(18);
+  expect(
+    document.querySelector('select[aria-label="当前代码块语言"]')
+  ).toBeNull();
+  const expand = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="全页面编辑"]'
+  )!;
+  expand.click();
+  flushSync();
+  expect(document.querySelector('.markdown-editor')?.classList).toContain(
+    'expanded'
+  );
+  expect(
+    document.querySelector('button[aria-label="退出全页面编辑"]')
+  ).not.toBeNull();
+});
+
+it('uses a single Vditor code block and component highlighting in visual mode', async () => {
+  component = mount(MarkdownEditor, {
+    target: document.body,
+    props: { value: '```go\nfmt.Println("ok")\n```' }
+  });
+  flushSync();
+  document
+    .querySelector<HTMLButtonElement>('button[aria-label="切换至所见即所得"]')!
+    .click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(MockVditor.lastPreview?.markdown?.codeBlockPreview).toBe(false);
+  expect(MockVditor.lastPreview?.hljs?.enable).toBe(true);
+});
+
+it('shows the language picker only for the selected code block', async () => {
+  component = mount(MarkdownEditor, {
+    target: document.body,
+    props: { value: '```\ncode\n```' }
+  });
+  flushSync();
+  document
+    .querySelector<HTMLButtonElement>('button[aria-label="切换至所见即所得"]')!
+    .click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const editor = document.querySelector('.vditor-wysiwyg')!;
+  const block = document.createElement('div');
+  block.className = 'vditor-wysiwyg__block';
+  block.dataset.type = 'code-block';
+  block.innerHTML =
+    '<pre><code class="language-bash">if true; then echo "$name"; fi</code></pre>';
+  editor.append(block);
+  block.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  flushSync();
+  expect(
+    document.querySelector<HTMLSelectElement>(
+      'select[aria-label="当前代码块语言"]'
+    )?.value
+  ).toBe('bash');
+  document
+    .querySelector<HTMLSelectElement>('select[aria-label="当前代码块语言"]')!
+    .dispatchEvent(new Event('change', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(block.querySelector('code')?.dataset.opskCodeLanguage).toBe('bash');
+  expect(block.querySelector('.hljs-keyword, .hljs-built_in')).toBeNull();
 });

@@ -38,7 +38,7 @@ type patchSkillAPIStub struct {
 
 func (s *patchSkillAPIStub) Update(_ context.Context, id string, patch skill.SkillPatch) (skill.Skill, error) {
 	s.patch = patch
-	return skill.Skill{ID: id, ScopeID: "scope", Identifier: *patch.Identifier, Tags: *patch.Tags, Status: *patch.Status}, nil
+	return skill.Skill{ID: id, ScopeID: "scope", Name: "demo-skill", Status: *patch.Status}, nil
 }
 
 func (s *draftVersionAPIStub) UpdateVersion(_ context.Context, _ string, input skill.CreateVersionInput) (skill.Version, error) {
@@ -129,6 +129,24 @@ func TestSkillUploadValidation(t *testing.T) {
 	}
 }
 
+func TestExtractSkillImportReturnsPackageFiles(t *testing.T) {
+	stub := &packageAPIStub{}
+	w := httptest.NewRecorder()
+	aiHandler{skills: stub}.extractSkillImport(w, skillUploadRequest(t, []byte("---\nname: demo\ndescription: Test\n---\nInspect evidence."), ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	var response struct {
+		Item extractedSkillPackage `json:"item"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Item.Files) != 1 || response.Item.Files[0].Path != "SKILL.md" || !bytes.Contains(response.Item.Files[0].Content, []byte("name: demo")) {
+		t.Fatalf("unexpected extracted package: %#v", response.Item)
+	}
+}
+
 type unreadableBody struct{ t *testing.T }
 
 func (b unreadableBody) Read([]byte) (int, error) {
@@ -200,13 +218,13 @@ func TestUpdateDraftSkillVersionPassesFilesAndMetadata(t *testing.T) {
 
 func TestUpdateSkillPassesPlatformMetadata(t *testing.T) {
 	stub := &patchSkillAPIStub{}
-	body := bytes.NewBufferString(`{"identifier":"demo-skill","tags":["database"],"status":"active"}`)
+	body := bytes.NewBufferString(`{"status":"active"}`)
 	route := chi.NewRouteContext()
 	route.URLParams.Add("skillID", "skill")
 	request := httptest.NewRequest(http.MethodPatch, "/skills/skill", body).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, route))
 	response := httptest.NewRecorder()
 	aiHandler{skills: stub}.updateSkill(response, request)
-	if response.Code != http.StatusOK || stub.patch.Identifier == nil || *stub.patch.Identifier != "demo-skill" || stub.patch.Tags == nil || len(*stub.patch.Tags) != 1 || stub.patch.Status == nil || *stub.patch.Status != "active" {
+	if response.Code != http.StatusOK || stub.patch.Status == nil || *stub.patch.Status != "active" {
 		t.Fatalf("status=%d patch=%#v body=%s", response.Code, stub.patch, response.Body)
 	}
 }

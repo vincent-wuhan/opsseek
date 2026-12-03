@@ -28,6 +28,72 @@ func TestPackageFromInputRejectsInvalidFileSets(t *testing.T) {
 	}
 }
 
+func TestApplyImportSelectionUpdatesSkillMetadata(t *testing.T) {
+	pkg, err := packageFromInput([]FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	displayName := "数据库巡检"
+	description := "检查数据库连接和慢查询"
+	license := "MIT"
+	compatibility := "需要 PostgreSQL 14 或更高版本"
+	allowedTools := "repository_search repository_file"
+	version := "2.1.0"
+	updated, err := applyImportSelection(pkg, ImportSelection{
+		DisplayName:       &displayName,
+		Description:       &description,
+		License:           &license,
+		Compatibility:     &compatibility,
+		AllowedTools:      &allowedTools,
+		Version:           &version,
+		ApplicableObjects: []string{"PostgreSQL", "MCP"},
+		Tags:              []string{"诊断", "数据库"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Document.FrontMatter.Name != "demo-skill" || updated.Document.FrontMatter.Description != description || updated.Document.FrontMatter.License != license || updated.Document.FrontMatter.Compatibility != compatibility || updated.Document.FrontMatter.AllowedTools == nil || *updated.Document.FrontMatter.AllowedTools != allowedTools || updated.Document.FrontMatter.Metadata["display"] != displayName || updated.Document.FrontMatter.Metadata["version"] != version || updated.Document.FrontMatter.Metadata["objects"] != "PostgreSQL, MCP" || updated.Document.FrontMatter.Metadata["tags"] != "诊断, 数据库" {
+		t.Fatalf("unexpected document: %#v", updated.Document.FrontMatter)
+	}
+	if updated.SHA256 == pkg.SHA256 {
+		t.Fatal("metadata update did not change package hash")
+	}
+	cleared, err := applyImportSelection(updated, ImportSelection{
+		ApplicableObjects: []string{},
+		Tags:              []string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects, hasObjects := cleared.Document.FrontMatter.Metadata["objects"]
+	tags, hasTags := cleared.Document.FrontMatter.Metadata["tags"]
+	if !hasObjects || objects != "" || !hasTags || tags != "" {
+		t.Fatalf("empty metadata keys were not retained: %#v", cleared.Document.FrontMatter.Metadata)
+	}
+}
+
+func TestApplyImportSelectionAddsLicenseAndAllowedToolsDefaults(t *testing.T) {
+	document := strings.Replace(testSkillDocument, "allowed-tools: Read Bash(git:*)\n", "", 1)
+	pkg, err := packageFromInput([]FileInput{{Path: "SKILL.md", Content: []byte(document)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := applyImportSelection(pkg, ImportSelection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontMatter := updated.Document.FrontMatter
+	if frontMatter.License != "MIT" || frontMatter.AllowedTools == nil || *frontMatter.AllowedTools != "" {
+		t.Fatalf("unexpected defaults: %#v", frontMatter)
+	}
+	if _, exists := frontMatter.Fields["license"]; !exists {
+		t.Fatal("license field was omitted")
+	}
+	if _, exists := frontMatter.Fields["allowed-tools"]; !exists {
+		t.Fatal("allowed-tools field was omitted")
+	}
+}
+
 type planStore struct {
 	Store
 	version Version
@@ -36,8 +102,9 @@ type planStore struct {
 
 type draftStore struct {
 	Store
-	called bool
-	input  CreateVersionInput
+	called  bool
+	input   CreateVersionInput
+	version Version
 }
 
 type patchStore struct {
@@ -45,9 +112,61 @@ type patchStore struct {
 	patch SkillPatch
 }
 
+type importStore struct {
+	Store
+	imports []packageImport
+}
+
+type publishStore struct {
+	Store
+	version   Version
+	versions  []Version
+	published bool
+}
+
 func (s *patchStore) UpdateSkill(_ context.Context, id string, patch SkillPatch) (Skill, error) {
 	s.patch = patch
-	return Skill{ID: id, Identifier: *patch.Identifier, Tags: *patch.Tags, Status: *patch.Status}, nil
+	return Skill{ID: id, Name: "demo-skill", Status: *patch.Status}, nil
+}
+
+func (s *importStore) Import(_ context.Context, _ string, _ string, _ string, imports []packageImport) ([]Version, error) {
+	s.imports = imports
+	return []Version{{ID: "version", SkillID: "skill"}}, nil
+}
+
+func (s *publishStore) GetVersion(context.Context, string) (Version, error) {
+	return s.version, nil
+}
+
+func (s *publishStore) ListVersions(context.Context, string) ([]Version, error) {
+	return s.versions, nil
+}
+
+func (s *publishStore) PublishVersion(_ context.Context, _, _ string, _ string) (Version, error) {
+	s.published = true
+	s.version.Status = "published"
+	return s.version, nil
+}
+
+func TestImportWritesNormalizedSkillTagsToPackage(t *testing.T) {
+	store := &importStore{}
+	service := NewService(store, nil, nil)
+	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope"}})
+	_, err := service.Import(ctx, "actor", ImportInput{
+		ScopeID:  "scope",
+		Filename: "SKILL.md",
+		Content:  []byte(testSkillDocument),
+		Selections: []ImportSelection{{
+			Root: ".",
+			Tags: []string{" database ", "database", "", "incident"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.imports) != 1 || store.imports[0].Package.Document.FrontMatter.Metadata["tags"] != "database, incident" {
+		t.Fatalf("import package tags = %#v", store.imports)
+	}
 }
 
 func (s *draftStore) UpdateVersion(_ context.Context, skillID, versionID, sourceVersionID, releaseNote string, pkg Package) (Version, error) {
@@ -90,17 +209,17 @@ func TestResolvePlanDistinguishesAbsentAndEmptyTools(t *testing.T) {
 }
 
 func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
-	doc, err := ParseDocument([]byte("---\nname: application-operations\ndescription: Inspect an application.\n---\nUse application context."))
+	doc, err := ParseDocument([]byte("---\nname: application-builtin\ndescription: Inspect an application.\n---\nUse application context."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	version := Version{ID: "version", SkillID: "builtin", Status: "published", Document: doc}
 	for _, source := range []string{"built-in", "user"} {
 		t.Run(source, func(t *testing.T) {
-			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Identifier: "application-operations", Source: source, Status: "active", DefaultVersionID: "version"}}
+			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Name: "application-builtin", Source: source, Status: "active", DefaultVersionID: "version"}}
 			service := NewService(planStore{version: version, builtin: catalog.item}, catalog, nil)
 			ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope"}})
-			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-operations")
+			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-builtin")
 			if source == "built-in" {
 				if resolveErr != nil || plan.SourceSkillID != "builtin" || plan.Instruction != "Use application context." {
 					t.Fatalf("plan=%+v err=%v", plan, resolveErr)
@@ -116,7 +235,7 @@ func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
 
 func TestUpdateVersionReplacesTheExistingDraft(t *testing.T) {
 	store := &draftStore{}
-	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
+	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Name: "demo-skill", Source: "user", Status: "active"}}
 	service := NewService(store, catalog, nil)
 	updated, err := service.UpdateVersion(context.Background(), "actor", CreateVersionInput{SkillID: "skill", VersionID: "draft", ReleaseNote: "补充边界", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
 	if err != nil || !store.called || updated.ID != "draft" || store.input.ReleaseNote != "补充边界" || len(store.input.Files) != 1 {
@@ -124,18 +243,84 @@ func TestUpdateVersionReplacesTheExistingDraft(t *testing.T) {
 	}
 }
 
-func (s *draftStore) GetVersion(_ context.Context, id string) (Version, error) {
-	return Version{ID: id, SkillID: "skill", Status: "draft"}, nil
+func TestPublishRequiresIncreasingSemanticVersion(t *testing.T) {
+	published := Version{
+		ID:      "published",
+		SkillID: "skill",
+		Version: 1,
+		Status:  "published",
+		Document: ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{
+			"version": "1.2.3",
+		}}},
+	}
+	for name, candidate := range map[string]struct {
+		version string
+		valid   bool
+	}{
+		"higher patch":   {version: "1.2.4", valid: true},
+		"same version":   {version: "1.2.3", valid: true},
+		"lower minor":    {version: "1.1.9"},
+		"invalid format": {version: "1.2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			draft := Version{
+				ID:      "draft",
+				SkillID: "skill",
+				Version: 2,
+				Status:  "draft",
+				Document: ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{
+					"version": candidate.version,
+				}}},
+			}
+			store := &publishStore{version: draft, versions: []Version{draft, published}}
+			catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
+			service := NewService(store, catalog, nil)
+			_, err := service.Publish(context.Background(), "skill", "draft", "")
+			if candidate.valid != (err == nil) || store.published != candidate.valid {
+				t.Fatalf("Publish() error=%v published=%t", err, store.published)
+			}
+		})
+	}
 }
 
-func TestUpdateSkillNormalizesPlatformMetadata(t *testing.T) {
+func (s *draftStore) GetVersion(_ context.Context, id string) (Version, error) {
+	if s.version.ID != "" {
+		return s.version, nil
+	}
+	return Version{ID: id, SkillID: "skill", Status: "draft", Document: ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{"version": "1.0.0"}}}}, nil
+}
+
+func TestUpdateVersionRejectsPublishedVersion(t *testing.T) {
+	for name, current := range map[string]Version{
+		"published": {ID: "version", SkillID: "skill", Status: "published", Document: ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{"version": "1.0.0"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &draftStore{version: current}
+			service := NewService(store, planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Name: "demo-skill", Source: "user", Status: "active"}}, nil)
+			_, err := service.UpdateVersion(context.Background(), "actor", CreateVersionInput{SkillID: "skill", VersionID: "version", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
+			if err == nil || store.called {
+				t.Fatalf("UpdateVersion() accepted %s version", name)
+			}
+		})
+	}
+}
+
+func TestUpdateSkillNormalizesStatus(t *testing.T) {
 	store := &patchStore{}
-	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
+	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Name: "demo-skill", Source: "user", Status: "active"}}
 	service := NewService(store, catalog, nil)
-	identifier, status := " demo-skill ", " active "
-	tags := []string{" database ", "database", "", "incident "}
-	updated, err := service.Update(context.Background(), "skill", SkillPatch{Identifier: &identifier, Tags: &tags, Status: &status})
-	if err != nil || updated.Identifier != "demo-skill" || updated.Status != "active" || len(updated.Tags) != 2 || store.patch.Identifier == nil || *store.patch.Identifier != "demo-skill" {
+	status := " active "
+	updated, err := service.Update(context.Background(), "skill", SkillPatch{Status: &status})
+	if err != nil || updated.Name != "demo-skill" || updated.Status != "active" {
 		t.Fatalf("Update() = %#v, %v; patch=%#v", updated, err, store.patch)
+	}
+}
+
+func TestValidateUserSkillNameRejectsBuiltInSuffix(t *testing.T) {
+	if err := validateUserSkillName("kafka-builtin"); err == nil {
+		t.Fatal("accepted reserved built-in suffix")
+	}
+	if err := validateUserSkillName("kafka-check"); err != nil {
+		t.Fatalf("valid user name: %v", err)
 	}
 }

@@ -36,14 +36,14 @@ func (s *Service) SelectBuiltinSkills(ctx context.Context, scopeID string, input
 	}
 	candidates := []candidate{}
 	for _, item := range items {
-		score, reason := matchBuiltinSkill(item.ApplicableObjects, item.UsageTags, item.Description, input, kinds)
+		score, reason := matchBuiltinSkill(item.ApplicableObjects, item.Tags, item.Description, input, kinds)
 		if score == 0 {
 			continue
 		}
 		preload := item.SkillID != "" || len(kinds) == 1 || strings.EqualFold(item.ApplicableObjects, "application")
-		for _, tag := range strings.FieldsFunc(item.UsageTags, func(r rune) bool { return r == ',' || r == '，' }) {
+		for _, tag := range strings.FieldsFunc(item.Tags, func(r rune) bool { return r == ',' || r == '，' }) {
 			tag = strings.TrimSpace(tag)
-			if tag != "" && tag != "诊断" && tag != "巡检" && tag != "优化" && tag != "状态汇报" && strings.Contains(strings.ToLower(input.Question), strings.ToLower(tag)) {
+			if tag != "" && tag != "诊断" && tag != "巡检" && tag != "监控" && tag != "报告" && tag != "优化" && tag != "维护" && strings.Contains(strings.ToLower(input.Question), strings.ToLower(tag)) {
 				preload = true
 			}
 		}
@@ -76,7 +76,7 @@ func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input e
 		if item.Status != "active" || item.DefaultVersionID == "" {
 			continue
 		}
-		versionID := input.Versions[item.Identifier]
+		versionID := input.Versions[item.Name]
 		if versionID == "" {
 			versionID = item.DefaultVersionID
 		}
@@ -88,7 +88,7 @@ func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input e
 			return nil, ErrNotFound
 		}
 		fm := version.Document.FrontMatter
-		applicable := fm.Metadata["applicable-objects"]
+		applicable := fm.Metadata["objects"]
 		if item.Source != "built-in" {
 			if !hasExactMCPObject(applicable, objects) || !authorization.CapabilityAllowed(ctx, authorization.SkillExecute, scopeID) {
 				continue
@@ -98,7 +98,8 @@ func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input e
 		if item.Source != "built-in" {
 			skillID = item.ID
 		}
-		result = append(result, engine.BuiltinSkillSummary{SkillID: skillID, Source: item.Source, Identifier: item.Identifier, VersionID: version.ID, Description: fm.Description, ApplicableObjects: applicable, UsageTags: fm.Metadata["usage-tags"]})
+		tags := normalizeSkillValues(skillMetadataValues(fm.Metadata["tags"]))
+		result = append(result, engine.BuiltinSkillSummary{SkillID: skillID, Source: item.Source, Identifier: item.Name, VersionID: version.ID, Description: fm.Description, ApplicableObjects: applicable, Tags: strings.Join(tags, ",")})
 	}
 	return result, nil
 }

@@ -11,12 +11,15 @@
   export let busyLabel = '';
   export let busy = false;
   export let confirmDisabled = false;
+  export let showConfirm = true;
   export let confirmVariant: 'primary' | 'danger' = 'primary';
   export let confirmForm = '';
   export let backLabel = '';
   export let backDisabled = false;
   export let dialogClass = '';
+  export let contentClass = '';
   export let contentInset = true;
+  export let fullscreen = false;
   export let message = '';
   export let messageTone: 'success' | 'error' = 'error';
   // Modal dialogs require an explicit action to close; callers can opt into
@@ -48,7 +51,7 @@
 
 <Dialog
   className={backdropClass}
-  dialogClass={`modal-dialog modal-dialog-size-${size} ${autoHeight ? 'modal-dialog-auto-height' : ''} ${dialogClass}`.trim()}
+  dialogClass={`modal-dialog modal-dialog-size-${size} ${autoHeight ? 'modal-dialog-auto-height' : ''} ${fullscreen ? 'modal-dialog-fullscreen' : ''} ${dialogClass}`.trim()}
   label={title}
   {modal}
   inertTarget={coverage === 'target' ? inertTarget : ''}
@@ -60,6 +63,7 @@
   {resizable}
   {overflowMode}
   {autoHeight}
+  {fullscreen}
   {initialTopRatio}
   {closeOnBackdrop}
   onBackdrop={onCancel}
@@ -84,18 +88,18 @@
           disabled={busy || backDisabled}
           on:click={() => void onBack()}>{backLabel}</button
         >{/if}
-      <button
-        class={confirmVariant === 'danger' ? 'danger-button' : 'primary'}
-        type={confirmForm ? 'submit' : 'button'}
-        form={confirmForm || undefined}
-        disabled={busy || confirmDisabled}
-        on:click={confirm}
-        >{busy && busyLabel ? busyLabel : confirmLabel}</button
-      >
+      {#if showConfirm}<button
+          class={confirmVariant === 'danger' ? 'danger-button' : 'primary'}
+          type={confirmForm ? 'submit' : 'button'}
+          form={confirmForm || undefined}
+          disabled={busy || confirmDisabled}
+          on:click={confirm}
+          >{busy && busyLabel ? busyLabel : confirmLabel}</button
+        >{/if}
     </div>
   </header>
   <div
-    class={`modal-dialog-content modal-dialog-content-overflow-${overflowMode}`}
+    class={`modal-dialog-content modal-dialog-content-overflow-${overflowMode} ${contentClass}`.trim()}
     class:modal-dialog-content-flush={!contentInset}
   >
     <slot />
@@ -193,6 +197,11 @@
     min-height: 0;
     padding: 11px 15px;
   }
+  .modal-dialog-content.modal-dialog-content-fill {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
   :global(.dialog.modal-dialog-auto-height) > .modal-dialog-content {
     flex: 0 1 auto;
   }
@@ -222,6 +231,18 @@
   }
   :global(.dialog.modal-dialog-size-wide) {
     width: min(1100px, calc(100vw - 40px));
+  }
+  :global(.dialog.modal-dialog.skill-workspace-dialog) {
+    width: min(1240px, calc(100vw - 24px));
+    height: min(820px, calc(100vh - 24px));
+    max-height: min(820px, calc(100vh - 24px));
+  }
+  :global(.dialog.modal-dialog-fullscreen) {
+    max-width: none;
+    max-height: none;
+  }
+  :global(.dialog.modal-dialog-fullscreen) > .modal-dialog-content {
+    overflow: hidden;
   }
   :global(.dialog.modal-dialog.application-wizard-dialog) {
     width: min(902px, calc(100vw - 40px));

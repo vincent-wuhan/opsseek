@@ -19,9 +19,17 @@ func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
 		if len(pkg.Files) != 1 || pkg.Files[0].Path != "SKILL.md" {
 			t.Errorf("%s must contain only SKILL.md, got %#v", pkg.Document.FrontMatter.Name, pkg.Files)
 		}
-		for _, key := range []string{"applicable-objects", "usage-tags"} {
+		for _, key := range []string{"display", "version", "objects", "tags"} {
 			if strings.TrimSpace(pkg.Document.FrontMatter.Metadata[key]) == "" {
 				t.Errorf("%s must provide routing metadata %s", pkg.Document.FrontMatter.Name, key)
+			}
+		}
+		if pkg.Document.FrontMatter.License != "MIT" {
+			t.Errorf("%s must use the MIT license", pkg.Document.FrontMatter.Name)
+		}
+		for _, key := range []string{"compatibility", "allowed-tools"} {
+			if _, exists := pkg.Document.FrontMatter.Fields[key]; !exists {
+				t.Errorf("%s must include %s", pkg.Document.FrontMatter.Name, key)
 			}
 		}
 		for _, heading := range []string{"适用范围", "调查路径", "工具协同", "证据边界", "巡检要点", "报告口径"} {
@@ -33,7 +41,7 @@ func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
 	}
 	slices.Sort(got)
 	want := []string{
-		"alertmanager-operations", "application-operations", "artifact-operations", "docker-operations", "elasticsearch-operations", "host-operations", "jaeger-operations", "kafka-operations", "knowledgebase-operations", "kubernetes-operations", "loki-operations", "mcp-operations", "minio-operations", "mongodb-operations", "mysql-operations", "nacos-operations", "nats-operations", "nginx-operations", "oceanbase-operations", "oracle-operations", "postgresql-operations", "prometheus-operations", "rabbitmq-operations", "redis-operations", "repository-operations", "skywalking-operations", "tempo-operations", "tong-http-server-operations", "tongrds-operations",
+		"alertmanager-builtin", "application-builtin", "artifact-builtin", "docker-builtin", "elasticsearch-builtin", "host-builtin", "jaeger-builtin", "kafka-builtin", "knowledgebase-builtin", "kubernetes-builtin", "loki-builtin", "mcp-builtin", "minio-builtin", "mongodb-builtin", "mysql-builtin", "nacos-builtin", "nats-builtin", "nginx-builtin", "oceanbase-builtin", "oracle-builtin", "postgresql-builtin", "prometheus-builtin", "rabbitmq-builtin", "redis-builtin", "repository-builtin", "skywalking-builtin", "tempo-builtin", "tong-http-server-builtin", "tongrds-builtin",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("built-in skills mismatch\n got: %v\nwant: %v", got, want)

@@ -79,7 +79,7 @@ func TestBuiltinSkillToolGuidance(t *testing.T) {
 			if len(definitions) == 0 {
 				t.Fatal("empty native tool reference")
 			}
-			filename := filepath.Join("..", "skill", "builtin", "packages", strings.ToLower(kind)+"-operations", "SKILL.md")
+			filename := filepath.Join("..", "skill", "builtin", "packages", strings.ToLower(kind)+"-builtin", "SKILL.md")
 			got, err := os.ReadFile(filename)
 			if err != nil {
 				t.Fatal(err)

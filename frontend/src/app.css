@@ -369,6 +369,8 @@ textarea:focus {
   --theme-action: #e7601b;
   --theme-action-hover: #d95716;
   --theme-action-active: #c94e10;
+  --theme-code-keyword: #0550ae;
+  --theme-code-string: #0a6b2f;
   --theme-accent-contrast: #fff;
   --theme-success: #2f7956;
   --theme-warning: #a46719;
@@ -607,6 +609,8 @@ textarea:focus {
   --theme-action: #18a27d;
   --theme-action-hover: #158c6c;
   --theme-action-active: #117557;
+  --theme-code-keyword: #79c0ff;
+  --theme-code-string: #7ee787;
   --theme-accent-contrast: #fff;
   --theme-success: #9fe4cf;
   --theme-warning: #f4d18a;

@@ -7,6 +7,9 @@
     "node": ">=22"
   },
   "scripts": {
+    "predev": "npm run copy:vditor-assets",
+    "prebuild": "npm run copy:vditor-assets",
+    "copy:vditor-assets": "node scripts/copy-vditor-assets.mjs",
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
@@ -19,19 +22,13 @@
   "dependencies": {
     "@iconify-icons/thesvg": "2.0.6",
     "@iconify/svelte": "5.2.2",
-    "@tiptap/core": "^3.35.0",
-    "@tiptap/extension-table": "^3.35.0",
-    "@tiptap/extension-task-item": "^3.35.0",
-    "@tiptap/extension-task-list": "^3.35.0",
-    "@tiptap/markdown": "^3.35.0",
-    "@tiptap/pm": "^3.35.0",
-    "@tiptap/starter-kit": "^3.35.0",
     "highlight.js": "^11.12.0",
     "lucide-svelte": "^1.0.0",
     "marked": "^18.0.11",
     "mermaid": "^12.3.0",
     "simple-icons": "^16.31.0",
-    "svelte": "^5.0.0"
+    "svelte": "^5.0.0",
+    "vditor": "^4.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
