@@ -18,7 +18,7 @@ func (s *Service) EngineProvider() engine.ContextProvider {
 type connectorContextProvider struct{ service *Service }
 
 func (connectorContextProvider) Kinds() []string {
-	return []string{"Host", "Docker", "Kubernetes", "Nacos", "Repository", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RabbitMQ", "NATS", "Elasticsearch", "MinIO"}
+	return []string{"Host", "Docker", "Kubernetes", "Nacos", "Repository", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RocketMQ", "RabbitMQ", "NATS", "Elasticsearch", "MinIO"}
 }
 
 type engineToolAdder func(string, func(context.Context, map[string]any) (engine.ToolResult, error))
@@ -160,6 +160,10 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 		if err := p.service.resolveKafkaTools(ctx, resource, add); err != nil {
 			return nil, nil, err
 		}
+	case "RocketMQ":
+		if err := p.service.resolveRocketMQTools(ctx, resource, add); err != nil {
+			return nil, nil, err
+		}
 	case "Elasticsearch":
 		if err := p.service.resolveElasticsearchTools(ctx, resource, add); err != nil {
 			return nil, nil, err
@@ -183,12 +187,14 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 	if engine.IsDatabaseKind(resource.Kind) {
 		facts = append(facts, engine.ContextFact{ResourceID: resource.ID, Kind: resource.Kind, Summary: map[string]any{"default_database": resource.Config["database"], "default_service_name": resource.Config["service_name"], "application_target": resource.Binding, "authentication": "resource diagnostic credentials; binding username is not a login override", "statistics_scope": "tool-defined database or instance scope; not application-exclusive"}})
 	}
-	if resource.Kind == "Kafka" {
+	if resource.Kind == "Kafka" || resource.Kind == "RocketMQ" {
 		var result engine.ToolResult
 		var collectErr error
 		switch resource.Kind {
 		case "Kafka":
 			result, collectErr = evidenceResult(p.service.InspectKafka(ctx, resource.ID))
+		case "RocketMQ":
+			result, collectErr = evidenceResult(p.service.InspectRocketMQ(ctx, resource.ID))
 		}
 		if collectErr != nil {
 			return nil, nil, collectErr

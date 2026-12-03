@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -235,6 +236,7 @@ func (s *store) InstallBuiltins(ctx context.Context, packages []Package) (int, e
 		return 0, fmt.Errorf("find platform scope for built-in skills: %w", err)
 	}
 	installed := 0
+	retiredNames := make([]string, 0, len(packages)/2)
 	for _, pkg := range packages {
 		if pkg.HasErrors() || strings.TrimSpace(pkg.Document.Body) == "" {
 			return 0, invalid("invalid built-in skill package: " + pkg.Root)
@@ -246,6 +248,9 @@ func (s *store) InstallBuiltins(ctx context.Context, packages []Package) (int, e
 		}
 		if !strings.HasSuffix(name, "-builtin") {
 			return 0, invalid("built-in skill names must use the -builtin suffix")
+		}
+		if base, ok := legacyBuiltinBase(name); ok {
+			retiredNames = append(retiredNames, base+"-builtin")
 		}
 		var skillID, source, existingScopeID string
 		err = tx.QueryRow(ctx, `SELECT id::text,source,scope_id::text FROM skills WHERE lower(name)=lower($1) AND deleted_at IS NULL FOR UPDATE`, name).Scan(&skillID, &source, &existingScopeID)
@@ -280,10 +285,27 @@ func (s *store) InstallBuiltins(ctx context.Context, packages []Package) (int, e
 			return 0, mapStoreError(err)
 		}
 	}
+	if len(retiredNames) > 0 {
+		retiredNames = slices.Compact(slices.Sorted(slices.Values(retiredNames)))
+		if _, err = tx.Exec(ctx, `UPDATE skills
+SET status='inactive',builtin_default_version_id=NULL,updated_at=now()
+WHERE scope_id=$1::uuid AND source='built-in' AND lower(name)=ANY($2::text[])`, scopeID, retiredNames); err != nil {
+			return 0, mapStoreError(err)
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit built-in skill install: %w", err)
 	}
 	return installed, nil
+}
+
+func legacyBuiltinBase(name string) (string, bool) {
+	for _, layer := range []string{"-diagnosis-builtin", "-inspection-builtin"} {
+		if strings.HasSuffix(name, layer) {
+			return strings.TrimSuffix(name, layer), true
+		}
+	}
+	return "", false
 }
 func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin, sourceVersionID, releaseNote string, p Package) (Version, error) {
 	document, err := json.Marshal(p.Document)

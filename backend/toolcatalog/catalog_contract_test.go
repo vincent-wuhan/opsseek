@@ -11,7 +11,7 @@ func TestToolCatalogDocumentsAvailableToolGroups(t *testing.T) {
 	groups := List()
 	groupNames := make(map[string]bool, len(groups))
 	toolNames := make(map[string]bool)
-	wantGroups := []string{"Application", "Host", "Docker", "Kubernetes", "Prometheus", "Loki", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "MongoDB", "Redis", "TongRDS", "Nacos", "代码库", "Kafka", "RabbitMQ", "NATS", "Elasticsearch", "MinIO"}
+	wantGroups := []string{"Application", "Host", "Docker", "Kubernetes", "Prometheus", "Loki", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "MongoDB", "Redis", "TongRDS", "Nacos", "代码库", "Kafka", "RocketMQ", "RabbitMQ", "NATS", "Elasticsearch", "MinIO"}
 	for _, group := range groups {
 		if group.Object == "" || groupNames[group.Object] {
 			t.Fatalf("empty or duplicate tool group %q", group.Object)

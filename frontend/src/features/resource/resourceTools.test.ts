@@ -19,6 +19,7 @@ describe('resourceToolsFor', () => {
       'Prometheus',
       'Loki',
       'Kafka',
+      'RocketMQ',
       'Elasticsearch',
       'Repository'
     ];
@@ -47,6 +48,7 @@ describe('resourceToolsFor', () => {
     expect(resourceToolsFor('Nacos').some(({ name }) => name === 'nacos_health')).toBe(true);
     expect(resourceToolsFor('Prometheus').some(({ name }) => name === 'prometheus_health')).toBe(true);
     expect(resourceToolsFor('Loki').some(({ name }) => name === 'loki_health')).toBe(true);
+    expect(resourceToolsFor('RocketMQ').some(({ name }) => name === 'rocketmq_health')).toBe(true);
     expect(resourceToolsFor('Tempo').some(({ name }) => name === 'tempo_health')).toBe(true);
     expect(resourceToolsFor('Jaeger').some(({ name }) => name === 'jaeger_health')).toBe(true);
     expect(resourceToolsFor('Skywalking').some(({ name }) => name === 'skywalking_health')).toBe(true);

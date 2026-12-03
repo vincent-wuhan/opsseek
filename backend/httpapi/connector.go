@@ -66,6 +66,9 @@ type natsDraftConnectorService interface {
 type kafkaDraftConnectorService interface {
 	TestKafkaDraft(context.Context, connector.KafkaDraftInput) (connector.KafkaDraftCheck, error)
 }
+type rocketMQDraftConnectorService interface {
+	TestRocketMQDraft(context.Context, connector.RocketMQDraftInput) (connector.RocketMQDraftCheck, error)
+}
 type elasticsearchDraftConnectorService interface {
 	TestElasticsearchDraft(context.Context, connector.ElasticsearchDraftInput) (connector.ElasticsearchDraftCheck, error)
 }
@@ -313,6 +316,20 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 				return
 			}
 			check, err := draft.TestKafkaDraft(r.Context(), body)
+			if err != nil {
+				writeConnectorError(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, check)
+		})
+	}
+	if draft, ok := service.(rocketMQDraftConnectorService); ok {
+		router.With(guard(authorization.ResourceUpdate)).Post("/rocketmq/connection-tests", func(w http.ResponseWriter, r *http.Request) {
+			var body connector.RocketMQDraftInput
+			if !decodeRequest(w, r, &body) {
+				return
+			}
+			check, err := draft.TestRocketMQDraft(r.Context(), body)
 			if err != nil {
 				writeConnectorError(w, r, err)
 				return

@@ -95,7 +95,7 @@ func TestEndpointResourceSchemasAllowTimeoutSeconds(t *testing.T) {
 	sql := items[0].sql
 	for _, kind := range []string{
 		"Kubernetes", "Nacos", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager",
-		"PostgreSQL", "Oracle", "RabbitMQ", "NATS", "MinIO", "MySQL", "Redis", "Kafka",
+		"PostgreSQL", "Oracle", "RabbitMQ", "NATS", "MinIO", "MySQL", "Redis", "Kafka", "RocketMQ",
 	} {
 		var schema string
 		for _, line := range strings.Split(sql, "\n") {

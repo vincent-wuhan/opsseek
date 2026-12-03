@@ -649,7 +649,7 @@ func validateResourceInput(scopeID, kind, name string) error {
 
 var directAgentKinds = map[string]struct{}{
 	"Host": {}, "Docker": {}, "Kubernetes": {}, "Nacos": {}, "Redis": {}, "MongoDB": {}, "TongRDS": {},
-	"Kafka": {}, "RabbitMQ": {}, "NATS": {}, "Elasticsearch": {}, "OceanBase": {},
+	"Kafka": {}, "RocketMQ": {}, "RabbitMQ": {}, "NATS": {}, "Elasticsearch": {}, "OceanBase": {},
 	"Oracle": {}, "MySQL": {}, "PostgreSQL": {}, "Prometheus": {}, "Loki": {},
 	"Tempo": {}, "Jaeger": {}, "Skywalking": {}, "Alertmanager": {},
 	"MinIO": {},

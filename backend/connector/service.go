@@ -292,6 +292,16 @@ func (s *Service) InspectKafka(ctx context.Context, resourceID string) (Evidence
 	})
 }
 
+func (s *Service) InspectRocketMQ(ctx context.Context, resourceID string) (Evidence, error) {
+	return s.inspect(ctx, resourceID, CapabilityRocketMQInspect, func(adapter Adapter, runCtx context.Context) (DiagnosticSnapshot, error) {
+		inspector, ok := adapter.(RocketMQInspector)
+		if !ok {
+			return DiagnosticSnapshot{}, connectorError(CategoryUnsupported, "inspect RocketMQ", false, ErrUnsupported)
+		}
+		return inspector.InspectRocketMQ(runCtx)
+	})
+}
+
 func (s *Service) inspect(ctx context.Context, resourceID string, capability Capability, run func(Adapter, context.Context) (DiagnosticSnapshot, error)) (Evidence, error) {
 	item, adapter, err := s.adapter(ctx, resourceID)
 	if err != nil {

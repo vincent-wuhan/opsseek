@@ -231,6 +231,17 @@ export function testDraftKafka(body: {
 }) {
   return api.testDraftKafka(body);
 }
+
+export function testDraftRocketMQ(body: {
+  namesrv_addrs: string[];
+  broker_addr?: string;
+  access_key?: string;
+  secret_key?: string;
+  namespace?: string;
+  timeout_seconds?: number;
+}) {
+  return api.testDraftRocketMQ(body);
+}
 export function testDraftElasticsearch(body: {
   url: string;
   username?: string;

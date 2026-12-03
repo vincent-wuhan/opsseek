@@ -34,7 +34,7 @@ func TestBuiltinSkillToolGuidance(t *testing.T) {
 		"MySQL": s.resolveMySQLTools, "Oracle": s.resolveOracleTools,
 		"OceanBase": s.resolveOceanBaseTools, "MongoDB": s.resolveMongoDBTools,
 		"Redis": s.resolveRedisTools, "TongRDS": s.resolveTongRDSTools, "Nacos": s.resolveNacosTools,
-		"Kafka": s.resolveKafkaTools, "RabbitMQ": s.resolveRabbitMQTools, "NATS": s.resolveNATSTools,
+		"Kafka": s.resolveKafkaTools, "RocketMQ": s.resolveRocketMQTools, "RabbitMQ": s.resolveRabbitMQTools, "NATS": s.resolveNATSTools,
 		"Elasticsearch": s.resolveElasticsearchTools, "MinIO": s.resolveMinIOTools,
 		"Repository": func(ctx context.Context, item engine.ContextResource, add addTool) error {
 			return s.resolveRepositoryTools(ctx, item, add, func(close func() error) {

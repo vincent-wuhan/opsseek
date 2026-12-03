@@ -78,8 +78,10 @@ func TestValidateConfigErrorDoesNotExposeLocalSchemaPath(t *testing.T) {
 }
 
 func TestResourceSubtypeDirectAgentKinds(t *testing.T) {
-	if got := normalizeResourceSubtype("Kafka", ""); got != "Direct" {
-		t.Fatalf("normalizeResourceSubtype(Kafka, empty) = %q, want Direct", got)
+	for _, kind := range []string{"Kafka", "RocketMQ"} {
+		if got := normalizeResourceSubtype(kind, ""); got != "Direct" {
+			t.Fatalf("normalizeResourceSubtype(%s, empty) = %q, want Direct", kind, got)
+		}
 	}
 	for _, subtype := range []string{"Direct", "Agent"} {
 		if err := validateResourceSubtype("Host", subtype); err != nil {

@@ -64,6 +64,9 @@ func DefaultRegistry(limits Limits) (*Registry, error) {
 		{kind: "Kafka", factory: func(target Target) (Adapter, error) {
 			return newKafkaAdapter(target, limits)
 		}},
+		{kind: "RocketMQ", factory: func(target Target) (Adapter, error) {
+			return newRocketMQAdapter(target, limits)
+		}},
 	}
 	for _, registration := range registrations {
 		if err := registry.Register(registration.kind, 1, 0, registration.factory); err != nil {

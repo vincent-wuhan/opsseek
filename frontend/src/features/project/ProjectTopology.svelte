@@ -342,7 +342,7 @@
       )
     )
       return 'database';
-    if (['Kafka', 'RabbitMQ'].includes(kind ?? '')) return 'messaging';
+    if (['Kafka', 'RocketMQ', 'RabbitMQ'].includes(kind ?? '')) return 'messaging';
     if (kind === 'Redis') return 'cache';
     if (kind === 'Nacos') return 'configuration';
     if (kind === 'Repository') return 'repository';

@@ -2215,6 +2215,18 @@ export const api = {
       'api/v1/kafka/connection-tests',
       json(body)
     ),
+  testDraftRocketMQ: (body: {
+    namesrv_addrs: string[];
+    broker_addr?: string;
+    access_key?: string;
+    secret_key?: string;
+    namespace?: string;
+    timeout_seconds?: number;
+  }) =>
+    request<{ status: string; message: string; latency_ms: number }>(
+      'api/v1/rocketmq/connection-tests',
+      json(body)
+    ),
   testDraftElasticsearch: (body: {
     url: string;
     username?: string;

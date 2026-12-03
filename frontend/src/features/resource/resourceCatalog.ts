@@ -43,6 +43,7 @@ export const resourceCategoryOptions: Record<string, string[]> = {
   Redis: ['Direct', 'Agent'],
   TongRDS: ['Direct', 'Agent'],
   Kafka: ['Direct', 'Agent'],
+  RocketMQ: ['Direct', 'Agent'],
   RabbitMQ: ['Direct', 'Agent'],
   NATS: ['Direct', 'Agent'],
   ElasticSearch: ['Direct', 'Agent'],
@@ -73,6 +74,7 @@ export const resourceCatalogDomains: Record<string, string> = {
   MongoDB: '数据库',
   Redis: '数据库',
   Kafka: '微服务',
+  RocketMQ: '微服务',
   RabbitMQ: '微服务',
   NATS: '微服务',
   TongRDS: '数据库',
@@ -115,6 +117,7 @@ export const resourceCatalogTags: Record<string, string[]> = {
   TongRDS: ['键值库'],
   Redis: ['键值库'],
   Kafka: ['消息队列'],
+  RocketMQ: ['消息队列'],
   RabbitMQ: ['消息队列'],
   NATS: ['消息队列'],
   ElasticSearch: ['检索库'],
@@ -212,6 +215,7 @@ export function resourceSubtypeFor(resource: ResourceShape) {
     Docker: 'Direct',
     Redis: 'Direct',
     Kafka: 'Direct',
+    RocketMQ: 'Direct',
     Elasticsearch: 'Direct',
     RabbitMQ: 'Direct',
     NATS: 'Direct',
@@ -243,6 +247,7 @@ export function resourceSubtypeFor(resource: ResourceShape) {
       'Redis',
       'TongRDS',
       'Kafka',
+      'RocketMQ',
       'RabbitMQ',
       'NATS',
       'Elasticsearch',
@@ -288,6 +293,7 @@ export function resourceCategoryIcon(category: string) {
     Redis: 'iconify:simple-icons:redis',
     TongRDS: 'iconify:brand:circle-letter-r',
     Kafka: 'iconify:simple-icons:apache-kafka',
+    RocketMQ: 'iconify:simple-icons:apache',
     RabbitMQ: 'iconify:simple-icons:rabbitmq',
     NATS: 'iconify:simple-icons:natsdotio',
     Elasticsearch: 'iconify:simple-icons:elasticsearch',
@@ -425,6 +431,13 @@ export function resourceEndpointFor(resource: ResourceShape) {
       ? resource.config.brokers.map(String).filter(Boolean)
       : [];
     return brokers.length ? brokers.join(', ') : '未设置 Kafka Broker';
+  }
+  if (resource.kind === 'RocketMQ') {
+    if (String(resource.subtype ?? '').toLowerCase() === 'agent') return 'MCP 代理';
+    const nameservers = Array.isArray(resource.config?.namesrv_addrs)
+      ? resource.config.namesrv_addrs.map(String).filter(Boolean)
+      : [];
+    return nameservers.length ? nameservers.join(', ') : '未设置 RocketMQ NameServer';
   }
   if (resource.kind === 'MongoDB') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')

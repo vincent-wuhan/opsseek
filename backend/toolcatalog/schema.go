@@ -171,6 +171,15 @@ func kafkaSchema(name string) json.RawMessage {
 	}
 }
 
+func rocketMQSchema(name string) json.RawMessage {
+	switch name {
+	case "rocketmq_topic_routes":
+		return json.RawMessage(`{"type":"object","required":["topic"],"properties":{"topic":{"type":"string","minLength":1,"description":"RocketMQ Topic 名称。"}},"additionalProperties":false}`)
+	default:
+		return json.RawMessage(`{"type":"object","additionalProperties":false}`)
+	}
+}
+
 func natsSchema(name string) json.RawMessage {
 	switch name {
 	case "nats_streams":

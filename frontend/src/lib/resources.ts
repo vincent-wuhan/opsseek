@@ -19,6 +19,7 @@ export const endpointResourceKinds = [
   'PostgreSQL',
   'Oracle',
   'RabbitMQ',
+  'RocketMQ',
   'NATS',
   'MinIO',
   'MySQL',
@@ -46,6 +47,7 @@ export const resourceDomainKinds = [
   'OceanBase',
   'Redis',
   'Kafka',
+  'RocketMQ',
   'RabbitMQ',
   'NATS',
   'Elasticsearch',
@@ -77,11 +79,13 @@ export function resourceHasConnector(resource: Resource) {
     'Oracle',
     'OceanBase',
     'RabbitMQ',
+    'RocketMQ',
     'NATS',
     'MinIO',
     'MySQL',
     'Redis',
-    'Kafka'
+    'Kafka',
+    'RocketMQ'
   ].includes(resource.kind);
 }
 
@@ -105,6 +109,8 @@ export function brandNameFor(resource: ResourceShape) {
     oceanbase: 'OceanBase',
     kafka: 'Kafka',
     apachekafka: 'Kafka',
+    rocketmq: 'RocketMQ',
+    apacherocketmq: 'RocketMQ',
     rabbitmq: 'RabbitMQ',
     nats: 'NATS',
     elastic: 'Elastic',

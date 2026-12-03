@@ -16,6 +16,7 @@
   export let editingRedis = false;
   export let editingNacos = false;
   export let editingKafka = false;
+  export let editingRocketMQ = false;
   export let editingElasticsearch = false;
   export let editingRepository = false;
   export let basicConfigurationComplete = false;
@@ -33,6 +34,7 @@
   export let redisConfigurationComplete = false;
   export let nacosConfigurationComplete = false;
   export let kafkaConfigurationComplete = false;
+  export let rocketMQConfigurationComplete = false;
   export let elasticsearchConfigurationComplete = false;
   export let repositoryConfigurationComplete = false;
   export let busy = false;
@@ -55,6 +57,7 @@
   export let onContinueRedis: () => void = () => {};
   export let onContinueNacos: () => void = () => {};
   export let onContinueKafka: () => void = () => {};
+  export let onContinueRocketMQ: () => void = () => {};
   export let onContinueElasticsearch: () => void = () => {};
   export let onContinueRepository: () => void = () => {};
   export let onSubmitMcp: () => void = () => {};
@@ -70,6 +73,7 @@
   export let onSubmitRedis: () => void = () => {};
   export let onSubmitNacos: () => void = () => {};
   export let onSubmitKafka: () => void = () => {};
+  export let onSubmitRocketMQ: () => void = () => {};
   export let onSubmitElasticsearch: () => void = () => {};
   export let onSubmitRepository: () => void = () => {};
 </script>
@@ -304,6 +308,22 @@
         disabled={!kafkaConfigurationComplete}
         type="button"
         on:click={() => kafkaConfigurationComplete && onSelectStep(3)}
+        ><b>3</b><span>总结核验</span></button
+      >
+    {:else if kind === 'RocketMQ'}
+      <button
+        class:active={step === 2}
+        class:done={step > 2}
+        disabled={!basicConfigurationComplete}
+        type="button"
+        on:click={() => basicConfigurationComplete && onSelectStep(2)}
+        ><b>2</b><span>RocketMQ 配置</span></button
+      >
+      <button
+        class:active={step === 3}
+        disabled={!rocketMQConfigurationComplete}
+        type="button"
+        on:click={() => rocketMQConfigurationComplete && onSelectStep(3)}
         ><b>3</b><span>总结核验</span></button
       >
     {:else if kind === 'Elasticsearch'}
@@ -630,6 +650,12 @@
             disabled={busy || !scopeSelected}
             >{editingKafka ? '保存' : '创建'}</button
           >
+        {:else if kind === 'RocketMQ' && step === 2}
+          <button class="secondary" type="button" on:click={() => onSelectStep(1)}>上一步</button
+          ><button class="primary" type="button" on:click={onContinueRocketMQ}>下一步</button>
+        {:else if kind === 'RocketMQ' && step === 3}
+          <button class="secondary" type="button" on:click={() => onSelectStep(2)}>上一步</button
+          ><button class="primary" type="button" on:click={onSubmitRocketMQ} disabled={busy || !scopeSelected}>{editingRocketMQ ? '保存' : '创建'}</button>
         {:else if kind === 'Elasticsearch' && step === 2}
           <button
             class="secondary"

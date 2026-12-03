@@ -209,17 +209,17 @@ func TestResolvePlanDistinguishesAbsentAndEmptyTools(t *testing.T) {
 }
 
 func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
-	doc, err := ParseDocument([]byte("---\nname: application-builtin\ndescription: Inspect an application.\n---\nUse application context."))
+	doc, err := ParseDocument([]byte("---\nname: application-diagnosis-builtin\ndescription: Inspect an application.\n---\nUse application context."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	version := Version{ID: "version", SkillID: "builtin", Status: "published", Document: doc}
 	for _, source := range []string{"built-in", "user"} {
 		t.Run(source, func(t *testing.T) {
-			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Name: "application-builtin", Source: source, Status: "active", DefaultVersionID: "version"}}
+			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Name: "application-diagnosis-builtin", Source: source, Status: "active", DefaultVersionID: "version"}}
 			service := NewService(planStore{version: version, builtin: catalog.item}, catalog, nil)
 			ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope"}})
-			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-builtin")
+			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-diagnosis-builtin")
 			if source == "built-in" {
 				if resolveErr != nil || plan.SourceSkillID != "builtin" || plan.Instruction != "Use application context." {
 					t.Fatalf("plan=%+v err=%v", plan, resolveErr)

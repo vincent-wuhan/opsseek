@@ -52,7 +52,7 @@ func TestMCPInputSchemaCombinesCanonicalArgumentsWithConnectionFields(t *testing
 }
 
 func TestHealthToolNamesHaveRegisteredContracts(t *testing.T) {
-	for _, kind := range []string{"Host", "Docker", "Kubernetes", "Nacos", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RabbitMQ", "NATS", "Elasticsearch", "MinIO", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"} {
+	for _, kind := range []string{"Host", "Docker", "Kubernetes", "Nacos", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RocketMQ", "RabbitMQ", "NATS", "Elasticsearch", "MinIO", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"} {
 		name, ok := HealthToolName(kind)
 		if !ok {
 			t.Fatalf("%s has no health tool", kind)

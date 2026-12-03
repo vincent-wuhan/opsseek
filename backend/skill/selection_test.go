@@ -99,7 +99,7 @@ func TestBuiltinSelectionDefersBroadContexts(t *testing.T) {
 	}
 }
 
-func TestBuiltinSelectionMatchesObjectsAndRanksUsageWithoutHardGate(t *testing.T) {
+func TestBuiltinSelectionMatchesObjectsAndRanksUsage(t *testing.T) {
 	input := engine.SkillSelectionContext{Purpose: engine.PurposeDiagnosis, Question: "数据库连接为什么耗尽"}
 	kinds := map[string]bool{"postgresql": true, "repository": true}
 	db, _ := matchBuiltinSkill("PostgreSQL", "诊断,数据库,连接", "查询数据库", input, kinds)
@@ -110,8 +110,33 @@ func TestBuiltinSelectionMatchesObjectsAndRanksUsageWithoutHardGate(t *testing.T
 	if missing, _ := matchBuiltinSkill("Host", "诊断", "主机", input, kinds); missing != 0 {
 		t.Fatal("unrelated object matched")
 	}
+	if inspection, _ := matchBuiltinSkill("PostgreSQL", "巡检,数据库", "数据库巡检", input, kinds); inspection == 0 {
+		t.Fatal("matching resource unexpectedly excluded")
+	}
 	if untagged, _ := matchBuiltinSkill("PostgreSQL", "", "数据库", input, kinds); untagged == 0 {
 		t.Fatal("untagged skill excluded")
+	}
+}
+
+func TestBuiltinSelectionExcludesOppositePurpose(t *testing.T) {
+	service := NewService(nil, nil, nil)
+	catalog := []engine.BuiltinSkillSummary{
+		{Source: "built-in", Identifier: "postgresql-diagnosis-builtin", ApplicableObjects: "PostgreSQL", Tags: "诊断,数据库"},
+		{Source: "built-in", Identifier: "postgresql-inspection-builtin", ApplicableObjects: "PostgreSQL", Tags: "巡检,数据库"},
+	}
+	items, err := service.SelectBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{Catalog: catalog, ObjectKinds: []string{"PostgreSQL"}, Purpose: engine.PurposeDiagnosis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Identifier != "postgresql-diagnosis-builtin" {
+		t.Fatalf("diagnosis selection=%+v", items)
+	}
+	items, err = service.SelectBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{Catalog: catalog, ObjectKinds: []string{"PostgreSQL"}, Purpose: engine.PurposeInspection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Identifier != "postgresql-inspection-builtin" {
+		t.Fatalf("inspection selection=%+v", items)
 	}
 }
 

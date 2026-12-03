@@ -20,6 +20,8 @@ export function resourceAddStepTitle(step: number, kind: string, subtype = '') {
     return [`${kind} 配置`, '总结核验'][step - 2] ?? `${kind} 配置`;
   if (kind === 'RabbitMQ')
     return ['RabbitMQ 配置', '总结核验'][step - 2] ?? 'RabbitMQ 配置';
+  if (kind === 'RocketMQ')
+    return ['RocketMQ 配置', '总结核验'][step - 2] ?? 'RocketMQ 配置';
   if (kind === 'MinIO')
     return ['MinIO 配置', '总结核验'][step - 2] ?? 'MinIO 配置';
   if (kind === 'Repository')
@@ -78,6 +80,10 @@ export function resourceAddStepDescription(
     return step === 2
       ? '配置 RabbitMQ Management API 连接方式和凭据。'
       : '确认配置并核验 RabbitMQ 连接。';
+  if (kind === 'RocketMQ')
+    return step === 2
+      ? '配置 RocketMQ NameServer、可选 Broker 与访问凭据。'
+      : '确认配置并核验 RocketMQ 连接。';
   if (kind === 'MinIO')
     return step === 2
       ? '配置 MinIO S3 API 连接方式和凭据。'

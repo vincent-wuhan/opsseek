@@ -211,6 +211,7 @@ const namesToIDs: Record<string, string> = {
   'Model Context Protocol': 'iconify:simple-icons:modelcontextprotocol',
   Anthropic: 'iconify:simple-icons:anthropic',
   Kafka: 'iconify:simple-icons:apache-kafka',
+  RocketMQ: 'iconify:simple-icons:apache',
   Docker: 'iconify:simple-icons:docker',
   Datadog: 'iconify:simple-icons:datadog',
   Elastic: 'iconify:simple-icons:elastic',

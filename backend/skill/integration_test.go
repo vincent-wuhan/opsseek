@@ -286,6 +286,19 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 1 {
 		t.Fatalf("first install: %d %v", installed, err)
 	}
+	legacy := builtinTestPackage(t, "builtin-layered-builtin", "legacy")
+	diagnosis := builtinTestPackage(t, "builtin-layered-diagnosis-builtin", "diagnosis")
+	inspection := builtinTestPackage(t, "builtin-layered-inspection-builtin", "inspection")
+	if installed, err := store.InstallBuiltins(ctx, []Package{legacy}); err != nil || installed != 1 {
+		t.Fatalf("legacy install: %d %v", installed, err)
+	}
+	if installed, err := store.InstallBuiltins(ctx, []Package{diagnosis, inspection}); err != nil || installed != 2 {
+		t.Fatalf("layered install: %d %v", installed, err)
+	}
+	var legacyStatus string
+	if err = pool.QueryRow(ctx, `SELECT status FROM skills WHERE name='builtin-layered-builtin'`).Scan(&legacyStatus); err != nil || legacyStatus != "inactive" {
+		t.Fatalf("legacy built-in status=%q err=%v", legacyStatus, err)
+	}
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 0 {
 		t.Fatalf("same install: %d %v", installed, err)
 	}

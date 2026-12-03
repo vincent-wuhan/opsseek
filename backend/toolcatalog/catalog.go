@@ -23,6 +23,7 @@ import (
 	"opsseek/backend/tool/rabbitmq"
 	"opsseek/backend/tool/redis"
 	"opsseek/backend/tool/repository"
+	"opsseek/backend/tool/rocketmq"
 	"opsseek/backend/tool/tongrds"
 )
 
@@ -86,6 +87,8 @@ func HealthToolName(kind string) (string, bool) {
 		return "mongodb_health", true
 	case "kafka":
 		return "kafka_health", true
+	case "rocketmq":
+		return "rocketmq_health", true
 	case "rabbitmq":
 		return "rabbitmq_health", true
 	case "nats":
@@ -407,6 +410,7 @@ func buildToolCatalog() []Group {
 		databaseCatalogGroup("Oracle", oracle.ListTools(), func(item oracle.ToolInfo) (string, string) { return item.Name, item.Description }, "oracle"),
 		databaseCatalogGroup("OceanBase", oceanbase.ListTools(), func(item oceanbase.ToolInfo) (string, string) { return item.Name, item.Description }, "oceanbase"),
 		toolInfoGroup("Kafka", kafka.ListTools(), func(item kafka.ToolInfo) (string, string) { return item.Name, item.Description }, func(name string) json.RawMessage { return kafkaSchema(name) }),
+		toolInfoGroup("RocketMQ", rocketmq.ListTools(), func(item rocketmq.ToolInfo) (string, string) { return item.Name, item.Description }, func(name string) json.RawMessage { return rocketMQSchema(name) }),
 		toolInfoGroup("RabbitMQ", rabbitmq.ListTools(), func(item rabbitmq.ToolInfo) (string, string) { return item.Name, item.Description }, func(string) json.RawMessage { return rmqSchema() }),
 		toolInfoGroup("NATS", nats.ListTools(), func(item nats.ToolInfo) (string, string) { return item.Name, item.Description }, func(name string) json.RawMessage { return natsSchema(name) }),
 		toolInfoGroup("Elasticsearch", elasticsearch.ListTools(), func(item elasticsearch.ToolInfo) (string, string) { return item.Name, item.Description }, func(name string) json.RawMessage { return esSchema(name) }),

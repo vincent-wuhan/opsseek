@@ -24,6 +24,7 @@ const (
 	CapabilityOceanBaseHealth      Capability = "oceanbase_health"
 	CapabilityRabbitMQInspect      Capability = "rabbitmq_inspect"
 	CapabilityKafkaInspect         Capability = "kafka_inspect"
+	CapabilityRocketMQInspect      Capability = "rocketmq_inspect"
 	CapabilityElasticsearchInspect Capability = "elasticsearch_inspect"
 	CapabilityMinIOInspect         Capability = "minio_inspect"
 	CapabilityMongoDBInspect       Capability = "mongodb_inspect"
@@ -156,6 +157,10 @@ type RedisInspector interface {
 
 type KafkaInspector interface {
 	InspectKafka(context.Context) (DiagnosticSnapshot, error)
+}
+
+type RocketMQInspector interface {
+	InspectRocketMQ(context.Context) (DiagnosticSnapshot, error)
 }
 
 type Limits struct {

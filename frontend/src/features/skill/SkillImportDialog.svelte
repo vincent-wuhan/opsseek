@@ -61,7 +61,7 @@
   let createCompatibility = '';
   let createAllowedTools = '';
   let createSkillVersion = '1.0.0';
-  let createTags = '诊断, 巡检';
+  let createTags = '';
   type CreateFile = {
     path: string;
     content: string | File;
@@ -90,7 +90,7 @@
   let createTabs: HTMLElement;
   let workspaceKey = '';
   let workspaceMode = false;
-  let source = `---\nname: my-skill\ndescription: ${JSON.stringify(createDescription)}\nmetadata:\n  display: my-skill\n  version: 1.0.0\n  objects: ""\n  tags: 诊断, 巡检\nlicense: MIT\ncompatibility: ""\nallowed-tools: ""\n---\n\n# 适用范围\n\n说明适合处理的对象和问题。\n\n# 对象关系\n\n说明调查时需要区分的对象与关系。\n\n# 工具指引\n\n说明可用工具的用途、参数来源和结果边界；具体 Schema 以运行时工具目录为准。\n\n# 诊断策略\n\n说明调查思路、诊断项与结论规范。\n\n# 巡检要则\n\n说明适合巡检的项目和报告要求。\n\n# 边界说明\n\n说明不可推断、不可执行或需要明确披露的限制。`;
+  let source = `---\nname: my-skill\ndescription: ${JSON.stringify(createDescription)}\nmetadata:\n  display: my-skill\n  version: 1.0.0\n  objects: ""\n  tags: ""\nlicense: MIT\ncompatibility: ""\nallowed-tools: ""\n---\n\n# [技能中文/英文标题]\n\n## 1. 目标与适用范围\n\n- **核心目标**：用一句话说明该技能要解决的最终问题。\n- **适用场景**：列出适合触发该技能的典型任务。\n- **非适用边界**：说明哪些情况不应使用本技能或需要转交其他流程。\n\n## 2. 安全与执行红线\n\n1. **权限边界**：明确只读操作与写操作限制；未经用户明确确认，不执行变更、删除、重启等高危动作。\n2. **敏感信息保护**：禁止在日志或输出中明文打印密码、Token、私钥或敏感业务数据。\n3. **失败降级**：缺少非核心依赖、权限不足或部分数据源不可用时，记录原因并继续完成其余可用检查。\n\n## 3. 输入与输出约定\n\n- **输入参数（可选）**：说明 target、mode、threshold 等参数的含义、默认值和自动探测策略。\n- **输出交付物**：明确报告、JSON 或文件等交付形式，以及必须包含的模块。\n\n## 4. 标准执行工作流\n\n1. **前置探活与信息采集**：检查运行环境、依赖工具与目标可用性；关键参数无法推断时先向用户简短确认。\n2. **核心处理 / 数据收集**：执行分析、脚本调用或规则校验，优先复用包内 references/ 与 scripts/ 的既有逻辑。\n3. **诊断关联与分级判定**：归纳结果、去噪并进行严重程度分级。\n4. **结果校验与报告输出**：核对输出完整性、准确性和安全边界，再输出最终结论。\n\n## 5. 判定规则与参考映射\n\n| 检查项 / 维度 | 正常标准 | 警告阈值 | 严重阈值 | 常见根因方向 |\n| :--- | :--- | :--- | :--- | :--- |\n| 指标 A | 说明正常标准 | 说明警告条件 | 说明严重条件 | 说明常见触发原因 |\n| 指标 B | 说明正常标准 | 说明警告条件 | 说明严重条件 | 说明常见触发原因 |\n\n> 较长规则或命令可放入 references/，并在此处链接说明。\n\n## 6. 输出报告模板\n\n### 核心结论\n- **整体状态**：正常 / 存在隐患 / 需立即处理\n- **一句话摘要**：概括最关键的发现或执行结果。\n\n### 异常与风险明细\n- **[严重程度] 问题标题**：现象与指标、可能根因、影响范围。\n\n### 关键数据 / 执行摘要\n- 列出核心指标快照、处理统计或变更清单。\n\n### 下一步建议\n1. **立即处理（高优先级）**：给出可直接执行的排查或止血动作。\n2. **长期优化（中低优先级）**：给出预防、自动化或配置优化建议。`;
   let lastSource = source;
   let candidates: SkillPackage[] = [];
   let selected: string[] = [];

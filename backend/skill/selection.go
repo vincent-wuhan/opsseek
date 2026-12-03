@@ -36,6 +36,9 @@ func (s *Service) SelectBuiltinSkills(ctx context.Context, scopeID string, input
 	}
 	candidates := []candidate{}
 	for _, item := range items {
+		if item.Source == "built-in" && !matchesPurpose(item.Tags, input.Purpose) {
+			continue
+		}
 		score, reason := matchBuiltinSkill(item.ApplicableObjects, item.Tags, item.Description, input, kinds)
 		if score == 0 {
 			continue
@@ -178,7 +181,7 @@ func matchBuiltinSkill(objects, usage, description string, input engine.SkillSel
 		if strings.Contains(question, tag) {
 			score += 30
 		}
-		if tag == string(input.Purpose) || input.Purpose == engine.PurposeDiagnosis && tag == "诊断" || input.Purpose == engine.PurposeInspection && tag == "巡检" {
+		if matchesPurpose(tag, input.Purpose) {
 			score += 10
 		}
 	}
@@ -192,4 +195,22 @@ func matchBuiltinSkill(objects, usage, description string, input engine.SkillSel
 		}
 	}
 	return score, fmt.Sprintf("适用对象匹配 %s；根据任务用途、问题与技能描述排序", matched)
+}
+
+func matchesPurpose(usage string, purpose engine.Purpose) bool {
+	if purpose != engine.PurposeDiagnosis && purpose != engine.PurposeInspection {
+		return true
+	}
+	expected := string(purpose)
+	if purpose == engine.PurposeDiagnosis {
+		expected = "诊断"
+	} else {
+		expected = "巡检"
+	}
+	for _, tag := range splitApplicableObjects(usage) {
+		if tag == expected || tag == string(purpose) {
+			return true
+		}
+	}
+	return false
 }

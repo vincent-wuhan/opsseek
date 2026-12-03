@@ -178,6 +178,12 @@ const toolsByKind: Record<string, ResourceTool[]> = {
     tool('kafka_cluster_info', '读取 Kafka 控制器和 Broker 元数据'),
     tool('kafka_topic_partitions', '读取指定 Kafka Topic 的分区')
   ],
+  RocketMQ: [
+    tool('rocketmq_health', '检查 RocketMQ NameServer 连通性和 Topic 汇总'),
+    tool('rocketmq_topics', '列出 RocketMQ Topic'),
+    tool('rocketmq_topic_routes', '读取指定 RocketMQ Topic 的队列路由'),
+    tool('rocketmq_subscription_groups', '读取已配置 Broker 的 RocketMQ 订阅组')
+  ],
   Elasticsearch: [
     tool('elasticsearch_health', '读取 Elasticsearch 集群健康状态'),
     tool('elasticsearch_cluster_info', '读取 Elasticsearch 集群元数据'),

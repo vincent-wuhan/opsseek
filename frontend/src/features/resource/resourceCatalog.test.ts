@@ -60,6 +60,7 @@ describe('resource catalog types and tags', () => {
     expect(resourceCatalogTagsFor('TongHttpServer')).toEqual(['前端代理']);
     expect(resourceCatalogTagsFor('RabbitMQ')).toEqual(['消息队列']);
     expect(resourceCatalogTagsFor('Kafka')).toEqual(['消息队列']);
+    expect(resourceCatalogTagsFor('RocketMQ')).toEqual(['消息队列']);
     expect(resourceCatalogTagsFor('NATS')).toEqual(['消息队列']);
     expect(resourceDomainFor('NATS')).toBe('微服务');
     expect(resourceCategoryOptions.NATS).toEqual(['Direct', 'Agent']);
@@ -121,6 +122,7 @@ describe('resource catalog types and tags', () => {
     expect(resourceDomainFor('Redis')).toBe('数据库');
     expect(resourceDomainFor('TongRDS')).toBe('数据库');
     expect(resourceDomainFor('Kafka')).toBe('微服务');
+    expect(resourceDomainFor('RocketMQ')).toBe('微服务');
     expect(resourceDomainFor('RabbitMQ')).toBe('微服务');
     expect(resourceDomainFor('NATS')).toBe('微服务');
   });

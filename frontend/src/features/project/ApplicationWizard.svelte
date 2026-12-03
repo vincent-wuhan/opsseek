@@ -970,7 +970,7 @@
     if (!resource) return 'other';
     if (['PostgreSQL', 'MySQL', 'Oracle', 'OceanBase'].includes(resource.kind))
       return 'database';
-    if (['Kafka', 'RabbitMQ'].includes(resource.kind)) return 'messaging';
+    if (['Kafka', 'RocketMQ', 'RabbitMQ'].includes(resource.kind)) return 'messaging';
     if (resource.kind === 'Redis') return 'cache';
     if (resource.kind === 'Nacos') return 'configuration';
     if (resource.kind === 'Repository') return 'repository';

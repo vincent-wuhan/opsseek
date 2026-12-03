@@ -32,17 +32,32 @@ func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
 				t.Errorf("%s must include %s", pkg.Document.FrontMatter.Name, key)
 			}
 		}
-		for _, heading := range []string{"适用范围", "调查路径", "工具协同", "证据边界", "巡检要点", "报告口径"} {
+		for _, heading := range []string{"1. 目标与适用范围", "2. 安全与执行红线", "3. 输入与输出约定", "4. 标准执行工作流", "5. 判定规则与参考映射", "6. 输出报告模板"} {
 			if !strings.Contains(pkg.Document.Body, "\n## "+heading+"\n") {
 				t.Errorf("%s must document %s", pkg.Document.FrontMatter.Name, heading)
 			}
 		}
+		isDiagnosis := strings.HasSuffix(pkg.Document.FrontMatter.Name, "-diagnosis-builtin")
+		isInspection := strings.HasSuffix(pkg.Document.FrontMatter.Name, "-inspection-builtin")
+		if !isDiagnosis && !isInspection {
+			t.Errorf("%s must declare a diagnostic or inspection layer", pkg.Document.FrontMatter.Name)
+		}
+		tags := pkg.Document.FrontMatter.Metadata["tags"]
+		if isDiagnosis && (!strings.Contains(tags, "诊断") || strings.Contains(tags, "巡检")) {
+			t.Errorf("%s must only route as a diagnosis skill, tags=%q", pkg.Document.FrontMatter.Name, tags)
+		}
+		if isInspection && (!strings.Contains(tags, "巡检") || strings.Contains(tags, "诊断")) {
+			t.Errorf("%s must only route as an inspection skill, tags=%q", pkg.Document.FrontMatter.Name, tags)
+		}
 		got = append(got, pkg.Document.FrontMatter.Name)
 	}
 	slices.Sort(got)
-	want := []string{
-		"alertmanager-builtin", "application-builtin", "artifact-builtin", "docker-builtin", "elasticsearch-builtin", "host-builtin", "jaeger-builtin", "kafka-builtin", "knowledgebase-builtin", "kubernetes-builtin", "loki-builtin", "mcp-builtin", "minio-builtin", "mongodb-builtin", "mysql-builtin", "nacos-builtin", "nats-builtin", "nginx-builtin", "oceanbase-builtin", "oracle-builtin", "postgresql-builtin", "prometheus-builtin", "rabbitmq-builtin", "redis-builtin", "repository-builtin", "skywalking-builtin", "tempo-builtin", "tong-http-server-builtin", "tongrds-builtin",
+	bases := []string{"alertmanager", "application", "artifact", "docker", "elasticsearch", "host", "jaeger", "kafka", "knowledgebase", "kubernetes", "loki", "mcp", "minio", "mongodb", "mysql", "nacos", "nats", "nginx", "oceanbase", "oracle", "postgresql", "prometheus", "rabbitmq", "redis", "repository", "rocketmq", "skywalking", "tempo", "tong-http-server", "tongrds"}
+	want := make([]string, 0, len(bases)*2)
+	for _, base := range bases {
+		want = append(want, base+"-diagnosis-builtin", base+"-inspection-builtin")
 	}
+	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("built-in skills mismatch\n got: %v\nwant: %v", got, want)
 	}

@@ -34,6 +34,8 @@
   import NacosReviewStep from './NacosReviewStep.svelte';
   import KafkaConnectionStep from './KafkaConnectionStep.svelte';
   import KafkaReviewStep from './KafkaReviewStep.svelte';
+  import RocketMQConnectionStep from './RocketMQConnectionStep.svelte';
+  import RocketMQReviewStep from './RocketMQReviewStep.svelte';
   import ElasticsearchConnectionStep from './ElasticsearchConnectionStep.svelte';
   import ElasticsearchReviewStep from './ElasticsearchReviewStep.svelte';
   import RabbitMQConnectionStep from './RabbitMQConnectionStep.svelte';
@@ -78,6 +80,7 @@
     testDraftTongRDS,
     testDraftNacos,
     testDraftKafka,
+    testDraftRocketMQ,
     testDraftElasticsearch,
     testDraftRabbitMQ,
     testDraftNATS,
@@ -434,6 +437,17 @@
   let kafkaConfigurationAttempted = false;
   let kafkaDraftTest: any = null;
   let editingKafkaResourceId = '';
+  let rocketMQAccessMode: 'direct' | 'agent' = 'direct';
+  let rocketMQNameServers = '';
+  let rocketMQBrokerAddress = '';
+  let rocketMQNamespace = '';
+  let rocketMQAccessKey = '';
+  let rocketMQSecretKey = '';
+  let rocketMQTimeoutSeconds = 10;
+  let rocketMQMCPResourceId = '';
+  let rocketMQConfigurationAttempted = false;
+  let rocketMQDraftTest: any = null;
+  let editingRocketMQResourceId = '';
   let elasticsearchAccessMode: 'direct' | 'agent' = 'direct';
   let elasticsearchURL = '';
   let elasticsearchUsername = '';
@@ -588,6 +602,7 @@
       (resourceKind === 'OceanBase' && resourceAddStep === 3) ||
       (isRedisCompatibleKind() && resourceAddStep === 3) ||
       (resourceKind === 'Kafka' && resourceAddStep === 3) ||
+      (resourceKind === 'RocketMQ' && resourceAddStep === 3) ||
       (resourceKind === 'Nacos' && resourceAddStep === 3) ||
       (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
       (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
@@ -609,6 +624,7 @@
       (resourceKind === 'OceanBase' && resourceAddStep === 3) ||
       (isRedisCompatibleKind() && resourceAddStep === 3) ||
       (resourceKind === 'Kafka' && resourceAddStep === 3) ||
+      (resourceKind === 'RocketMQ' && resourceAddStep === 3) ||
       (resourceKind === 'Nacos' && resourceAddStep === 3) ||
       (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
       (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
@@ -665,6 +681,8 @@
                               timeoutSeconds: kafkaTimeoutSeconds,
                               mcpServerResourceId: kafkaMCPResourceId
                             })
+                          : resourceKind === 'RocketMQ'
+                            ? JSON.stringify(rocketMQDraft())
                           : resourceKind === 'Elasticsearch'
                             ? JSON.stringify({
                                 accessMode: elasticsearchAccessMode,
@@ -723,6 +741,8 @@
                         ? testRedisDraftConnection()
                         : resourceKind === 'Kafka'
                           ? testKafkaDraftConnection()
+                          : resourceKind === 'RocketMQ'
+                            ? testRocketMQDraftConnection()
                           : resourceKind === 'Elasticsearch'
                             ? testElasticsearchDraftConnection()
                             : resourceKind === 'RabbitMQ'
@@ -1197,6 +1217,10 @@
       openKafkaWorkflowForEdit(resource);
       return;
     }
+    if (resource.kind === 'RocketMQ') {
+      openRocketMQWorkflowForEdit(resource);
+      return;
+    }
     if (resource.kind === 'Elasticsearch') {
       openElasticsearchWorkflowForEdit(resource);
       return;
@@ -1464,6 +1488,7 @@
     editingRedisResourceId = '';
     editingNacosResourceId = '';
     editingKafkaResourceId = '';
+    editingRocketMQResourceId = '';
     editingElasticsearchResourceId = '';
     editingRabbitMQResourceId = '';
     editingNATSResourceId = '';
@@ -1484,6 +1509,7 @@
       editingRedisResourceId ||
       editingNacosResourceId ||
       editingKafkaResourceId ||
+      editingRocketMQResourceId ||
       editingElasticsearchResourceId ||
       editingRabbitMQResourceId ||
       editingNATSResourceId ||
@@ -1505,6 +1531,7 @@
       'Redis',
       'Nacos',
       'Kafka',
+      'RocketMQ',
       'Elasticsearch',
       'RabbitMQ',
       'NATS',
@@ -1557,6 +1584,9 @@
           return;
         case 'Kafka':
           continueKafkaAdd();
+          return;
+        case 'RocketMQ':
+          continueRocketMQAdd();
           return;
         case 'Elasticsearch':
           continueElasticsearchAdd();
@@ -1619,6 +1649,9 @@
       case 'Kafka':
         void runResourceAction(saveKafkaWorkflow);
         return;
+      case 'RocketMQ':
+        void runResourceAction(saveRocketMQWorkflow);
+        return;
       case 'Elasticsearch':
         void runResourceAction(saveElasticsearchWorkflow);
         return;
@@ -1679,6 +1712,7 @@
       resetRedisDraft();
       resetNacosDraft();
       resetKafkaDraft();
+      resetRocketMQDraft();
       resetElasticsearchDraft();
       resetRabbitMQDraft();
       resetNATSDraft();
@@ -1725,6 +1759,7 @@
       resetOracleDraft();
       resetOceanBaseDraft();
       resetKafkaDraft();
+      resetRocketMQDraft();
       resetElasticsearchDraft();
       resetRabbitMQDraft();
       resetNATSDraft();
@@ -1752,6 +1787,9 @@
         subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
     if (resourceKind === 'Kafka')
       kafkaAccessMode =
+        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
+    if (resourceKind === 'RocketMQ')
+      rocketMQAccessMode =
         subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
     if (resourceKind === 'Elasticsearch')
       elasticsearchAccessMode =
@@ -1940,6 +1978,19 @@
     kafkaConfigurationAttempted = false;
     kafkaDraftTest = null;
     editingKafkaResourceId = '';
+  }
+  function resetRocketMQDraft() {
+    rocketMQAccessMode = 'direct';
+    rocketMQNameServers = '';
+    rocketMQBrokerAddress = '';
+    rocketMQNamespace = '';
+    rocketMQAccessKey = '';
+    rocketMQSecretKey = '';
+    rocketMQTimeoutSeconds = 10;
+    rocketMQMCPResourceId = '';
+    rocketMQConfigurationAttempted = false;
+    rocketMQDraftTest = null;
+    editingRocketMQResourceId = '';
   }
   function resetElasticsearchDraft() {
     elasticsearchAccessMode = 'direct';
@@ -2301,6 +2352,7 @@
       case 'TongRDS': return editingRedisResourceId;
       case 'Nacos': return editingNacosResourceId;
       case 'Kafka': return editingKafkaResourceId;
+      case 'RocketMQ': return editingRocketMQResourceId;
       case 'Elasticsearch': return editingElasticsearchResourceId;
       case 'RabbitMQ': return editingRabbitMQResourceId;
       case 'NATS': return editingNATSResourceId;
@@ -2889,6 +2941,69 @@
       kafkaDraftTest = { error: describeError(error, 'Kafka 连接测试失败') };
     }
   }
+  function rocketMQDraft() {
+    return {
+      accessMode: rocketMQAccessMode,
+      namesrvAddrs: rocketMQNameServers
+        .split(/[\n,]+/)
+        .map((value) => value.trim())
+        .filter(Boolean),
+      brokerAddr: rocketMQBrokerAddress.trim(),
+      namespace: rocketMQNamespace.trim(),
+      accessKey: rocketMQAccessKey.trim(),
+      secretKey: rocketMQSecretKey,
+      timeoutSeconds: Number(rocketMQTimeoutSeconds),
+      mcpServerResourceId: rocketMQMCPResourceId
+    };
+  }
+  function rocketMQConfigurationComplete() {
+    if (rocketMQAccessMode === 'agent' && !rocketMQMCPResourceId) return false;
+    if (rocketMQAccessMode === 'agent' && !rocketMQNameServers.trim()) return true;
+    return rocketMQNameServers
+      .split(/[\n,]+/)
+      .map((value) => value.trim())
+      .filter(Boolean).length > 0;
+  }
+  function resetRocketMQDraftTest() {
+    rocketMQDraftTest = null;
+  }
+  async function testRocketMQDraftConnection() {
+    rocketMQDraftTest = { busy: true };
+    const draft = rocketMQDraft();
+    if (rocketMQAccessMode === 'agent') {
+      rocketMQDraftTest = await testAgentDraftConnection(
+        'RocketMQ',
+        rocketMQMCPResourceId,
+        'RocketMQ 连接测试失败',
+        agentTargetConfig(draft.namesrvAddrs.length > 0, {
+          namesrv_addrs: draft.namesrvAddrs,
+          broker_addr: draft.brokerAddr,
+          namespace: draft.namespace,
+          timeout_seconds: draft.timeoutSeconds
+        }),
+        { access_key: draft.accessKey, secret_key: draft.secretKey }
+      );
+      return;
+    }
+    try {
+      const result = await testDraftRocketMQ({
+        namesrv_addrs: draft.namesrvAddrs,
+        broker_addr: draft.brokerAddr,
+        namespace: draft.namespace,
+        access_key: draft.accessKey,
+        secret_key: draft.secretKey,
+        timeout_seconds: draft.timeoutSeconds
+      });
+      rocketMQDraftTest = {
+        status: result.status,
+        message: result.message,
+        latency: result.latency_ms,
+        error: result.status === 'succeeded' ? '' : result.message
+      };
+    } catch (error) {
+      rocketMQDraftTest = { error: describeError(error, 'RocketMQ 连接测试失败') };
+    }
+  }
   function elasticsearchConfigurationComplete() {
 	if (elasticsearchAccessMode === 'agent' && !elasticsearchMCPResourceId) return false;
 	if (elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim()) return true;
@@ -3208,6 +3323,35 @@
     kafkaUsername = '';
     kafkaPassword = '';
     kafkaMCPResourceId = resource.agent_ref ?? '';
+    resourceAddStep = 1;
+    resourceAddMenuOpen = true;
+    resourceEditorOpen = false;
+  }
+  function openRocketMQWorkflowForEdit(resource: Resource) {
+    onSelectResourceScope(resource.scope_id);
+    selectedScopeId = resource.scope_id;
+    resourceCreateScopeId = resource.scope_id;
+    selectedResourceId = resource.id;
+    resourceKind = 'RocketMQ';
+    resourceAddCategory = 'RocketMQ';
+    resourceAddSubtype = resourceSubtypeFor(resource);
+    editingRocketMQResourceId = resource.id;
+    editingResourceId = '';
+    editingDockerResourceId = '';
+    editingKubernetesResourceId = '';
+    editingHostResourceId = '';
+    resourceName = resource.name;
+    resourceLabels = Object.entries(resource.labels ?? {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join(', ');
+    rocketMQAccessMode = String(resource.subtype ?? '').toLowerCase() === 'agent' ? 'agent' : 'direct';
+    rocketMQNameServers = Array.isArray(resource.config?.namesrv_addrs) ? resource.config.namesrv_addrs.join('\n') : '';
+    rocketMQBrokerAddress = String(resource.config?.broker_addr ?? '');
+    rocketMQNamespace = String(resource.config?.namespace ?? '');
+    rocketMQTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
+    rocketMQMCPResourceId = resource.agent_ref ?? '';
+    rocketMQAccessKey = '';
+    rocketMQSecretKey = '';
     resourceAddStep = 1;
     resourceAddMenuOpen = true;
     resourceEditorOpen = false;
@@ -3685,6 +3829,13 @@
     autoSummaryTestKey = '';
     resourceAddStep = 3;
   }
+  function continueRocketMQAdd() {
+    rocketMQConfigurationAttempted = true;
+    if (!rocketMQConfigurationComplete()) return;
+    rocketMQConfigurationAttempted = false;
+    autoSummaryTestKey = '';
+    resourceAddStep = 3;
+  }
   function continueElasticsearchAdd() {
     elasticsearchConfigurationAttempted = true;
     if (!elasticsearchConfigurationComplete()) return;
@@ -3810,6 +3961,10 @@
     }
     if (resourceKind === 'Kafka') {
       await runResourceAction(saveKafkaWorkflow);
+      return;
+    }
+    if (resourceKind === 'RocketMQ') {
+      await runResourceAction(saveRocketMQWorkflow);
       return;
     }
     if (resourceKind === 'Elasticsearch') {
@@ -4478,6 +4633,55 @@
     }
     resourceAddMenuOpen = false;
     editingKafkaResourceId = '';
+    resourceAddStep = 1;
+  }
+  async function saveRocketMQWorkflow() {
+    if (!rocketMQConfigurationComplete()) {
+      rocketMQConfigurationAttempted = true;
+      throw new Error('请检查 RocketMQ 配置。');
+    }
+    const existing = resources.find((resource) => resource.id === editingRocketMQResourceId);
+    const draft = rocketMQDraft();
+    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
+    if (draft.accessKey || draft.secretKey) {
+      credentialDraft = stageCredential('RocketMQ 凭据', JSON.stringify({ access_key: draft.accessKey, secret_key: draft.secretKey }));
+    }
+    const config = draft.namesrvAddrs.length === 0 && rocketMQAccessMode === 'agent' ? {} : {
+      namesrv_addrs: draft.namesrvAddrs,
+      broker_addr: draft.brokerAddr,
+      namespace: draft.namespace,
+      timeout_seconds: draft.timeoutSeconds
+    };
+    const body: Record<string, unknown> = {
+      name: resourceName.trim(),
+      subtype: rocketMQAccessMode === 'agent' ? 'Agent' : 'Direct',
+      agent_ref: rocketMQAccessMode === 'agent' ? rocketMQMCPResourceId : null,
+      labels: parseLabels(resourceLabels),
+      credential: credentialDraft,
+      config
+    };
+    if (!existing) {
+      const created = await createResourceRecord({
+        scope_id: selectedScopeId,
+        kind: 'RocketMQ',
+        subtype: body.subtype as string,
+        agent_ref: body.agent_ref as string | null,
+        credential: credentialDraft,
+        name: body.name as string,
+        labels: body.labels as Record<string, string>,
+        config
+      });
+      resources = [created, ...resources];
+      selectedResourceId = created.id;
+      onNotice(`RocketMQ 资源“${created.name}”已创建`);
+    } else {
+      const updated = await updateWorkflowResourceRecord(existing.id, body);
+      resources = resources.map((resource) => resource.id === updated.id ? updated : resource);
+      selectedResourceId = updated.id;
+      onNotice(`RocketMQ 资源“${updated.name}”已更新`);
+    }
+    resourceAddMenuOpen = false;
+    editingRocketMQResourceId = '';
     resourceAddStep = 1;
   }
   async function saveElasticsearchWorkflow() {
@@ -5637,6 +5841,7 @@
           editingRedis={Boolean(editingRedisResourceId)}
           editingNacos={Boolean(editingNacosResourceId)}
           editingKafka={Boolean(editingKafkaResourceId)}
+          editingRocketMQ={Boolean(editingRocketMQResourceId)}
           editingElasticsearch={Boolean(editingElasticsearchResourceId)}
           editingRabbitMQ={Boolean(editingRabbitMQResourceId)}
           editingNATS={Boolean(editingNATSResourceId)}
@@ -5654,6 +5859,7 @@
           redisConfigurationComplete={redisConfigurationComplete()}
           nacosConfigurationComplete={nacosConfigurationComplete()}
           kafkaConfigurationComplete={kafkaConfigurationComplete()}
+          rocketMQConfigurationComplete={rocketMQConfigurationComplete()}
           elasticsearchConfigurationComplete={elasticsearchConfigurationComplete()}
           rabbitMQConfigurationComplete={rabbitMQConfigurationComplete()}
           natsConfigurationComplete={natsConfigurationComplete()}
@@ -5699,6 +5905,7 @@
           onContinueRedis={continueRedisAdd}
           onContinueNacos={continueNacosAdd}
           onContinueKafka={continueKafkaAdd}
+          onContinueRocketMQ={continueRocketMQAdd}
           onContinueElasticsearch={continueElasticsearchAdd}
           onContinueRabbitMQ={continueRabbitMQAdd}
           onContinueNATS={continueNATSAdd}
@@ -5729,6 +5936,7 @@
           onSubmitRedis={() => void runResourceAction(saveRedisWorkflow)}
           onSubmitNacos={() => void runResourceAction(saveNacosWorkflow)}
           onSubmitKafka={() => void runResourceAction(saveKafkaWorkflow)}
+          onSubmitRocketMQ={() => void runResourceAction(saveRocketMQWorkflow)}
           onSubmitElasticsearch={() =>
             void runResourceAction(saveElasticsearchWorkflow)}
           onSubmitRabbitMQ={() => void runResourceAction(saveRabbitMQWorkflow)}
@@ -5797,6 +6005,11 @@
                       : 'direct';
                 if (resourceKind === 'Kafka')
                   kafkaAccessMode =
+                    subtype.trim().toLowerCase() === 'agent'
+                      ? 'agent'
+                      : 'direct';
+                if (resourceKind === 'RocketMQ')
+                  rocketMQAccessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
@@ -6248,6 +6461,34 @@
               testMessage={kafkaDraftTest?.message ?? ''}
               testError={kafkaDraftTest?.error ?? ''}
               testLatency={Number(kafkaDraftTest?.latency ?? 0)}
+            />
+          {:else if resourceKind === 'RocketMQ' && resourceAddStep === 2}
+            <RocketMQConnectionStep
+              accessMode={rocketMQAccessMode}
+              bind:nameServers={rocketMQNameServers}
+              bind:brokerAddress={rocketMQBrokerAddress}
+              bind:namespace={rocketMQNamespace}
+              bind:accessKey={rocketMQAccessKey}
+              bind:secretKey={rocketMQSecretKey}
+              bind:timeoutSeconds={rocketMQTimeoutSeconds}
+              bind:mcpServerResourceId={rocketMQMCPResourceId}
+              mcpServers={dockerMCPs}
+              configurationAttempted={rocketMQConfigurationAttempted}
+              onConfigurationChange={resetRocketMQDraftTest}
+            />
+          {:else if resourceKind === 'RocketMQ' && resourceAddStep === 3}
+            <RocketMQReviewStep
+              {resourceName}
+              accessMode={rocketMQAccessMode}
+              nameServers={rocketMQNameServers}
+              mcpServerName={resources.find(
+                (r) => r.id === rocketMQMCPResourceId
+              )?.name ?? ''}
+              testBusy={Boolean(rocketMQDraftTest?.busy)}
+              testStatus={rocketMQDraftTest?.status ?? ''}
+              testMessage={rocketMQDraftTest?.message ?? ''}
+              testError={rocketMQDraftTest?.error ?? ''}
+              testLatency={Number(rocketMQDraftTest?.latency ?? 0)}
             />
           {:else if resourceKind === 'Elasticsearch' && resourceAddStep === 2}
             <ElasticsearchConnectionStep

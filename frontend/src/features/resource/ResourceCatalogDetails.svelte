@@ -20,6 +20,7 @@
   import RedisResourceDetails from './RedisResourceDetails.svelte';
   import NacosResourceDetails from './NacosResourceDetails.svelte';
   import KafkaResourceDetails from './KafkaResourceDetails.svelte';
+  import RocketMQResourceDetails from './RocketMQResourceDetails.svelte';
   import ElasticsearchResourceDetails from './ElasticsearchResourceDetails.svelte';
   import RepositoryResourceDetails from './RepositoryResourceDetails.svelte';
   import { resourceToolsFor } from './resourceTools';
@@ -121,6 +122,13 @@
     />
   {:else if resource.kind === 'Kafka'}
     <KafkaResourceDetails
+      {resource}
+      {resourceCheck}
+      mcpServerEndpoint={mcpServerEndpointFor(resource)}
+      {formatDate}
+    />
+  {:else if resource.kind === 'RocketMQ'}
+    <RocketMQResourceDetails
       {resource}
       {resourceCheck}
       mcpServerEndpoint={mcpServerEndpointFor(resource)}
