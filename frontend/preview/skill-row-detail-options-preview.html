@@ -1,0 +1,2408 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>技能展开区域 · 11 种设计方案 · OpsSeek</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --theme-bg-page: #f8fafc;
+        --theme-bg-surface: #fffdfa;
+        --theme-bg-raised: #ffffff;
+        --theme-bg-subtle: #f5efec;
+        --theme-bg-selected: #fff0e8;
+        --theme-bg-hover: #fff0e9;
+        --theme-bg-table-row-selected: #fff9f4;
+        --theme-fg: #3a3431;
+        --theme-fg-strong: #423934;
+        --theme-fg-muted: #6f625b;
+        --theme-border: #eadfd9;
+        --theme-action: #e7601b;
+        --theme-accent-contrast: #ffffff;
+        --theme-icon-fg: #e7601b;
+        --theme-success: #2f7956;
+        --theme-warning: #a46719;
+        --theme-bg-warning-soft: #fff4dc;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --theme-bg-page: #211e1c;
+        --theme-bg-surface: #2a2623;
+        --theme-bg-raised: #342e2a;
+        --theme-bg-subtle: #3a3430;
+        --theme-bg-selected: #173e35;
+        --theme-bg-hover: #342e2a;
+        --theme-bg-table-row-selected: #2a2926;
+        --theme-fg: #eee4df;
+        --theme-fg-strong: #f1e8e3;
+        --theme-fg-muted: #bfb3ac;
+        --theme-border: #473e39;
+        --theme-action: #18a27d;
+        --theme-accent-contrast: #ffffff;
+        --theme-icon-fg: #9fe4cf;
+        --theme-success: #9fe4cf;
+        --theme-warning: #f4d18a;
+        --theme-bg-warning-soft: #46371e;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--theme-fg);
+        background: var(--theme-bg-page);
+        font:
+          13px/1.6 Inter,
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        min-height: 32px;
+        padding: 5px 11px;
+        border: 1px solid var(--theme-border);
+        border-radius: 5px;
+        background: var(--theme-bg-surface);
+      }
+      button:hover,
+      summary:hover {
+        background: var(--theme-bg-hover);
+      }
+      button:focus-visible,
+      select:focus-visible,
+      summary:focus-visible,
+      a:focus-visible {
+        outline: 2px solid var(--theme-action);
+        outline-offset: 3px;
+      }
+      button[aria-pressed='true'],
+      button[aria-selected='true'] {
+        color: var(--theme-icon-fg);
+        background: var(--theme-bg-selected);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      select {
+        max-width: 100%;
+        min-height: 32px;
+        padding: 4px 8px;
+        border: 1px solid var(--theme-border);
+        border-radius: 5px;
+        background: var(--theme-bg-surface);
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 18px;
+      }
+      h2 {
+        font-size: 16px;
+      }
+      h3 {
+        font-size: 14px;
+      }
+      h4 {
+        font-size: 13px;
+      }
+      a {
+        color: var(--theme-icon-fg);
+        text-underline-offset: 4px;
+      }
+      code,
+      pre {
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      }
+      code {
+        overflow-wrap: anywhere;
+        font-size: 12px;
+      }
+      small,
+      .muted {
+        color: var(--theme-fg-muted);
+        font-size: 12px;
+      }
+      .gallery {
+        padding: 22px 28px 18px;
+        border-bottom: 1px solid var(--theme-border);
+        background: var(--theme-bg-surface);
+      }
+      .top,
+      .row,
+      .group,
+      .control-row,
+      .section-head,
+      .viewer-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .top,
+      .section-head,
+      .viewer-head {
+        justify-content: space-between;
+      }
+      .top > div:first-child {
+        flex: 1;
+      }
+      .control-row {
+        flex-wrap: wrap;
+        margin-top: 16px;
+      }
+      .control-row label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .control-row .guide {
+        margin-left: auto;
+      }
+      .choices {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 18px;
+      }
+      .choice {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        text-align: left;
+        min-height: 40px;
+      }
+      .choice b {
+        opacity: 0.6;
+        font-size: 11px;
+      }
+      main {
+        max-width: 1500px;
+        margin: 22px auto 50px;
+        padding: 0 28px;
+      }
+      .design-note {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: start;
+        gap: 12px;
+        margin-bottom: 15px;
+      }
+      .design-note h2 {
+        margin-bottom: 4px;
+      }
+      .design-note p {
+        color: var(--theme-fg-muted);
+      }
+      .recommend {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 9px;
+        border-radius: 4px;
+        color: var(--theme-icon-fg);
+        background: var(--theme-bg-selected);
+        font-size: 12px;
+      }
+      .tradeoffs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 24px;
+        margin-top: 9px;
+        font-size: 12px;
+        color: var(--theme-fg-muted);
+      }
+      .tradeoffs strong {
+        color: var(--theme-fg);
+        font-weight: 500;
+      }
+      .stage {
+        border: 1px solid var(--theme-border);
+        border-radius: 7px;
+        overflow: hidden;
+        background: var(--theme-bg-surface);
+      }
+      .list-toolbar {
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--theme-border);
+        min-height: 60px;
+      }
+      .list-toolbar small {
+        display: block;
+      }
+      .skill-row {
+        display: grid;
+        grid-template-columns:
+          25px minmax(160px, 1.4fr) minmax(95px, 0.7fr)
+          minmax(100px, 0.9fr) minmax(160px, 1.7fr) 70px 50px 60px 64px;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--theme-border);
+      }
+      .skill-row.head {
+        padding-block: 7px;
+        color: var(--theme-fg-muted);
+        background: var(--theme-bg-subtle);
+        font-size: 11px;
+      }
+      .skill-row.selected {
+        background: var(--theme-bg-table-row-selected);
+      }
+      .skill-row .title {
+        display: grid;
+      }
+      .skill-row .title small {
+        font-size: 11px;
+      }
+      .skill-row .toggle {
+        border: 0;
+        padding: 0;
+        background: transparent;
+        width: 24px;
+        font-size: 18px;
+      }
+      .skill-row.bottom {
+        color: var(--theme-fg-muted);
+        border-bottom: 0;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        color: var(--theme-icon-fg);
+        background: var(--theme-bg-selected);
+        border-radius: 4px;
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      .tag.neutral {
+        color: var(--theme-fg-muted);
+        background: var(--theme-bg-subtle);
+      }
+      .success {
+        color: var(--theme-success);
+      }
+      #expanded {
+        padding: 18px;
+        background: var(--theme-bg-table-row-selected);
+        border-bottom: 1px solid var(--theme-border);
+      }
+      .detail-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 14px;
+      }
+      .detail-bar .group {
+        flex-wrap: wrap;
+      }
+      .detail-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .text-button {
+        border-color: transparent;
+        background: transparent;
+      }
+      .primary {
+        background: var(--theme-action);
+        color: var(--theme-accent-contrast);
+        border-color: var(--theme-action);
+      }
+      .block {
+        border: 1px solid var(--theme-border);
+        border-radius: 6px;
+        min-width: 0;
+        background: var(--theme-bg-surface);
+        overflow: hidden;
+      }
+      .pad {
+        padding: 16px;
+      }
+      .stack {
+        display: grid;
+        gap: 14px;
+        min-width: 0;
+        align-content: start;
+      }
+      .section-head {
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .section-head small {
+        flex-shrink: 0;
+      }
+      .description {
+        margin-bottom: 14px;
+        line-height: 1.7;
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 13px 20px;
+        margin: 0;
+      }
+      .facts.one {
+        grid-template-columns: 1fr;
+      }
+      .facts dt {
+        color: var(--theme-fg-muted);
+        font-size: 11px;
+        margin-bottom: 2px;
+      }
+      .facts dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .facts .wide {
+        grid-column: 1/-1;
+      }
+      .facts dd .tag {
+        margin: 2px 4px 0 0;
+      }
+      .fact-line {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 24px;
+        padding: 12px 0;
+        border-block: 1px solid var(--theme-border);
+      }
+      .fact-line span {
+        color: var(--theme-fg-muted);
+        font-size: 12px;
+      }
+      .fact-line b {
+        margin-left: 6px;
+        font-weight: 500;
+        color: var(--theme-fg);
+      }
+      .files-workspace {
+        display: grid;
+        grid-template-columns: 210px minmax(0, 1fr);
+        min-width: 0;
+        align-self: start;
+      }
+      .file-tree {
+        padding: 10px;
+        max-height: 404px;
+        overflow: auto;
+        background: var(--theme-bg-surface);
+        border-right: 1px solid var(--theme-border);
+        min-width: 0;
+      }
+      .file-tree > small {
+        display: block;
+        padding: 2px 8px 8px;
+      }
+      .file-tree details {
+        margin-top: 5px;
+      }
+      .file-tree summary {
+        color: var(--theme-fg-muted);
+        padding: 4px 6px;
+        min-height: 32px;
+      }
+      .file-tree summary small {
+        float: right;
+      }
+      .file {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        padding: 5px 8px;
+        min-width: 0;
+      }
+      .file > span {
+        flex: 1;
+        overflow-wrap: anywhere;
+      }
+      .file small {
+        flex-shrink: 0;
+        font-size: 10px;
+      }
+      .file-tree details .file {
+        padding-left: 19px;
+      }
+      .viewer {
+        min-width: 0;
+        background: var(--theme-bg-surface);
+      }
+      .viewer-head {
+        padding: 8px 12px;
+        flex-wrap: wrap;
+        min-height: 44px;
+        border-bottom: 1px solid var(--theme-border);
+      }
+      .viewer-head > code {
+        flex: 1;
+      }
+      .viewer-head .group {
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      .viewer-head button {
+        min-height: 28px;
+        padding: 2px 8px;
+        font-size: 11px;
+      }
+      .viewer-body {
+        height: 360px;
+        overflow: auto;
+        padding: 20px 24px;
+      }
+      .viewer-body h1 {
+        font-size: 20px;
+        margin-bottom: 12px;
+      }
+      .viewer-body h2 {
+        font-size: 15px;
+        margin: 18px 0 8px;
+      }
+      .viewer-body p {
+        margin: 8px 0;
+      }
+      .viewer-body ul,
+      .viewer-body ol {
+        padding-left: 22px;
+      }
+      .viewer-body li {
+        margin: 6px 0;
+      }
+      .viewer-body pre,
+      pre.raw {
+        margin: 0;
+        padding: 14px;
+        color: var(--theme-fg);
+        background: var(--theme-bg-subtle);
+        font:
+          11px/1.8 ui-monospace,
+          monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        border-radius: 4px;
+      }
+      .viewer-body table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+        margin-top: 12px;
+      }
+      .viewer-body th,
+      .viewer-body td {
+        text-align: left;
+        padding: 8px;
+        border-bottom: 1px solid var(--theme-border);
+      }
+      .image-view {
+        height: 100%;
+        display: grid;
+        place-items: center;
+      }
+      .image-view img {
+        max-width: 100%;
+        max-height: 280px;
+        object-fit: contain;
+      }
+      .binary-view {
+        display: grid;
+        align-content: center;
+        gap: 18px;
+        min-height: 280px;
+        max-width: 520px;
+        margin: auto;
+      }
+      .image-meta {
+        text-align: center;
+      }
+      .file-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        padding: 10px;
+        border-bottom: 1px solid var(--theme-border);
+      }
+      .file-pills .file {
+        width: auto;
+        border: 1px solid var(--theme-border);
+        border-radius: 4px;
+        max-width: 100%;
+      }
+      .history {
+        display: grid;
+        gap: 8px;
+      }
+      .release {
+        width: 100%;
+        display: flex;
+        gap: 16px;
+        align-items: baseline;
+        text-align: left;
+        padding: 10px 12px;
+      }
+      .release > span {
+        flex: 1;
+      }
+      .release strong {
+        white-space: nowrap;
+      }
+      .release small {
+        display: block;
+      }
+      .release-note {
+        color: var(--theme-fg-muted);
+        font-size: 12px;
+      }
+      .notice {
+        padding: 10px 12px;
+        background: var(--theme-bg-subtle);
+        border-radius: 4px;
+        color: var(--theme-fg-muted);
+        font-size: 12px;
+      }
+      .detail-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 14px;
+        color: var(--theme-fg-muted);
+        font-size: 11px;
+      }
+      .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        border-bottom: 1px solid var(--theme-border);
+        padding: 0 0 8px;
+        margin-bottom: 14px;
+      }
+      .tabs button {
+        border: 0;
+        background: transparent;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 16px;
+      }
+      .archive {
+        display: grid;
+        grid-template-columns: 245px minmax(0, 1fr);
+        gap: 16px;
+      }
+      .workbench {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 225px;
+      }
+      .workbench .inspector {
+        border-left: 1px solid var(--theme-border);
+      }
+      .reading {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 270px;
+        gap: 18px;
+      }
+      .ribbon {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 28px;
+        padding: 12px 16px;
+        margin-bottom: 14px;
+        background: var(--theme-bg-surface);
+        border: 1px solid var(--theme-border);
+        border-radius: 5px;
+      }
+      .ribbon span {
+        font-size: 12px;
+        color: var(--theme-fg-muted);
+      }
+      .ribbon b {
+        font-weight: 500;
+        margin-left: 8px;
+        color: var(--theme-fg);
+      }
+      .fold {
+        border-bottom: 1px solid var(--theme-border);
+      }
+      .fold:last-child {
+        border-bottom: 0;
+      }
+      .fold > summary {
+        padding: 12px 16px;
+        font-weight: 500;
+      }
+      .fold > summary small {
+        margin-left: 12px;
+        font-weight: 400;
+      }
+      .fold > .fold-content {
+        padding: 0 16px 16px;
+      }
+      .triptych {
+        display: grid;
+        grid-template-columns: 240px 205px minmax(0, 1fr);
+      }
+      .triptych > .pad {
+        border-right: 1px solid var(--theme-border);
+      }
+      .document-index {
+        display: grid;
+        grid-template-columns: 160px minmax(0, 1fr);
+        gap: 20px;
+      }
+      .index-links {
+        display: grid;
+        gap: 5px;
+        align-content: start;
+      }
+      .index-links a {
+        padding: 7px 10px;
+        text-decoration: none;
+        border-left: 2px solid var(--theme-border);
+      }
+      .index-links a:hover {
+        background: var(--theme-bg-selected);
+        border-color: var(--theme-action);
+      }
+      .document-section {
+        scroll-margin-top: 20px;
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--theme-border);
+        margin-bottom: 20px;
+      }
+      .document-section h3 {
+        margin-bottom: 14px;
+      }
+      .directory-grid {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 8px;
+        margin: 14px 0;
+      }
+      .directory {
+        text-align: left;
+        padding: 12px;
+        min-width: 0;
+      }
+      .directory strong,
+      .directory small {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+      .directory-list {
+        display: grid;
+        gap: 4px;
+        padding: 8px;
+      }
+      .package-bottom {
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+      }
+      .package-bottom .directory-list {
+        border-right: 1px solid var(--theme-border);
+        align-content: start;
+      }
+      .timeline-layout {
+        display: grid;
+        grid-template-columns: 245px minmax(0, 1fr);
+        gap: 18px;
+      }
+      .timeline {
+        padding: 2px 0 0 15px;
+        border-left: 1px solid var(--theme-border);
+        display: grid;
+        gap: 16px;
+        align-content: start;
+      }
+      .timeline .release {
+        position: relative;
+        display: block;
+      }
+      .timeline .release::before {
+        content: '';
+        position: absolute;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--theme-action);
+        left: -20px;
+        top: 18px;
+      }
+      .timeline .release strong {
+        display: block;
+        margin-bottom: 3px;
+      }
+      .timeline .release-note {
+        display: block;
+        margin-top: 8px;
+      }
+      .current-title {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      dialog {
+        width: min(720px, calc(100% - 32px));
+        max-height: 85vh;
+        overflow: auto;
+        color: var(--theme-fg);
+        background: var(--theme-bg-surface);
+        border: 1px solid var(--theme-border);
+        border-radius: 8px;
+        padding: 22px;
+      }
+      dialog::backdrop {
+        background: var(--theme-fg-strong);
+        opacity: 0.25;
+      }
+      dialog h3 {
+        margin: 20px 0 12px;
+      }
+      dialog .section-head h2 {
+        font-size: 16px;
+      }
+      .toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100% - 32px);
+        padding: 9px 18px;
+        background: var(--theme-bg-raised);
+        color: var(--theme-fg);
+        border: 1px solid var(--theme-border);
+        border-radius: 6px;
+        z-index: 20;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1150px) {
+        .skill-row {
+          grid-template-columns:
+            24px minmax(150px, 1.2fr) 85px 95px minmax(100px, 1fr)
+            65px 42px 50px;
+          gap: 8px;
+        }
+        .skill-row > :last-child {
+          display: none;
+        }
+        .workbench {
+          grid-template-columns: 1fr;
+        }
+        .workbench .inspector {
+          border-left: 0;
+          border-top: 1px solid var(--theme-border);
+        }
+        .workbench .facts.one {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+        .triptych {
+          grid-template-columns: 210px minmax(0, 1fr);
+        }
+        .triptych > .pad {
+          grid-column: 1/-1;
+          border-right: 0;
+          border-bottom: 1px solid var(--theme-border);
+        }
+        .triptych .facts.one {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 800px) {
+        .gallery {
+          padding: 16px;
+        }
+        main {
+          padding: 0 12px;
+          margin-top: 16px;
+        }
+        .choices {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .top {
+          align-items: start;
+        }
+        .top .muted {
+          display: none;
+        }
+        .skill-row {
+          grid-template-columns: 24px minmax(0, 1fr) 75px 70px;
+        }
+        .skill-row > :nth-child(n + 5) {
+          display: none;
+        }
+        .archive,
+        .reading,
+        .two,
+        .timeline-layout,
+        .document-index {
+          grid-template-columns: 1fr;
+        }
+        .facts.one {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .archive .stack {
+          gap: 10px;
+        }
+        .files-workspace {
+          grid-template-columns: 165px minmax(0, 1fr);
+        }
+        .directory-grid {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+        .index-links {
+          display: flex;
+          flex-wrap: wrap;
+        }
+        .index-links a {
+          border: 0;
+        }
+        .viewer-body {
+          height: 330px;
+          padding: 16px;
+        }
+        .design-note {
+          grid-template-columns: 1fr;
+        }
+        .timeline {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          border-left: 0;
+          padding-left: 0;
+          gap: 8px;
+        }
+        .timeline .release::before {
+          display: none;
+        }
+        .timeline .release {
+          padding: 8px;
+        }
+      }
+      @media (max-width: 520px) {
+        .control-row .guide {
+          margin-left: 0;
+        }
+        #expanded {
+          padding: 10px;
+        }
+        .files-workspace,
+        .triptych,
+        .package-bottom {
+          grid-template-columns: 1fr;
+        }
+        .file-tree {
+          border-right: 0;
+          border-bottom: 1px solid var(--theme-border);
+          max-height: 190px;
+          overflow: auto;
+        }
+        .package-bottom .directory-list {
+          border-right: 0;
+          border-bottom: 1px solid var(--theme-border);
+          max-height: 150px;
+          overflow: auto;
+        }
+        .workbench .facts.one,
+        .triptych .facts.one {
+          grid-template-columns: 1fr 1fr;
+        }
+        .directory-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .timeline {
+          grid-template-columns: 1fr;
+        }
+        .detail-bar {
+          align-items: start;
+        }
+        .viewer-body {
+          height: 350px;
+          padding: 12px;
+        }
+        .pad {
+          padding: 12px;
+        }
+        .list-toolbar {
+          padding: 10px 12px;
+        }
+      }
+
+      .integrated-preview {
+        --page: var(--theme-bg-page);
+        --surface: var(--theme-bg-surface);
+        --subtle: var(--theme-bg-subtle);
+        --selected: var(--theme-bg-selected);
+        --hover: var(--theme-bg-hover);
+        --expanded: var(--theme-bg-table-row-selected);
+        --fg: var(--theme-fg);
+        --strong: var(--theme-fg-strong);
+        --muted: var(--theme-fg-muted);
+        --border: var(--theme-border);
+        --action: var(--theme-action);
+        --success: var(--theme-success);
+        .viewer-head,
+        .dialog-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+        }
+        .button {
+          min-height: 31px;
+          padding: 5px 11px;
+          border: 1px solid var(--border);
+          border-radius: 5px;
+          background: var(--surface);
+        }
+        .button:hover {
+          background: var(--hover);
+        }
+
+        .timeline-shell {
+          display: grid;
+          grid-template-columns: 34px minmax(0, 1fr) 34px;
+          align-items: stretch;
+          min-height: 112px;
+        }
+        .timeline-nav {
+          position: relative;
+          z-index: 2;
+          width: 34px;
+          border: 0;
+          color: var(--action);
+          background: transparent;
+          font-size: 20px;
+        }
+        .timeline-nav:hover {
+          background: var(--hover);
+        }
+        .timeline-window {
+          position: relative;
+          min-width: 0;
+          overflow: hidden;
+        }
+        .timeline-window::before {
+          content: '';
+          position: absolute;
+          top: 19px;
+          right: 8%;
+          left: 8%;
+          height: 1px;
+          background: var(--border);
+        }
+        .timeline-rail {
+          display: flex;
+          position: relative;
+          width: max-content;
+          min-width: 100%;
+          transition: transform 0.32s cubic-bezier(0.22, 0.61, 0.36, 1);
+        }
+        .version-node {
+          position: relative;
+          width: 250px;
+          min-height: 112px;
+          padding: 0 15px 8px;
+          border: 0;
+          text-align: left;
+          color: var(--fg);
+          background: transparent;
+        }
+        .version-node:hover,
+        .version-node[aria-selected='true'] {
+          background: transparent;
+        }
+        .node-dot {
+          position: absolute;
+          top: 19px;
+          left: 50%;
+          width: 11px;
+          height: 11px;
+          margin: -5px 0 0 -5px;
+          border: 2px solid var(--surface);
+          border-radius: 999px;
+          background: var(--action);
+          box-shadow: 0 0 0 1px var(--action);
+        }
+        .version-node[aria-selected='true'] .node-dot {
+          background: var(--success);
+          box-shadow: 0 0 0 2px var(--success);
+        }
+        .node-main {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          position: absolute;
+          top: 34px;
+          right: 12px;
+          left: 12px;
+          text-align: center;
+        }
+        .node-main strong {
+          color: var(--strong);
+          font-size: 14px;
+        }
+        .node-status {
+          padding: 1px 5px;
+          border-radius: 3px;
+          color: var(--success);
+          background: var(--selected);
+          font-size: 10px;
+          line-height: 1.35;
+        }
+        .node-author,
+        .node-note {
+          display: block;
+          overflow: hidden;
+          position: absolute;
+          right: 12px;
+          left: 12px;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          text-align: center;
+        }
+        .node-author {
+          top: 57px;
+        }
+        .node-note {
+          top: 76px;
+          color: var(--muted);
+          font-size: 11px;
+        }
+        .attributes {
+          margin: 14px 4px;
+        }
+        .attributes-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          min-height: 32px;
+        }
+        .attributes-title {
+          display: flex;
+          align-items: baseline;
+          flex-wrap: wrap;
+          gap: 0 8px;
+          min-width: 0;
+        }
+        .attributes-title h2 {
+          font-size: 14px;
+        }
+        .attributes-title small {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .attributes-actions {
+          display: flex;
+          align-items: center;
+          flex: none;
+          gap: 8px;
+        }
+        .attributes-actions .button {
+          min-height: 27px;
+          padding: 2px 8px;
+          font-size: 11px;
+        }
+        .attribute-summary {
+          margin-top: 7px;
+        }
+        .attribute-description {
+          padding: 10px 0 13px 10px;
+          border-bottom: 1px solid var(--border);
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .attribute-facts {
+          display: flex;
+          align-items: baseline;
+          flex-wrap: wrap;
+          gap: 8px 25px;
+          padding: 10px 0 10px 10px;
+          border-bottom: 1px solid var(--border);
+        }
+        .attribute-fact {
+          display: flex;
+          gap: 6px;
+          min-width: 0;
+        }
+        .attribute-fact label {
+          color: var(--muted);
+          font-size: 12px;
+          white-space: nowrap;
+        }
+        .attribute-fact span {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .attribute-fact.tools {
+          flex: 1 1 260px;
+          max-width: 430px;
+        }
+        .attribute-fact.tools > span {
+          min-width: 0;
+        }
+        .package {
+          overflow: hidden;
+          border: 1px solid var(--border);
+          border-radius: 6px;
+        }
+        .package-workspace {
+          display: grid;
+          grid-template-columns: 230px minmax(0, 1fr);
+          min-width: 0;
+        }
+        .tree {
+          min-height: 390px;
+          padding: 9px;
+          border-right: 1px solid var(--border);
+        }
+        .tree > small {
+          display: block;
+          padding: 3px 8px 7px;
+          font-size: 11px;
+        }
+        .folder {
+          display: grid;
+          gap: 3px;
+          margin-top: 6px;
+        }
+        .folder-title {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 4px 8px;
+          color: var(--muted);
+          font-size: 12px;
+        }
+        .file {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          width: 100%;
+          min-width: 0;
+          padding: 5px 8px 5px 18px;
+          border: 0;
+          text-align: left;
+          background: transparent;
+        }
+        .file:hover,
+        .file[aria-selected='true'] {
+          background: var(--hover);
+        }
+        .file[aria-selected='true'] {
+          color: var(--action);
+        }
+        .file span {
+          overflow: hidden;
+          flex: 1;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .file small {
+          flex: 0 0 auto;
+          font-size: 10px;
+        }
+        .viewer {
+          min-width: 0;
+          background: transparent;
+        }
+        .viewer-head {
+          min-height: 45px;
+          padding: 8px 12px;
+          border-bottom: 1px solid var(--border);
+        }
+        .viewer-head code {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .view-actions {
+          display: flex;
+          flex: none;
+          gap: 4px;
+        }
+        .view-actions button {
+          min-height: 27px;
+          padding: 2px 8px;
+          border: 0;
+          border-radius: 4px;
+          background: transparent;
+          font-size: 11px;
+        }
+        .view-actions button[aria-pressed='true'] {
+          color: var(--action);
+          background: var(--selected);
+        }
+        .viewer-body {
+          height: 345px;
+          overflow: auto;
+          padding: 21px 24px;
+        }
+        .viewer-body h1 {
+          margin-bottom: 12px;
+          font-size: 19px;
+        }
+        .viewer-body h2 {
+          margin: 18px 0 8px;
+          font-size: 15px;
+        }
+        .viewer-body p {
+          margin: 8px 0;
+        }
+        .viewer-body ul {
+          padding-left: 22px;
+        }
+        .viewer-body li {
+          margin: 5px 0;
+        }
+        .viewer-body pre {
+          margin: 14px 0 0;
+          padding: 13px;
+          border-radius: 4px;
+          font:
+            11px/1.75 ui-monospace,
+            monospace;
+          white-space: pre-wrap;
+          background: transparent;
+        }
+        .binary {
+          display: grid;
+          min-height: 100%;
+          place-items: center;
+          text-align: center;
+        }
+        .binary > div {
+          display: grid;
+          gap: 7px;
+        }
+        .binary strong {
+          font-size: 24px;
+          color: var(--muted);
+        }
+        .binary code {
+          color: var(--muted);
+        }
+        dialog {
+          width: min(720px, calc(100% - 32px));
+          max-height: 85vh;
+          overflow: auto;
+          padding: 20px;
+          color: var(--fg);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+          background: var(--surface);
+        }
+        dialog::backdrop {
+          background: var(--strong);
+          opacity: 0.28;
+        }
+        dialog h3 {
+          margin: 18px 0 9px;
+        }
+        .all-facts {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px 22px;
+          margin: 0;
+        }
+        .all-facts div {
+          min-width: 0;
+        }
+        .all-facts dt {
+          margin-bottom: 2px;
+          color: var(--muted);
+          font-size: 11px;
+        }
+        .all-facts dd {
+          margin: 0;
+          overflow-wrap: anywhere;
+        }
+        .all-facts .wide {
+          grid-column: 1/-1;
+        }
+        [hidden] {
+          display: none !important;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .timeline-rail {
+            transition: none;
+          }
+        }
+        @media (max-width: 760px) {
+          .version-node {
+            width: 218px;
+          }
+          .attributes-head {
+            align-items: start;
+          }
+          .attributes-actions {
+            gap: 4px;
+          }
+          .package-workspace {
+            grid-template-columns: 185px minmax(0, 1fr);
+          }
+          .tree {
+            min-height: 360px;
+          }
+          .viewer-body {
+            height: 315px;
+            padding: 16px;
+          }
+        }
+        @media (max-width: 520px) {
+          .attributes-head {
+            display: grid;
+            grid-template-columns: 1fr;
+          }
+          .attributes-actions {
+            justify-content: space-between;
+          }
+          .package-workspace {
+            grid-template-columns: 1fr;
+          }
+          .package-workspace {
+            grid-template-rows: auto 1fr;
+          }
+          .tree {
+            min-height: auto;
+            max-height: 206px;
+            overflow: auto;
+            border-right: 0;
+            border-bottom: 1px solid var(--border);
+          }
+          .viewer-body {
+            height: 330px;
+            padding: 13px;
+          }
+          .all-facts {
+            grid-template-columns: 1fr;
+          }
+          .all-facts .wide {
+            grid-column: auto;
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="gallery">
+      <div class="top">
+        <div>
+          <h1>技能展开区域 · 11 种设计方案</h1>
+          <p class="muted">
+            同一份技能数据，不同的信息组织方式。仅预览展开区域，不改动业务页面。
+          </p>
+        </div>
+        <button type="button" id="theme">切换深色</button>
+      </div>
+      <nav class="choices" id="choices" aria-label="设计方案"></nav>
+      <div class="control-row">
+        <label
+          >权限视角
+          <select id="permission" aria-label="权限视角">
+            <option value="manager">自建技能 · 未引用</option>
+            <option value="referenced">自建技能 · 已引用</option>
+            <option value="builtin">内置只读技能</option>
+          </select></label
+        >
+        <label
+          >技能包
+          <select id="package-size" aria-label="技能包">
+            <option value="multi">多文件 · 9 个文件</option>
+            <option value="single">单文件 · 仅 SKILL.md</option>
+          </select></label
+        >
+        <span class="muted guide"
+          >示例数据 · 文件可切换 · 历史版本可查看 · 不执行脚本</span
+        >
+      </div>
+    </header>
+    <main>
+      <section class="design-note" aria-live="polite">
+        <div>
+          <h2 id="design-title"></h2>
+          <p id="design-description"></p>
+          <div class="tradeoffs" id="tradeoffs"></div>
+        </div>
+        <span class="recommend" id="recommend"></span>
+      </section>
+      <section class="stage" aria-label="技能表格及行展开预览">
+        <div class="list-toolbar">
+          <div>
+            <h3>技能清单</h3>
+            <small>2 个可见技能</small>
+          </div>
+          <span class="muted">保持现有表格，变化仅发生在展开行内</span>
+        </div>
+        <div class="skill-row head" aria-hidden="true">
+          <span></span><span>名称</span><span>对象</span><span>标签</span
+          ><span>描述</span><span>版本</span><span>引用</span><span>状态</span
+          ><span>操作</span>
+        </div>
+        <div class="skill-row selected">
+          <button
+            type="button"
+            class="toggle"
+            id="expand-toggle"
+            aria-label="折叠技能详情"
+            aria-expanded="true"
+          >
+            ⌄
+          </button>
+          <div class="title">
+            <strong>Kafka故障诊断</strong><small>kafka-diagnosis</small>
+          </div>
+          <span>Kafka</span
+          ><span
+            ><span class="tag">诊断</span>
+            <span class="tag neutral">报告</span></span
+          ><span>定位集群、分区与消费积压问题。</span
+          ><span id="row-version">1.2.0</span><span id="reference-count">0</span
+          ><span class="success">启用</span><span class="muted">查看 · …</span>
+        </div>
+        <div id="expanded" aria-label="技能展开内容"></div>
+        <div class="skill-row bottom">
+          <span>›</span>
+          <div class="title">
+            <strong>Redis健康巡检</strong><small>redis-inspection</small>
+          </div>
+          <span>Redis</span><span><span class="tag">巡检</span></span
+          ><span>检查实例可用性、内存与持久化状态。</span><span>1.0.0</span
+          ><span>1</span><span class="success">启用</span><span>查看 · …</span>
+        </div>
+      </section>
+      <p class="muted" style="margin-top: 14px">
+        所有方案使用当前字段：name、description、license、compatibility、allowed-tools、metadata.display
+        / version / objects /
+        tags，以及平台范围、来源、维护者、启用状态、版本与文件信息。无运行指标或虚构评分。
+      </p>
+    </main>
+    <dialog id="attributes" aria-labelledby="attributes-title"></dialog>
+    <div class="toast" role="status" hidden></div>
+    <template id="integrated-layout"
+      ><div class="integrated-preview">
+        <section id="integrated-detail" aria-label="Kafka故障诊断版本详情">
+          <section aria-label="技能版本时间轴">
+            <div class="timeline-shell">
+              <button
+                class="timeline-nav"
+                id="integrated-timeline-prev"
+                type="button"
+                aria-label="查看较新的版本"
+              >
+                ‹
+              </button>
+              <div class="timeline-window" aria-live="polite">
+                <div class="timeline-rail" id="integrated-timeline-rail"></div>
+              </div>
+              <button
+                class="timeline-nav"
+                id="integrated-timeline-next"
+                type="button"
+                aria-label="查看较早的版本"
+              >
+                ›
+              </button>
+            </div>
+          </section>
+
+          <section class="attributes" aria-label="选定版本详情">
+            <div class="attributes-head">
+              <div class="attributes-title">
+                <h2>版本详情</h2>
+                <small id="integrated-attributes-context"></small>
+              </div>
+              <div class="attributes-actions">
+                <button
+                  class="button"
+                  type="button"
+                  id="integrated-properties-open"
+                >
+                  全部属性
+                </button>
+                <button class="button" type="button">导出技能包</button>
+              </div>
+            </div>
+            <div class="attribute-summary" id="integrated-attributes"></div>
+          </section>
+
+          <section class="package" aria-label="技能包目录与文件预览">
+            <div class="package-workspace">
+              <nav
+                class="tree"
+                id="integrated-file-tree"
+                aria-label="技能包目录"
+              ></nav>
+              <section class="viewer" aria-label="文件预览">
+                <div class="viewer-head">
+                  <code id="integrated-file-name">SKILL.md</code>
+                  <div class="view-actions" id="integrated-view-actions">
+                    <button type="button" data-mode="read" aria-pressed="true">
+                      阅读
+                    </button>
+                    <button
+                      type="button"
+                      data-mode="source"
+                      aria-pressed="false"
+                    >
+                      源码
+                    </button>
+                  </div>
+                </div>
+                <div class="viewer-body" id="integrated-file-viewer"></div>
+              </section>
+            </div>
+          </section>
+        </section>
+        <dialog
+          id="integrated-all-properties"
+          aria-labelledby="integrated-properties-title"
+        >
+          <div class="dialog-head">
+            <h2 id="integrated-properties-title">版本完整属性</h2>
+            <button class="button" type="button" data-close="all-properties">
+              关闭
+            </button>
+          </div>
+          <h3 id="integrated-dialog-version-title">版本 1.2.0</h3>
+          <dl class="all-facts" id="integrated-all-facts"></dl>
+        </dialog></div
+    ></template>
+    <script>
+      function initializeIntegrated() {
+        const versions = [
+          {
+            version: '1.2.0',
+            date: '2026-12-03',
+            author: '王晨',
+            note: '增加消费组积压诊断、热点分区识别与报告示例。',
+            description:
+              '定位 Kafka 集群、Topic、分区和消费组的运行异常，给出可验证的诊断结论与处理建议。',
+            license: 'MIT',
+            compatibility: 'Kafka 2.8+；需要访问指标与消费组状态。',
+            tools: 'repository_search · repository_file · connector_invoke',
+            tags: ['诊断', '维护'],
+            objects: 'Application',
+            files: 7,
+            available: [
+              'SKILL.md',
+              'references/consumer-lag.md',
+              'references/checklist.md',
+              'assets/diagnostic-flow.svg',
+              'assets/report-template.bin',
+              'scripts/collect_metrics.py',
+              'examples/report.md'
+            ],
+            status: '最新 · 已发布',
+            source: '1.1.0'
+          },
+          {
+            version: '1.1.0',
+            date: '2026-11-25',
+            author: '李宁',
+            note: '补充消费者延迟指标和基础排查流程。',
+            description:
+              '定位 Kafka 集群、Topic、分区和消费组的运行异常，给出可验证的诊断结论与处理建议。',
+            license: 'MIT',
+            compatibility: 'Kafka 2.8+；需要访问指标与消费组状态。',
+            tools: 'repository_search · repository_file · connector_invoke',
+            tags: ['诊断'],
+            objects: 'Application',
+            files: 5,
+            available: [
+              'SKILL.md',
+              'references/consumer-lag.md',
+              'references/checklist.md',
+              'scripts/collect_metrics.py',
+              'examples/report.md'
+            ],
+            status: '已发布',
+            source: '1.0.0'
+          },
+          {
+            version: '1.0.0',
+            date: '2026-11-10',
+            author: '李宁',
+            note: '初始版本，提供基础 Kafka 健康诊断。',
+            description: '面向 Kafka 应用运行状态的基础诊断技能。',
+            license: 'MIT',
+            compatibility: 'Kafka 2.8+。',
+            tools: 'repository_search · repository_file',
+            tags: ['诊断'],
+            objects: 'Application',
+            files: 4,
+            available: [
+              'SKILL.md',
+              'references/checklist.md',
+              'scripts/collect_metrics.py',
+              'examples/report.md'
+            ],
+            status: '已发布',
+            source: '—'
+          },
+          {
+            version: '0.9.0',
+            date: '2026-10-28',
+            author: '李宁',
+            note: '内测版本，未向普通用户发布。',
+            description: 'Kafka 基础可用性检查。',
+            license: 'MIT',
+            compatibility: 'Kafka 2.8+。',
+            tools: 'repository_search',
+            tags: ['诊断'],
+            objects: 'Application',
+            files: 2,
+            available: ['SKILL.md', 'references/checklist.md'],
+            status: '历史 · 已发布',
+            source: '—'
+          }
+        ];
+        if (document.getElementById('package-size').value === 'single') {
+          versions.forEach((item) => {
+            item.available = ['SKILL.md'];
+            item.files = 1;
+          });
+        }
+        const files = {
+          'SKILL.md': {
+            kind: 'markdown',
+            size: '5.4 KiB',
+            read: '<h1>Kafka故障诊断</h1><p>用于定位 Kafka 集群、Topic、分区和消费组的运行异常。</p><h2>标准工作流</h2><ul><li>采集集群、Broker 与消费组状态。</li><li>识别消费积压、分区热点与副本风险。</li><li>按严重程度输出可验证的处理建议。</li></ul><h2>输出要求</h2><p>报告必须包含核心结论、证据、影响范围与下一步建议。</p>',
+            source:
+              '---\nname: kafka-diagnosis-builtin\ndescription: 定位 Kafka 运行异常并给出诊断建议。\nlicense: MIT\nallowed-tools: repository_search repository_file connector_invoke\n---\n\n# Kafka故障诊断\n\n用于定位 Kafka 集群、Topic、分区和消费组的运行异常。'
+          },
+          'references/consumer-lag.md': {
+            kind: 'markdown',
+            size: '3.1 KiB',
+            read: '<h1>消费组积压判定</h1><p>根据积压量、增长速度与持续时间综合判定风险等级。</p><pre>lag &gt; 100000 && grow_rate &gt; 0</pre>',
+            source:
+              '# 消费组积压判定\n\n根据积压量、增长速度与持续时间综合判定风险等级。\n\n```text\nlag > 100000 && grow_rate > 0\n```'
+          },
+          'references/checklist.md': {
+            kind: 'markdown',
+            size: '2.2 KiB',
+            read: '<h1>诊断检查清单</h1><ul><li>Broker 存活与控制器状态</li><li>副本同步状态</li><li>消费组积压和提交延迟</li></ul>',
+            source:
+              '# 诊断检查清单\n\n- Broker 存活与控制器状态\n- 副本同步状态\n- 消费组积压和提交延迟'
+          },
+          'assets/diagnostic-flow.svg': { kind: 'image', size: '12.4 KiB' },
+          'assets/report-template.bin': { kind: 'binary', size: '24.0 KiB' },
+          'scripts/collect_metrics.py': {
+            kind: 'source',
+            size: '2.8 KiB',
+            source:
+              'def collect_consumer_lag(group):\n    return connector.get_lag(group)\n\nif __name__ == "__main__":\n    print(collect_consumer_lag("billing"))'
+          },
+          'examples/report.md': {
+            kind: 'markdown',
+            size: '1.8 KiB',
+            read: '<h1>诊断报告示例</h1><p><strong>整体状态：</strong>存在隐患</p><p>支付消费组持续积压，当前 Lag 为 128,490，且近 15 分钟仍在上升。</p>',
+            source:
+              '# 诊断报告示例\n\n**整体状态：** 存在隐患\n\n支付消费组持续积压，当前 Lag 为 128,490，且近 15 分钟仍在上升。'
+          }
+        };
+        const folders = [
+          ['SKILL.md', ['SKILL.md']],
+          [
+            'references/',
+            ['references/consumer-lag.md', 'references/checklist.md']
+          ],
+          [
+            'assets/',
+            ['assets/diagnostic-flow.svg', 'assets/report-template.bin']
+          ],
+          ['scripts/', ['scripts/collect_metrics.py']],
+          ['examples/', ['examples/report.md']]
+        ];
+        let selectedIndex = 0;
+        let railOffset = 0;
+        let selectedFile = 'SKILL.md';
+        let viewMode = 'read';
+
+        const preview = root.querySelector('.integrated-preview');
+        preview.addEventListener('click', (event) => event.stopPropagation());
+        const byId = (id) => preview.querySelector('#integrated-' + id);
+        const rail = byId('timeline-rail');
+        const attrs = byId('attributes');
+        const viewer = byId('file-viewer');
+        const tree = byId('file-tree');
+
+        function current() {
+          return versions[selectedIndex];
+        }
+        function statusLabel(item) {
+          return item.status.includes('草稿') ? '草稿' : '已发布';
+        }
+        function renderTimeline() {
+          rail.innerHTML = versions
+            .map(
+              (item, index) => `
+          <button class="version-node" type="button" data-version-index="${index}" aria-selected="${index === selectedIndex}">
+            <span class="node-dot" aria-hidden="true"></span>
+            <span class="node-main"><strong>${item.version}</strong><span class="node-status">${statusLabel(item)}</span></span>
+            <span class="node-author">${item.date} · ${item.author}</span>
+            <span class="node-note">${item.note}</span>
+          </button>`
+            )
+            .join('');
+          rail.style.transform = `translateX(-${railOffset}px)`;
+          rail.querySelectorAll('[data-version-index]').forEach((button) =>
+            button.addEventListener('click', () => {
+              selectedIndex = Number(button.dataset.versionIndex);
+              selectedFile = 'SKILL.md';
+              viewMode = 'read';
+              render();
+            })
+          );
+        }
+        function renderAttributes() {
+          const item = current();
+          const source =
+            item.source === '—' ? '初始版本' : `基于 ${item.source}`;
+          byId('attributes-context').textContent = source;
+          attrs.innerHTML = `
+          <p class="attribute-description" title="${item.description}">${item.description}</p>
+          <div class="attribute-facts">
+            <span class="attribute-fact"><label>适用</label><span>${item.objects}</span></span>
+            <span class="attribute-fact"><label>标签</label><span>${item.tags.join('、')}</span></span>
+            <span class="attribute-fact"><label>许可</label><span>${item.license}</span></span>
+            <span class="attribute-fact"><label>兼容</label><span>${item.compatibility}</span></span>
+            <span class="attribute-fact tools"><label>允许工具</label><span title="${item.tools}">${item.tools}</span></span>
+          </div>`;
+        }
+        function renderTree() {
+          const available = current().available;
+          tree.innerHTML =
+            `<small>技能包 · ${current().files} 个文件</small>` +
+            folders
+              .map(([folder, names]) => [
+                folder,
+                names.filter((name) => available.includes(name))
+              ])
+              .filter(([, names]) => names.length > 0)
+              .map(
+                ([folder, names]) => `
+          <section class="folder"><div class="folder-title"><span>▾ ${folder}</span><small>${names.length}</small></div>
+          ${names.map((name) => `<button class="file" type="button" data-file="${name}" aria-selected="${name === selectedFile}"><span>${name.split('/').pop()}</span><small>${files[name].size}</small></button>`).join('')}</section>`
+              )
+              .join('');
+          tree.querySelectorAll('[data-file]').forEach((button) =>
+            button.addEventListener('click', () => {
+              selectedFile = button.dataset.file;
+              viewMode = 'read';
+              renderTree();
+              renderViewer();
+            })
+          );
+        }
+        function renderViewer() {
+          const file = files[selectedFile];
+          byId('file-name').textContent = selectedFile;
+          const markdown = file.kind === 'markdown';
+          byId('view-actions').hidden = !markdown;
+          if (file.kind === 'image') {
+            viewer.innerHTML =
+              '<div class="binary"><div><strong>▧</strong><b>图片预览</b><small>diagnostic-flow.svg · 12.4 KiB · 保持原始宽高比</small></div></div>';
+            return;
+          }
+          if (file.kind === 'binary') {
+            viewer.innerHTML =
+              '<div class="binary"><div><strong>◈</strong><b>二进制文件</b><code>report-template.bin</code><small>24.0 KiB · application/octet-stream · 不提供内容预览</small></div></div>';
+            return;
+          }
+          if (markdown && viewMode === 'read') viewer.innerHTML = file.read;
+          else
+            viewer.innerHTML = `<pre>${file.source.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>`;
+          preview
+            .querySelectorAll('[data-mode]')
+            .forEach((button) =>
+              button.setAttribute(
+                'aria-pressed',
+                String(button.dataset.mode === viewMode)
+              )
+            );
+        }
+        function renderFacts() {
+          const item = current();
+          byId('dialog-version-title').textContent =
+            `版本 ${item.version} · ${item.status}`;
+          byId('all-facts').innerHTML = [
+            ['技能名称 · metadata.display', 'Kafka故障诊断'],
+            ['技能标识 · name', 'kafka-diagnosis-builtin'],
+            ['技能版本 · metadata.version', item.version],
+            ['版本状态', item.status],
+            ['技能描述 · description', item.description],
+            ['许可类型 · license', item.license],
+            ['兼容说明 · compatibility', item.compatibility],
+            ['允许工具 · allowed-tools', item.tools],
+            ['适用对象 · metadata.objects', item.objects],
+            ['技能标签 · metadata.tags', item.tags.join('、')],
+            ['发布者', item.author],
+            ['发布时间', item.date],
+            ['来源版本', item.source],
+            ['文件数量', `${item.files} 个文件`],
+            ['版本说明', item.note, 'wide']
+          ]
+            .map(
+              ([label, value, extra = '']) =>
+                `<div class="${extra}"><dt>${label}</dt><dd>${value}</dd></div>`
+            )
+            .join('');
+        }
+        function render() {
+          const item = current();
+          document.getElementById('row-version').textContent = item.version;
+          renderTimeline();
+          renderAttributes();
+          renderTree();
+          renderViewer();
+          renderFacts();
+        }
+        byId('timeline-prev').addEventListener('click', () => {
+          railOffset = Math.max(0, railOffset - 250);
+          rail.style.transform = `translateX(-${railOffset}px)`;
+        });
+        byId('timeline-next').addEventListener('click', () => {
+          railOffset = Math.min((versions.length - 1) * 250, railOffset + 250);
+          rail.style.transform = `translateX(-${railOffset}px)`;
+        });
+        preview.querySelectorAll('[data-mode]').forEach((button) =>
+          button.addEventListener('click', () => {
+            viewMode = button.dataset.mode;
+            renderViewer();
+          })
+        );
+        preview
+          .querySelectorAll('[data-close]')
+          .forEach((button) =>
+            button.addEventListener('click', () =>
+              byId(button.dataset.close).close()
+            )
+          );
+        byId('properties-open').addEventListener('click', () =>
+          byId('all-properties').showModal()
+        );
+        preview
+          .querySelector('.attributes-actions > button:last-child')
+          .addEventListener('click', () =>
+            toast('仅为交互预览，不修改平台数据或执行实际操作。')
+          );
+        render();
+      }
+      const designs = [
+        {
+          name: '档案双栏',
+          desc: '左侧是一眼可扫的属性档案，右侧是目录与文件正文。属性不与正文争抢空间。',
+          visual: '细边框 / 克制分栏',
+          best: '希望属性与技能内容同时可见',
+          cost: '展开高度中等，窄屏属性移到顶部',
+          interaction: '左侧属性、右侧选文件，统一底部操作',
+          recommend: '推荐 · 综合均衡'
+        },
+        {
+          name: '轻量页签',
+          desc: '概览、技能包、版本三个层级分开阅读，默认先回答“做什么、适用什么、要求什么”。',
+          visual: '扁平导航 / 低密度',
+          best: '优先了解用途，再按需深入',
+          cost: '阅读文件需要切换一次页签',
+          interaction: '页签切换；窄屏沿用同一导航',
+          recommend: '推荐 · 最简明'
+        },
+        {
+          name: '文件工作台',
+          desc: '用目录、内容、属性检查器形成完整工作台。像读代码一样查阅一个多文件技能包。',
+          visual: '工具型 / 连续面板',
+          best: '文件多，经常查脚本和参考资料',
+          cost: '信息密度较高；中窄屏检查器下移',
+          interaction: '目录选文件，右侧随当前版本显示属性',
+          recommend: '多文件优先'
+        },
+        {
+          name: '阅读优先',
+          desc: '正文占据主视线，右侧提供轻量文件索引与属性摘要；先读懂技能，再看附件。',
+          visual: '文档型 / 宽正文',
+          best: '以 SKILL.md 为主的技能说明',
+          cost: '长正文需内部滚动；窄屏索引下移',
+          interaction: '点击文件更新左侧正文，不改变页面位置',
+          recommend: '正文阅读优先'
+        },
+        {
+          name: '横向分带',
+          desc: '属性横向压缩为一条信息带，文件以页签平铺，版本记录收在下方。',
+          visual: '横向铺陈 / 紧凑留白',
+          best: '属性少、文件数量不多的日常查看',
+          cost: '文件较多时页签换行；避免只截断文件名',
+          interaction: '文件直接点选，版本历史按需展开',
+          recommend: '紧凑横向布局'
+        },
+        {
+          name: '渐进折叠',
+          desc: '将属性、文件、版本做成三段折叠清单；文件默认展开，其他信息随看随开。',
+          visual: '清单式 / 渐进披露',
+          best: '希望展开区域尽量简洁可控',
+          cost: '查看全部信息需多次展开',
+          interaction: '原生折叠区，支持键盘 Enter / Space',
+          recommend: '最少视觉噪声'
+        },
+        {
+          name: '三联分区',
+          desc: '用途和属性、文件索引、文件内容形成三块并列区域，所有导航路径同时呈现。',
+          visual: '三列网格 / 高效扫描',
+          best: '大屏中频繁交叉核对属性和内容',
+          cost: '适合宽屏；窄屏自动按阅读顺序堆叠',
+          interaction: '中心选文件，右侧预览，历史通过底部进入',
+          recommend: '宽屏信息并列'
+        },
+        {
+          name: '索引长文',
+          desc: '将详情变成一页有章节的技能说明书：用途、约束、技能包、版本记录依次展开。',
+          visual: '编辑型 / 章节索引',
+          best: '完整审阅与交接，不喜欢页签切换',
+          cost: '展开后较长；保留索引快速定位',
+          interaction: '索引锚点跳转；窄屏索引横向换行',
+          recommend: '完整审阅优先'
+        },
+        {
+          name: '包目录浏览',
+          desc: '从 SKILL.md 与四类标准目录切入，先看包里有什么，再看选中的文件内容。',
+          visual: '目录块 / 包结构导向',
+          best: 'references、assets、scripts、examples 较多',
+          cost: '先选目录再选文件，多一步但分类明确',
+          interaction: '目录块显示真实文件数，空目录解释而不留白',
+          recommend: '附件发现优先'
+        },
+        {
+          name: '版本时间轴',
+          desc: '左侧以串行版本为主线，右侧展示该版本的属性、发布说明与文件，不混淆历史和当前信息。',
+          visual: '时间线 / 版本对齐',
+          best: '需要核对历史版本和发布变更',
+          cost: '更强调版本；普通初次查看稍显正式',
+          interaction: '切换版本同步属性与文件；旧版本仅可查看/导出',
+          recommend: '版本追溯优先'
+        },
+        {
+          name: '版本与包目录整合',
+          desc: '横向版本时间轴、两行版本属性、技能包目录与文件阅读器整合在同一展开区域。',
+          visual: '自然时间线 / 无独立背景 / 包目录',
+          best: '同时查阅版本变化、版本属性和完整技能包',
+          cost: '时间轴横向浏览，窄屏目录与正文上下排列',
+          interaction: '节点切换版本快照；全部属性弹窗；文件阅读与源码切换',
+          recommend: '已选方案 · 综合整合'
+        }
+      ];
+      const versions = [
+        {
+          id: 'v12',
+          label: '1.2.0',
+          status: 'published',
+          created_at: '2026-12-03 10:20',
+          published_at: '2026-12-03 11:00',
+          source_version_id: 'v11',
+          origin: 'workspace',
+          release_note: '补充逐分区积压分析与排查示例，新增诊断路径图。'
+        },
+        {
+          id: 'v11',
+          label: '1.1.0',
+          status: 'published',
+          created_at: '2026-11-25 09:10',
+          published_at: '2026-11-25 10:30',
+          source_version_id: 'v10',
+          origin: 'imported',
+          release_note: '增加消费组定位参考与标准输出示例。'
+        },
+        {
+          id: 'v10',
+          label: '1.0.0',
+          status: 'published',
+          created_at: '2026-11-12 14:00',
+          published_at: '2026-11-12 14:40',
+          source_version_id: '',
+          origin: 'imported',
+          release_note: '首次发布集群与分区只读诊断能力。'
+        }
+      ];
+      const skill = {
+        id: 'demo-kafka',
+        name: 'kafka-diagnosis',
+        display: 'Kafka故障诊断',
+        description:
+          '使用只读工具关联 Broker、主题分区与消费组积压证据，定位 Kafka 故障方向；不生产或消费消息，不提交或重置位点。',
+        objects: 'Kafka',
+        tags: ['诊断', '报告'],
+        license: 'MIT',
+        compatibility:
+          '需要可访问 Kafka 的 Direct 或 Agent 连接，以及对应资源的只读权限。',
+        allowed_tools:
+          'kafka_health kafka_brokers kafka_topic_partitions kafka_consumer_lag',
+        maintainer: '平台运维组',
+        scope: '平台',
+        status: '启用'
+      };
+      const mdBody =
+        '# Kafka故障诊断\n\n## 1. 目标与适用范围\n\n关联集群、主题分区和消费组证据，解释不可用、分区异常与持续积压。\n\n- 适用：Broker 异常、分区不可用、消费积压。\n- 不适用：消息内容审计、生产消费验证或直接修改配置。\n\n## 2. 安全与执行红线\n\n1. 仅执行授权范围内的只读检查，不重置 offset。\n2. 不输出密码、Token 或消息正文。\n3. 数据源不可用时注明证据缺口，继续其他可用检查。\n\n## 3. 标准执行工作流\n\n1. 确认目标集群与采集时间。\n2. 检查 Broker、主题与分区，再分析消费组 lag。\n3. 结合 references/checklist.md 判定风险。\n4. 按 examples/report.md 输出结论与证据。\n\n## 4. 输出约定\n\n输出核心结论、证据、影响范围与下一步建议，区分事实与推断。';
+      const mdHtml =
+        '<h1>Kafka故障诊断</h1><h2>1. 目标与适用范围</h2><p>关联集群、主题分区和消费组证据，解释不可用、分区异常与持续积压。</p><ul><li><strong>适用：</strong>Broker 异常、分区不可用、消费积压。</li><li><strong>不适用：</strong>消息内容审计、生产消费验证或直接修改配置。</li></ul><h2>2. 安全与执行红线</h2><ol><li>仅执行授权范围内的只读检查，不重置 offset。</li><li>不输出密码、Token 或消息正文。</li><li>数据源不可用时注明证据缺口，继续其他可用检查。</li></ol><h2>3. 标准执行工作流</h2><ol><li>确认目标集群与采集时间。</li><li>检查 Broker、主题与分区，再分析消费组 lag。</li><li>结合 <code>references/checklist.md</code> 判定风险。</li><li>按 <code>examples/report.md</code> 输出结论与证据。</li></ol><h2>4. 输出约定</h2><p>输出核心结论、证据、影响范围与下一步建议，区分事实与推断。</p>';
+      const diagram =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="680" height="280" viewBox="0 0 680 280"><rect width="680" height="280" rx="10" fill="#f5efec"/><g font-family="sans-serif" text-anchor="middle" fill="#3a3431"><text x="340" y="42" font-size="18">Kafka 只读诊断路径</text><g fill="#fffdfa" stroke="#ad9383"><rect x="35" y="105" width="155" height="65" rx="6"/><rect x="260" y="105" width="155" height="65" rx="6"/><rect x="490" y="105" width="155" height="65" rx="6"/></g><path d="M190 137H260M415 137H490" stroke="#6f625b" stroke-width="2"/><text x="112" y="143" font-size="15">集群与 Broker</text><text x="337" y="143" font-size="15">主题与分区</text><text x="567" y="143" font-size="15">消费组与积压</text><text x="340" y="225" font-size="13">同一集群 · 同一采集窗口 · 不读取消息内容</text></g></svg>';
+      const allFiles = [
+        { path: 'SKILL.md', type: 'markdown', text: mdBody, html: mdHtml },
+        {
+          path: 'references/checklist.md',
+          type: 'markdown',
+          text: '# 诊断检查清单\n\n| 维度 | 检查重点 | 证据边界 |\n| --- | --- | --- |\n| Broker | 可达性与可见节点 | 不能代替业务可用性验证 |\n| 分区 | Leader 与 ISR | 必须注明具体主题 |\n| 消费组 | 逐分区 lag | 单次采样不证明持续故障 |',
+          html: '<h1>诊断检查清单</h1><p>按同一集群与采集窗口关联以下证据。</p><table><thead><tr><th>维度</th><th>检查重点</th><th>证据边界</th></tr></thead><tbody><tr><td>Broker</td><td>可达性与可见节点</td><td>不能代替业务可用性验证</td></tr><tr><td>分区</td><td>Leader 与 ISR</td><td>必须注明具体主题</td></tr><tr><td>消费组</td><td>逐分区 lag</td><td>单次采样不证明持续故障</td></tr></tbody></table>'
+        },
+        {
+          path: 'references/tool-mapping.json',
+          type: 'text',
+          text: '{\n  "cluster": ["kafka_health", "kafka_brokers"],\n  "partition": ["kafka_topic_partitions"],\n  "consumer": ["kafka_consumer_lag"]\n}'
+        },
+        {
+          path: 'assets/diagnostic-flow.svg',
+          type: 'image',
+          text: diagram,
+          dimensions: '680 × 280',
+          mime: 'image/svg+xml'
+        },
+        {
+          path: 'assets/report-template.bin',
+          type: 'binary',
+          size: 24576,
+          mime: 'application/octet-stream'
+        },
+        {
+          path: 'scripts/summarize_lag.py',
+          type: 'text',
+          text: '#!/usr/bin/env python3\n"""汇总已采集的 lag；技能包只保存此脚本，不自动执行。"""\n\ndef summarize(partitions):\n    return {\n        "partitions": len(partitions),\n        "total_lag": sum(item["lag"] for item in partitions),\n    }\n'
+        },
+        {
+          path: 'examples/report.md',
+          type: 'markdown',
+          text: '# 诊断报告示例\n\n## 核心结论\n\n消费组存在持续积压，尚不能断言消息丢失。\n\n## 证据与限制\n\n- 同一集群连续两次采样，三个分区 lag 增加。\n- 未读取消息内容，未验证下游业务处理。\n\n## 下一步建议\n\n核对消费者实例状态，并在授权后开展应用侧排查。',
+          html: '<h1>诊断报告示例</h1><h2>核心结论</h2><p>消费组存在持续积压，尚不能断言消息丢失。</p><h2>证据与限制</h2><ul><li>同一集群连续两次采样，三个分区 lag 增加。</li><li>未读取消息内容，未验证下游业务处理。</li></ul><h2>下一步建议</h2><p>核对消费者实例状态，并在授权后开展应用侧排查。</p>'
+        },
+        {
+          path: 'examples/input.json',
+          type: 'text',
+          text: '{\n  "target": "kafka-production",\n  "topic": "orders",\n  "consumer_group": "order-worker",\n  "mode": "read-only"\n}'
+        },
+        {
+          path: 'examples/partition-lag.csv',
+          type: 'text',
+          text: 'partition,current_offset,end_offset,lag\n0,18200,19200,1000\n1,20100,20600,500\n2,15500,15750,250\n'
+        }
+      ];
+      let option = Math.max(
+          0,
+          Math.min(
+            designs.length - 1,
+            (Number(location.hash.match(/^#option-(\d+)$/)?.[1]) || 1) - 1
+          )
+        ),
+        versionIndex = 0,
+        selectedPath = 'SKILL.md',
+        previewMode = 'preview',
+        activeTab = 'overview',
+        selectedDirectory = 'SKILL.md',
+        expanded = true,
+        toastTimer;
+      const root = document.getElementById('expanded');
+      const esc = (value) =>
+        String(value).replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;'
+            })[c]
+        );
+      const version = () => versions[versionIndex];
+      const readonly = () =>
+        document.getElementById('permission').value === 'builtin';
+      const referenceCount = () =>
+        document.getElementById('permission').value === 'referenced' ? 3 : 0;
+      const originLabel = (origin) =>
+        origin === 'workspace' ? '工作区编辑' : '技能包导入';
+      const sourceLabel = () => (readonly() ? '内置 · 只读' : '用户创建');
+      const groups = [
+        'SKILL.md',
+        'references',
+        'assets',
+        'scripts',
+        'examples'
+      ];
+      const groupOf = (file) =>
+        file.path.includes('/') ? file.path.split('/')[0] : file.path;
+      function files() {
+        const count =
+          document.getElementById('package-size').value === 'single'
+            ? 1
+            : [9, 7, 3][versionIndex];
+        return allFiles.slice(0, count);
+      }
+      function text(file) {
+        if (file.path !== 'SKILL.md') return file.text || '';
+        return `---\nname: ${skill.name}\ndescription: ${skill.description}\nlicense: ${skill.license}\ncompatibility: ${skill.compatibility}\nallowed-tools: ${skill.allowed_tools}\nmetadata:\n  display: ${skill.display}\n  version: ${version().label}\n  objects: ${skill.objects}\n  tags: ${skill.tags.join(',')}\n---\n\n${mdBody}`;
+      }
+      const size = (file) =>
+        file.size || new TextEncoder().encode(text(file)).length;
+      const bytes = (value) =>
+        value >= 1024 ? `${(value / 1024).toFixed(1)} KiB` : `${value} B`;
+      function fact(label, value, wide = false) {
+        return `<div${wide ? ' class="wide"' : ''}><dt>${esc(label)}</dt><dd>${esc(value === '' || value == null ? '未填写' : value)}</dd></div>`;
+      }
+      function metadata(one = false, compact = false) {
+        return `<dl class="facts${one ? ' one' : ''}">${fact('技能描述', skill.description, true)}${fact('许可类型', skill.license)}${fact('维护者', skill.maintainer)}${fact('兼容说明', skill.compatibility, true)}${compact ? '' : fact('允许工具', skill.allowed_tools, true)}</dl>`;
+      }
+      function bar() {
+        return `<div class="detail-bar"><div class="group"><span>${esc(skill.scope)}</span><span class="tag neutral">${sourceLabel()}</span><label class="group">查看版本 <select data-version aria-label="查看版本">${versions.map((v, i) => `<option value="${i}"${versionIndex === i ? ' selected' : ''}>${v.label}${i === 0 ? ' · 最新' : ''}</option>`).join('')}</select></label><span class="tag neutral">已发布${versionIndex ? ' · 历史只读' : ''}</span></div><div class="detail-actions"><button type="button" data-action="attributes">全部属性</button><button type="button" data-action="export">导出技能包</button><button type="button" class="text-button" data-action="close">收起</button></div></div>`;
+      }
+      function footer() {
+        return `<div class="detail-footer"><span>${files().length} 个文件 · ${bytes(files().reduce((sum, f) => sum + size(f), 0))} · 发布于 ${version().published_at}</span><div class="detail-actions"><button type="button" data-action="default">设为范围默认</button><button type="button" data-action="copy">复制此版本</button><button type="button" data-action="edit" ${readonly() || referenceCount() || versionIndex ? 'disabled title="内置技能、已引用技能或旧版本不可编辑"' : ''}>编辑技能</button></div></div>`;
+      }
+      function fileButton(file, full = false) {
+        return `<button type="button" class="file" data-file="${esc(file.path)}" aria-pressed="${selectedPath === file.path}"><span>${esc(full ? file.path : file.path.split('/').pop())}</span><small>${bytes(size(file))}</small></button>`;
+      }
+      function tree() {
+        return `<nav class="file-tree" aria-label="技能文件"><small>技能包 · ${files().length} 个文件</small>${groups
+          .map((group) => {
+            const items = files().filter((file) => groupOf(file) === group);
+            if (!items.length) return '';
+            return group === 'SKILL.md'
+              ? fileButton(items[0])
+              : `<details open><summary>${group}/ <small>${items.length}</small></summary>${items.map((file) => fileButton(file)).join('')}</details>`;
+          })
+          .join('')}</nav>`;
+      }
+      function viewer() {
+        const file =
+          files().find((file) => file.path === selectedPath) || files()[0];
+        selectedPath = file.path;
+        const type =
+          file.type === 'markdown'
+            ? 'Markdown'
+            : file.type === 'image'
+              ? '图片'
+              : file.type === 'binary'
+                ? '二进制'
+                : '文本';
+        let content;
+        if (file.type === 'binary')
+          content = `<div class="binary-view"><div><h3>二进制文件</h3><p class="muted">此类型不提供在线预览，可导出技能包后查看。</p></div><dl class="facts">${fact('文件名', file.path, true)}${fact('大小', bytes(size(file)))}${fact('类型', file.mime)}${fact('所属目录', groupOf(file))}${fact('所属版本', version().label)}</dl></div>`;
+        else if (file.type === 'image')
+          content = `<div class="image-view"><img src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagram)}" alt="Kafka 只读诊断路径：集群与 Broker、主题与分区、消费组与积压"/><p class="muted image-meta">${file.dimensions} · ${file.mime} · 原始宽高比</p></div>`;
+        else if (file.type === 'markdown' && previewMode === 'preview')
+          content = file.html;
+        else content = `<pre class="raw"><code>${esc(text(file))}</code></pre>`;
+        return `<section class="viewer" aria-label="文件预览"><div class="viewer-head"><code>${esc(file.path)}</code><div class="group"><small>${type} · ${bytes(size(file))}</small>${file.type === 'markdown' ? `<button type="button" data-mode="preview" aria-pressed="${previewMode === 'preview'}">阅读</button><button type="button" data-mode="source" aria-pressed="${previewMode === 'source'}">源码</button>` : ''}</div></div><div class="viewer-body">${content}</div></section>`;
+      }
+      function workspace() {
+        return `<div class="block files-workspace">${tree()}${viewer()}</div>`;
+      }
+      function renderHistory(timeline = false) {
+        return `<nav class="${timeline ? 'timeline' : 'history'}" aria-label="版本历史">${versions.map((v, i) => `<button type="button" class="release" data-release="${i}" aria-pressed="${versionIndex === i}"><strong>${v.label}${i === 0 ? ' · 最新' : ''}</strong><span><small>已发布 · ${v.published_at}</small><span class="release-note">${esc(v.release_note)}</span></span></button>`).join('')}</nav>`;
+      }
+      function publication() {
+        return `<div class="notice">${esc(version().release_note)} <span class="muted">· ${originLabel(version().origin)}</span></div>`;
+      }
+      function fileSummary() {
+        return `<div class="directory-grid">${groups.map((group) => `<button type="button" class="directory" data-group="${group}" aria-pressed="${selectedDirectory === group}"><strong>${group}${group === 'SKILL.md' ? '' : '/'}</strong><small>${files().filter((f) => groupOf(f) === group).length} 个文件</small></button>`).join('')}</div>`;
+      }
+      function renderDesign() {
+        if (option === 10)
+          return document.getElementById('integrated-layout').innerHTML;
+        const v = version();
+        if (option === 0)
+          return `${bar()}<div class="archive"><aside class="stack"><div class="block pad"><div class="section-head"><h3>技能属性</h3><small>来自 SKILL.md</small></div>${metadata(true)}</div>${publication()}</aside>${workspace()}</div>${footer()}`;
+        if (option === 1)
+          return `${bar()}<nav class="tabs" aria-label="详情内容">${[
+            ['overview', '概览'],
+            ['files', `技能包 · ${files().length}`],
+            ['versions', `版本 · ${versions.length}`]
+          ]
+            .map(
+              ([key, label]) =>
+                `<button type="button" data-tab="${key}" aria-pressed="${activeTab === key}">${label}</button>`
+            )
+            .join(
+              ''
+            )}</nav>${activeTab === 'files' ? workspace() : activeTab === 'versions' ? renderHistory() : `<div class="two"><div class="block pad"><div class="section-head"><h3>用途与要求</h3></div>${metadata()}</div><div class="stack"><div class="block pad"><div class="section-head"><h3>当前版本</h3><small>${v.label} · 已发布</small></div>${publication()}<div class="fact-line"><span>创建<b>${v.created_at}</b></span><span>来源<b>${originLabel(v.origin)}</b></span></div><button type="button" class="text-button" data-tab="files">查看 ${files().length} 个技能文件 →</button></div><div class="notice">允许工具只声明技能所需能力，不授予资源访问权限。脚本仅保存、查看与导出。</div></div></div>`}${footer()}`;
+        if (option === 2)
+          return `${bar()}<div class="block workbench"><div class="files-workspace">${tree()}${viewer()}</div><aside class="pad inspector"><div class="section-head"><h3>属性检查器</h3></div>${metadata(true)}<details style="margin-top:16px"><summary>版本记录 · ${versions.length}</summary>${renderHistory()}</details></aside></div>${footer()}`;
+        if (option === 3)
+          return `${bar()}<div class="reading"><div class="block">${viewer()}</div><aside class="stack"><div class="block">${tree()}</div><div class="block pad">${metadata(true, true)}<div style="margin-top:14px"><button type="button" class="text-button" data-action="attributes">工具声明与其他属性 →</button></div></div></aside></div>${footer()}`;
+        if (option === 4)
+          return `${bar()}<div class="ribbon"><span>许可<b>${skill.license}</b></span><span>维护者<b>${skill.maintainer}</b></span><span>来源<b>${originLabel(v.origin)}</b></span><span>创建<b>${v.created_at}</b></span></div><p class="description">${skill.description}</p><div class="block"><nav class="file-pills" aria-label="技能文件">${files()
+            .map((file) => fileButton(file, true))
+            .join(
+              ''
+            )}</nav>${viewer()}</div><details class="fold" style="margin-top:10px"><summary>兼容要求与工具声明</summary><div class="fold-content">${metadata()}</div></details><details class="fold"><summary>版本记录 <small>${versions.length} 个串行版本</small></summary><div class="fold-content">${renderHistory()}</div></details>${footer()}`;
+        if (option === 5)
+          return `${bar()}<div class="block"><details class="fold"><summary>用途与属性 <small>${skill.license} · ${skill.maintainer}</small></summary><div class="fold-content">${metadata()}</div></details><details class="fold" open><summary>技能包 <small>${files().length} 个文件 · SKILL.md 与标准附属目录</small></summary><div class="fold-content">${workspace()}</div></details><details class="fold"><summary>版本记录 <small>当前查看 ${v.label}</small></summary><div class="fold-content">${publication()}${renderHistory()}</div></details></div>${footer()}`;
+        if (option === 6)
+          return `${bar()}<div class="block triptych"><aside class="pad"><div class="section-head"><h3>用途与约束</h3></div>${metadata(true)}</aside>${tree()}${viewer()}</div><details class="fold"><summary>版本记录与发布说明</summary><div class="fold-content">${renderHistory()}</div></details>${footer()}`;
+        if (option === 7)
+          return `${bar()}<div class="document-index"><nav class="index-links" aria-label="章节索引"><a href="#purpose">01 用途与说明</a><a href="#constraints">02 属性与约束</a><a href="#package">03 技能包文件</a><a href="#releases">04 版本记录</a></nav><div><section class="document-section" id="purpose"><h3>01 · 用途与说明</h3><p>${skill.description}</p></section><section class="document-section" id="constraints"><h3>02 · 属性与约束</h3><dl class="facts">${fact('许可类型', skill.license)}${fact('维护者', skill.maintainer)}${fact('兼容说明', skill.compatibility, true)}${fact('允许工具', skill.allowed_tools, true)}</dl></section><section class="document-section" id="package"><h3>03 · 技能包文件</h3>${workspace()}</section><section id="releases"><h3 style="margin-bottom:12px">04 · 版本记录</h3>${renderHistory()}</section></div></div>${footer()}`;
+        if (option === 8) {
+          const items = files().filter(
+            (file) => groupOf(file) === selectedDirectory
+          );
+          return `${bar()}<p class="description">${skill.description}</p><div class="fact-line"><span>许可<b>${skill.license}</b></span><span>维护者<b>${skill.maintainer}</b></span><span>兼容<b>${skill.compatibility}</b></span></div>${fileSummary()}<div class="block package-bottom"><nav class="directory-list" aria-label="当前目录文件">${items.length ? items.map((file) => fileButton(file)).join('') : '<p class="muted pad">此目录没有文件。请选择其他目录或主文档。</p>'}</nav>${items.length ? viewer() : '<div class="pad muted">空目录不影响技能的有效性，SKILL.md 是唯一必需文件。</div>'}</div>${footer()}`;
+        }
+        return `${bar()}<div class="timeline-layout"><aside>${renderHistory(true)}</aside><div class="stack"><div class="current-title"><h3>${v.label} 版本详情</h3><span class="tag neutral">${versionIndex ? '历史版本 · 仅查看' : '最新版本'}</span><small>${v.source_version_id ? '基于 ' + versions.find((item) => item.id === v.source_version_id).label : '初始版本'}</small></div>${publication()}<details class="block"><summary style="padding:10px 14px">此版本属性与要求</summary><div class="pad">${metadata()}</div></details>${workspace()}</div></div>${footer()}`;
+      }
+      function render() {
+        document.getElementById('reference-count').textContent =
+          String(referenceCount());
+        if (!files().some((file) => file.path === selectedPath))
+          selectedPath = 'SKILL.md';
+        const d = designs[option];
+        document.getElementById('design-title').textContent =
+          `${String(option + 1).padStart(2, '0')} · ${d.name}`;
+        document.getElementById('design-description').textContent = d.desc;
+        document.getElementById('recommend').textContent = d.recommend;
+        document.getElementById('tradeoffs').innerHTML =
+          `<span><strong>视觉：</strong>${d.visual}</span><span><strong>适合：</strong>${d.best}</span><span><strong>取舍：</strong>${d.cost}</span><span><strong>交互：</strong>${d.interaction}</span>`;
+        document.getElementById('choices').innerHTML = designs
+          .map(
+            (d, i) =>
+              `<button type="button" class="choice" data-option="${i}" aria-pressed="${option === i}"><b>${String(i + 1).padStart(2, '0')}</b>${d.name}</button>`
+          )
+          .join('');
+        document.getElementById('row-version').textContent = version().label;
+        root.innerHTML = renderDesign();
+        if (option === 10) initializeIntegrated();
+        window.history.replaceState(null, '', '#option-' + (option + 1));
+        root.hidden = !expanded;
+        const toggle = document.getElementById('expand-toggle');
+        toggle.textContent = expanded ? '⌄' : '›';
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute(
+          'aria-label',
+          expanded ? '折叠技能详情' : '展开技能详情'
+        );
+      }
+      function showAttributes() {
+        const dialog = document.getElementById('attributes'),
+          v = version();
+        dialog.innerHTML = `<div class="section-head"><h2 id="attributes-title">技能属性 · ${v.label}</h2><button type="button" data-action="dismiss">关闭</button></div><h3>标准 SKILL.md 字段</h3><dl class="facts">${fact('技能名称 · metadata.display', skill.display)}${fact('技能标识 · name', skill.name)}${fact('技能版本 · metadata.version', v.label)}${fact('适用对象 · metadata.objects', skill.objects)}${fact('技能标签 · metadata.tags', skill.tags.join('、'))}${fact('技能描述 · description', skill.description, true)}${fact('许可类型 · license', skill.license)}${fact('兼容说明 · compatibility', skill.compatibility, true)}${fact('允许工具 · allowed-tools', skill.allowed_tools, true)}</dl><h3>平台管理信息</h3><dl class="facts">${fact('所属范围', skill.scope)}${fact('来源', sourceLabel())}${fact('维护者', skill.maintainer)}${fact('启用状态', skill.status)}${fact('当前技能引用', referenceCount())}${fact('范围默认版本', '未设为默认')}</dl><h3>版本信息</h3><dl class="facts">${fact('版本状态', '已发布')}${fact('创建方式', originLabel(v.origin))}${fact('创建时间', v.created_at)}${fact('发布时间', v.published_at)}${fact('来源版本', v.source_version_id ? versions.find((item) => item.id === v.source_version_id).label : '无')}${fact('文件数', files().length)}${fact('发布说明', v.release_note, true)}</dl><details style="margin-top:18px"><summary>原始元数据</summary><pre class="raw">${esc(text(allFiles[0]).split('---')[1])}</pre></details><p class="muted" style="margin-top:16px">演示数据；属性以当前选中的版本为准，平台字段单独展示。</p>`;
+        dialog.showModal();
+      }
+      function toast(message) {
+        const node = document.querySelector('.toast');
+        clearTimeout(toastTimer);
+        node.textContent = message;
+        node.hidden = false;
+        toastTimer = setTimeout(() => (node.hidden = true), 3000);
+      }
+      document.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        if (button.dataset.option !== undefined) {
+          option = Number(button.dataset.option);
+          expanded = true;
+          render();
+        } else if (button.dataset.file) {
+          selectedPath = button.dataset.file;
+          render();
+        } else if (button.dataset.mode) {
+          previewMode = button.dataset.mode;
+          render();
+        } else if (button.dataset.tab) {
+          activeTab = button.dataset.tab;
+          render();
+        } else if (button.dataset.release !== undefined) {
+          versionIndex = Number(button.dataset.release);
+          selectedPath = 'SKILL.md';
+          render();
+        } else if (button.dataset.group) {
+          selectedDirectory = button.dataset.group;
+          const first = files().find((f) => groupOf(f) === selectedDirectory);
+          if (first) selectedPath = first.path;
+          render();
+        } else if (button.dataset.action === 'attributes') showAttributes();
+        else if (button.dataset.action === 'dismiss')
+          document.getElementById('attributes').close();
+        else if (
+          button.dataset.action === 'close' ||
+          button.id === 'expand-toggle'
+        ) {
+          expanded = !expanded;
+          render();
+        } else if (button.dataset.action)
+          toast('仅为交互预览，不修改平台数据或执行实际操作。');
+      });
+      document.addEventListener('change', (event) => {
+        if (event.target.matches('[data-version]')) {
+          versionIndex = Number(event.target.value);
+          selectedPath = 'SKILL.md';
+          render();
+        } else if (
+          event.target.id === 'permission' ||
+          event.target.id === 'package-size'
+        )
+          render();
+      });
+      document.getElementById('theme').addEventListener('click', () => {
+        const dark = document.documentElement.dataset.theme !== 'dark';
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        document.getElementById('theme').textContent = dark
+          ? '切换浅色'
+          : '切换深色';
+      });
+      document
+        .getElementById('attributes')
+        .addEventListener('click', (event) => {
+          if (event.target === event.currentTarget) {
+            const box = event.currentTarget.getBoundingClientRect();
+            if (
+              event.clientX < box.left ||
+              event.clientX > box.right ||
+              event.clientY < box.top ||
+              event.clientY > box.bottom
+            )
+              event.currentTarget.close();
+          }
+        });
+      render();
+    </script>
+  </body>
+</html>

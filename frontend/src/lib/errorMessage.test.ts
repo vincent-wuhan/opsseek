@@ -4,7 +4,11 @@ import { errorMessage } from './errorMessage';
 
 describe('errorMessage', () => {
   it('uses configured messages for common API statuses', () => {
-    const options = { forbidden: 'forbidden', unauthorized: 'login again' };
+    const options = {
+      forbidden: 'forbidden',
+      unauthorized: 'login again',
+      invalidCredentials: 'wrong credentials'
+    };
     expect(
       errorMessage(
         new ApiError(403, { code: 'E0017', message: 'raw' }),
@@ -15,6 +19,26 @@ describe('errorMessage', () => {
     expect(
       errorMessage(
         new ApiError(401, { code: 'E0025', message: 'raw' }),
+        'fallback',
+        options
+      )
+    ).toBe('login again');
+    expect(
+      errorMessage(
+        new ApiError(401, {
+          code: 'E0020',
+          message: 'Email or password is incorrect'
+        }),
+        'fallback',
+        options
+      )
+    ).toBe('wrong credentials');
+    expect(
+      errorMessage(
+        new ApiError(401, {
+          code: 'E0025',
+          message: 'Session is invalid or expired'
+        }),
         'fallback',
         options
       )

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import ResourceUpdated from './ResourceUpdated.svelte';
   import type { ConnectionCheck, Resource } from '../../lib/api';
   import { resourceEndpointFor } from './resourceCatalog';
 
   export let resource: Resource;
+  export let formatDate: (value: string) => string;
   export let resourceCheck: ConnectionCheck | null | undefined;
   export let mcpServerEndpoint = '';
 
@@ -30,5 +32,6 @@
       >
     </div>
     <div><span>状态</span><strong>{status}</strong></div>
+    <ResourceUpdated {resource} {formatDate} />
   </div>
 </div>

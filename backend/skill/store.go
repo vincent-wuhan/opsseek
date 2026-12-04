@@ -21,7 +21,7 @@ type Store interface {
 	ListVersions(context.Context, string) ([]Version, error)
 	ReadFile(context.Context, string, string) (PackageFile, error)
 	UpdateVersion(context.Context, string, string, string, string, Package) (Version, error)
-	PublishVersion(context.Context, string, string, string) (Version, error)
+	PublishVersion(context.Context, string, string, string, string) (Version, error)
 	DisableVersion(context.Context, string, string) (Version, error)
 	DeleteSkill(context.Context, string) error
 	UpdateSkill(context.Context, string, SkillPatch) (Skill, error)
@@ -331,12 +331,12 @@ func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin, sourceVe
 	return getVersion(ctx, tx, versionID)
 }
 
-const versionSelect = `SELECT id::text,skill_id::text,COALESCE(source_version_id::text,''),version,document,content_sha256,origin,release_note,issues,status,created_by::text,created_at,published_at FROM skill_versions`
+const versionSelect = `SELECT v.id::text,v.skill_id::text,COALESCE(v.source_version_id::text,''),v.version,v.document,v.content_sha256,v.origin,v.release_note,v.issues,v.status,v.created_by::text,v.published_by::text,v.published_by_name,v.created_at,v.published_at FROM skill_versions v`
 
 func scanVersion(row rowScanner) (Version, error) {
 	var v Version
 	var document, issues []byte
-	err := row.Scan(&v.ID, &v.SkillID, &v.SourceVersionID, &v.Version, &document, &v.ContentSHA256, &v.Origin, &v.ReleaseNote, &issues, &v.Status, &v.CreatedBy, &v.CreatedAt, &v.PublishedAt)
+	err := row.Scan(&v.ID, &v.SkillID, &v.SourceVersionID, &v.Version, &document, &v.ContentSHA256, &v.Origin, &v.ReleaseNote, &issues, &v.Status, &v.CreatedBy, &v.PublishedBy, &v.PublishedByName, &v.CreatedAt, &v.PublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFound
 	}
@@ -359,7 +359,7 @@ type versionQuery interface {
 }
 
 func getVersion(ctx context.Context, q versionQuery, id string) (Version, error) {
-	v, err := scanVersion(q.QueryRow(ctx, versionSelect+` WHERE id=$1::uuid AND deleted_at IS NULL`, id))
+	v, err := scanVersion(q.QueryRow(ctx, versionSelect+` WHERE v.id=$1::uuid AND v.deleted_at IS NULL`, id))
 	if err != nil {
 		return Version{}, err
 	}
@@ -381,7 +381,7 @@ func (s *store) GetVersion(ctx context.Context, id string) (Version, error) {
 	return getVersion(ctx, s.pool, id)
 }
 func listVersions(ctx context.Context, q versionQuery, id string) ([]Version, error) {
-	rows, err := q.Query(ctx, versionSelect+` WHERE skill_id=$1::uuid AND deleted_at IS NULL ORDER BY version DESC`, id)
+	rows, err := q.Query(ctx, versionSelect+` WHERE v.skill_id=$1::uuid AND v.deleted_at IS NULL ORDER BY v.version DESC`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +512,7 @@ WHERE skill_id=$1::uuid AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`, s
 	return current, nil
 }
 
-func (s *store) PublishVersion(ctx context.Context, id, versionID, releaseNote string) (Version, error) {
+func (s *store) PublishVersion(ctx context.Context, id, versionID, releaseNote, actorID string) (Version, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Version{}, err
@@ -581,7 +581,7 @@ func (s *store) PublishVersion(ctx context.Context, id, versionID, releaseNote s
 			return Version{}, invalid("metadata.version must be greater than every published skill version")
 		}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE skill_versions SET release_note=$2,status='published',published_at=COALESCE(published_at,now()) WHERE id=$1::uuid`, versionID, releaseNote); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE skill_versions SET release_note=$2,status='published',published_at=COALESCE(published_at,now()),published_by=NULLIF($3,'')::uuid,published_by_name=COALESCE((SELECT display_name FROM users WHERE id=NULLIF($3,'')::uuid),'') WHERE id=$1::uuid`, versionID, releaseNote, actorID); err != nil {
 		return Version{}, mapStoreError(err)
 	}
 	tags, err := json.Marshal(normalizeSkillValues(skillMetadataValues(v.Document.FrontMatter.Metadata["tags"])))

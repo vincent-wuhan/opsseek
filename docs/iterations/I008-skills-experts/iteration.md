@@ -24,6 +24,7 @@
 | R006 | 单文件内置技能 | T01–T03 | 已完成代码验证，待用户验收 | [需求](R006-requirement.md) | [验收](R006-requirement-acceptance.md) |
 | R007 | 技能编写与发布页面 | T01–T04 | 已完成代码验证，待用户验收 | [需求](R007-requirement.md) | [验收](R007-requirement-acceptance.md) |
 | R008 | 巡检追溯与全链路收敛 | T01–T04 | 已完成代码验证，待用户验收 | [需求](R008-requirement.md) | [验收](R008-requirement-acceptance.md) |
+| R009 | 技能行展开与版本发布追溯 | T01–T04 | 针对性验证完成，待用户验收；有既有数据库集成失败 | [需求](R009-requirement.md) | [验收](R009-requirement-acceptance.md) |
 
 ## 3. 顺序与依赖
 

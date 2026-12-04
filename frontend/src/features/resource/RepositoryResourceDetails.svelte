@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ResourceUpdated from './ResourceUpdated.svelte';
   import { onMount } from 'svelte';
   import type { Resource } from '../../lib/api';
   import { appURL } from '../../lib/health';
@@ -133,9 +134,7 @@
         >
       </div>
     {/if}
-    <div>
-      <span>最新更新</span><strong>{formatDate(resource.updated_at)}</strong>
-    </div>
+    <ResourceUpdated {resource} {formatDate} />
   </div>
 </div>
 <RepositoryPreviewContent

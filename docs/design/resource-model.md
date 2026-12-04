@@ -66,9 +66,14 @@ resources {
   credential_ciphertext,
   credential_key_version,
   credential_purpose,
+  updated_by, updated_by_name,
   created_at, updated_at, deleted_at
 }
 ```
+
+`updated_by` 记录资源最后一次写入时的操作者用户 ID，`updated_by_name` 保存当时的名称快照；两者由后端从可信授权上下文自动取得，不接受表单或 API 请求指定。创建、编辑、发现导入、Bundle 更新及组织删除引发的资源范围迁移均更新此记录；无用户上下文的系统操作记录为“系统”。用户改名或删除不改写已记录的名称，用户删除时仅清空关联 ID。连接测试、读取和仓库只读预览不改写此记录。
+
+资源展开区域统一以“最近更新”展示 `时间 · 更新人`，并通过 Tooltip 提供完整文本。状态与延迟组件紧跟列名、顶部对齐其他属性值；此紧凑布局仅作用于展开区域，不改变资源列表中的连接测试组件。
 
 首批可登记的 `kind`：
 

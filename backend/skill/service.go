@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type ResourceReader interface {
@@ -466,7 +467,11 @@ func (s *Service) Copy(ctx context.Context, actorID, versionID, scopeID, name st
 	}
 	return versions[0], nil
 }
-func (s *Service) Publish(ctx context.Context, id, versionID, releaseNote string) (Version, error) {
+func (s *Service) Publish(ctx context.Context, actorID, id, versionID, releaseNote string) (Version, error) {
+	releaseNote = strings.TrimSpace(releaseNote)
+	if utf8.RuneCountInString(releaseNote) > 2000 {
+		return Version{}, invalid("release_note must not exceed 2000 characters")
+	}
 	if _, err := s.mutableSkill(ctx, id); err != nil {
 		return Version{}, err
 	}
@@ -497,7 +502,7 @@ func (s *Service) Publish(ctx context.Context, id, versionID, releaseNote string
 			return Version{}, invalid("metadata.version must be greater than every published skill version")
 		}
 	}
-	return s.store.PublishVersion(ctx, id, versionID, strings.TrimSpace(releaseNote))
+	return s.store.PublishVersion(ctx, id, versionID, strings.TrimSpace(releaseNote), strings.TrimSpace(actorID))
 }
 func (s *Service) Disable(ctx context.Context, id, versionID string) (Version, error) {
 	if _, err := s.mutableSkill(ctx, id); err != nil {

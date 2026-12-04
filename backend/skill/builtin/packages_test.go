@@ -39,6 +39,10 @@ func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
 		}
 		isDiagnosis := strings.HasSuffix(pkg.Document.FrontMatter.Name, "-diagnosis-builtin")
 		isInspection := strings.HasSuffix(pkg.Document.FrontMatter.Name, "-inspection-builtin")
+		display := pkg.Document.FrontMatter.Metadata["display"]
+		if strings.ContainsAny(display, " \t\n") || strings.Contains(display, "運維") {
+			t.Errorf("%s has an unsuitable display name %q", pkg.Document.FrontMatter.Name, display)
+		}
 		if !isDiagnosis && !isInspection {
 			t.Errorf("%s must declare a diagnostic or inspection layer", pkg.Document.FrontMatter.Name)
 		}

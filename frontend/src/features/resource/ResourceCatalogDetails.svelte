@@ -89,9 +89,9 @@
       {formatDate}
     />
   {:else if resource.kind === 'Oracle'}
-    <OracleResourceDetails {resource} />
+    <OracleResourceDetails {resource} {formatDate} />
   {:else if resource.kind === 'RabbitMQ'}
-    <RabbitMQResourceDetails {resource} />
+    <RabbitMQResourceDetails {resource} {formatDate} />
   {:else if resource.kind === 'NATS'}
     <NATSResourceDetails
       {resource}
@@ -137,6 +137,7 @@
   {:else if resource.kind === 'Elasticsearch' || resource.kind === 'ElasticSearch'}
     <ElasticsearchResourceDetails
       {resource}
+      {formatDate}
       {resourceCheck}
       mcpServerEndpoint={mcpServerEndpointFor(resource)}
     />

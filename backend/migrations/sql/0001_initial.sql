@@ -445,7 +445,8 @@ BEGIN
         NEW.skill_id IS DISTINCT FROM OLD.skill_id OR NEW.source_version_id IS DISTINCT FROM OLD.source_version_id OR
         NEW.version IS DISTINCT FROM OLD.version OR NEW.document IS DISTINCT FROM OLD.document OR
         NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR NEW.origin IS DISTINCT FROM OLD.origin OR
-        NEW.issues IS DISTINCT FROM OLD.issues OR NEW.release_note IS DISTINCT FROM OLD.release_note
+        NEW.issues IS DISTINCT FROM OLD.issues OR NEW.release_note IS DISTINCT FROM OLD.release_note OR
+        NEW.published_by_name IS DISTINCT FROM OLD.published_by_name
     ) THEN
         PERFORM assert_capability_mutable('skill', OLD.skill_id, OLD.id);
     END IF;
@@ -1419,6 +1420,8 @@ CREATE TABLE resources (
     credential_ciphertext bytea,
     credential_key_version text DEFAULT ''::text NOT NULL,
     credential_purpose text DEFAULT ''::text NOT NULL,
+    updated_by uuid,
+    updated_by_name text NOT NULL DEFAULT '系统',
     CONSTRAINT resources_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
     CONSTRAINT resources_credential_purpose_check CHECK ((length(credential_purpose) <= 500)),
     CONSTRAINT resources_external_uid_check CHECK ((length(external_uid) <= 512)),
@@ -1514,6 +1517,8 @@ CREATE TABLE skill_versions (
     issues jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(issues)='array'),
     status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','disabled')),
     created_by uuid,
+    published_by uuid,
+    published_by_name text NOT NULL DEFAULT '',
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     published_at timestamp with time zone,
     deleted_at timestamp with time zone,
@@ -2863,6 +2868,12 @@ ALTER TABLE ONLY skill_scope_defaults
 
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY skill_versions
+    ADD CONSTRAINT skill_versions_published_by_fkey FOREIGN KEY (published_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY resources
+    ADD CONSTRAINT resources_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE RESTRICT;

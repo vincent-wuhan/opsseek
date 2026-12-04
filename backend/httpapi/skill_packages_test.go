@@ -36,6 +36,31 @@ type patchSkillAPIStub struct {
 	patch skill.SkillPatch
 }
 
+type publishSkillAPIStub struct {
+	skillService
+	actorID, skillID, versionID, note string
+}
+
+func (s *publishSkillAPIStub) Publish(_ context.Context, actorID, skillID, versionID, note string) (skill.Version, error) {
+	s.actorID, s.skillID, s.versionID, s.note = actorID, skillID, versionID, note
+	return skill.Version{ID: versionID, SkillID: skillID, Status: "published"}, nil
+}
+
+func TestPublishSkillRecordsAuthenticatedPublisher(t *testing.T) {
+	stub := &publishSkillAPIStub{}
+	router := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), health.NewService("test", time.Second, nil), testBuild, Options{
+		BasePath: "/", Identity: &stubIdentityService{user: identity.User{ID: handlerTestUUID, Status: identity.StatusActive}},
+		Authorization: &stubAuthorizationService{filter: authorization.ScopeFilter{ScopeIDs: []string{"scope"}}}, Skills: stub,
+	}, nil, nil)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/skills/skill/versions/version/publish", strings.NewReader(`{"release_note":"更新巡检规则"}`))
+	request.AddCookie(&http.Cookie{Name: accessCookieName, Value: "access-token"})
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || stub.actorID != handlerTestUUID || stub.skillID != "skill" || stub.versionID != "version" || stub.note != "更新巡检规则" {
+		t.Fatalf("status=%d publisher=%+v response=%s", response.Code, stub, response.Body)
+	}
+}
+
 func (s *patchSkillAPIStub) Update(_ context.Context, id string, patch skill.SkillPatch) (skill.Skill, error) {
 	s.patch = patch
 	return skill.Skill{ID: id, ScopeID: "scope", Name: "demo-skill", Status: *patch.Status}, nil

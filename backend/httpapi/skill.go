@@ -58,7 +58,7 @@ type skillService interface {
 	CreateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	UpdateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	ListVersions(context.Context, string) ([]skill.Version, error)
-	Publish(context.Context, string, string, string) (skill.Version, error)
+	Publish(context.Context, string, string, string, string) (skill.Version, error)
 	Disable(context.Context, string, string) (skill.Version, error)
 	SetDefault(context.Context, string, string, string, string) (skill.Default, error)
 	Resolve(context.Context, string, string, string) (skill.Version, error)
@@ -599,7 +599,7 @@ func (h aiHandler) publishVersion(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.skills.Publish(r.Context(), chi.URLParam(r, "skillID"), chi.URLParam(r, "versionID"), body.ReleaseNote)
+	item, err := h.skills.Publish(r.Context(), currentUser(r).ID, chi.URLParam(r, "skillID"), chi.URLParam(r, "versionID"), body.ReleaseNote)
 	if err != nil {
 		writeAIError(w, r, err)
 		return

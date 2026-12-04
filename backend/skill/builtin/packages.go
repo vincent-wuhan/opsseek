@@ -73,6 +73,7 @@ func layeredDocument(source skill.ParsedDocument, layer string) []byte {
 	if display == "" {
 		display = source.FrontMatter.Name
 	}
+	display = strings.ReplaceAll(strings.TrimSuffix(display, " 运维"), " ", "")
 	purpose := "诊断"
 	description := source.FrontMatter.Description
 	body := diagnosisBody(display, source.Body)
@@ -93,7 +94,7 @@ func layeredDocument(source skill.ParsedDocument, layer string) []byte {
 		base,
 		layer,
 		yamlScalar(description),
-		yamlScalar(display+" "+purpose),
+		yamlScalar(display+purpose),
 		yamlScalar(source.FrontMatter.Metadata["version"]),
 		yamlScalar(source.FrontMatter.Metadata["objects"]),
 		yamlScalar(layerTags(source.FrontMatter.Metadata["tags"], purpose)),

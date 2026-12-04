@@ -39,6 +39,7 @@
   function describeError(error: unknown, fallback: string) {
     return formatErrorMessage(error, fallback, {
       forbidden: '当前账号没有执行此操作的权限。',
+      invalidCredentials: '用户名或密码不正确。',
       unauthorized: '会话已过期，请重新登录。'
     });
   }
@@ -114,10 +115,7 @@
       await onAuthenticated(user);
       authState = 'ready';
     } catch (error) {
-      authError = describeError(
-        error,
-        '登录失败，请检查用户名、邮箱、手机号和密码'
-      );
+      authError = describeError(error, '登录失败，请检查账号和密码');
     } finally {
       busy = false;
     }

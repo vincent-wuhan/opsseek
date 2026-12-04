@@ -6,6 +6,7 @@
   export let rows: any[] = [];
   export let rowKey: (row: any) => string = (row) => String(row.id);
   export let expandable = false;
+  export let singleExpand = false;
   export let selectable = false;
   export let selectedIds: string[] = [];
   export let canSelectRow: (row: any) => boolean = () => true;
@@ -45,7 +46,10 @@
     const id = rowKey(row);
     const next = new Set(expandedIds);
     const expanded = !next.has(id);
-    if (expanded) next.add(id);
+    if (expanded) {
+      if (singleExpand) next.clear();
+      next.add(id);
+    }
     else next.delete(id);
     expandedIds = next;
     onRowToggle(row, expanded);
@@ -183,7 +187,7 @@
                   Number(selectable) +
                   Number(expandable && togglePlacement === 'column')}
               >
-                <slot name="details" {row} />
+                <slot name="details" {row} toggle={() => toggleExpanded(row)} />
               </td>
             </tr>
           {/if}

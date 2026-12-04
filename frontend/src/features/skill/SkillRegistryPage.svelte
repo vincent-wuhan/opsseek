@@ -2,15 +2,15 @@
   import { onDestroy } from 'svelte';
   import {
     BookOpen,
-    Eye,
+    ChevronLeft,
     ChevronRight,
+    Eye,
     Download,
     Copy,
     Pencil,
     Plus,
     RefreshCw,
-    Trash2,
-    X
+    Trash2
   } from 'lucide-svelte';
   import {
     api,
@@ -19,8 +19,11 @@
     type SkillVersion
   } from '../../lib/api';
   import { errorMessage } from '../../lib/errorMessage';
+  import { formatDate, formatFileSize } from '../../lib/format';
+  import { renderSkillMarkdown } from './skillMarkdown';
   import type { ScopeChoice } from '../../lib/scope';
   import SearchInput from '../../components/SearchInput.svelte';
+  import Tag from '../../components/Tag.svelte';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
@@ -30,6 +33,7 @@
   type WorkspaceDraft = {
     files: { path: string; content: string }[];
     action: 'draft' | 'publish';
+    releaseNote?: string;
   };
   export let skills: SkillCatalogItem[] = [];
   export let resources: Resource[] = [];
@@ -40,18 +44,22 @@
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
   let query = '';
+  let searchFields: Record<string, string> = {};
   let selectedSkillId = '';
   let selectedVersion: SkillVersion | null = null;
   let versions: SkillVersion[] = [];
   let loading = false;
   let detailError = '';
   let busy = false;
-  let tab: 'files' | 'report' | 'versions' | 'config' = 'files';
   let selectedPath = 'SKILL.md';
   let fileText = '';
   let binary = false;
+  let imageURL = '';
+  let fileView: 'read' | 'source' = 'read';
   let fileLoading = false;
   let fileController: AbortController | null = null;
+  let timeline: HTMLDivElement;
+  let propertiesOpen = false;
   let generation = 0;
   let uploadMode: '' | 'new' = '';
   let lastScopeId = scopeId;
@@ -82,18 +90,49 @@
   };
   const columns = [
     { key: 'name', label: '名称', width: '22%' },
-    { key: 'scene', label: '场景', width: '18%' },
+    { key: 'objects', label: '对象', width: '12%' },
+    { key: 'tags', label: '标签', width: '18%' },
     { key: 'description', label: '描述' },
     { key: 'version', label: '版本', width: '88px' },
     { key: 'references', label: '引用', width: '64px' },
     { key: 'status', label: '状态', width: '72px' },
     { key: 'actions', label: '操作', width: '132px' }
   ];
-  $: filteredSkills = skills.filter((s) =>
-    `${s.display || s.name} ${s.name} ${s.description} ${s.tags.join(' ')}`
-      .toLowerCase()
-      .includes(query.trim().toLowerCase())
-  );
+  const searchOptions = [
+    { key: 'name', label: '名称', placeholder: '输入技能名称' },
+    { key: 'object', label: '对象', placeholder: '输入适用对象' },
+    { key: 'tag', label: '标签', placeholder: '输入技能标签' },
+    { key: 'description', label: '描述', placeholder: '输入技能描述' }
+  ];
+  $: searchPattern = searchOptions.map((field) => field.key).join('|');
+  $: freeQuery = query
+    .replace(
+      new RegExp(`(?:^|\\s)(?:${searchPattern}):(?:"[^"]*"|'[^']*'|\\S*)`, 'g'),
+      ' '
+    )
+    .trim()
+    .toLocaleLowerCase();
+  $: filteredSkills = skills.filter((s) => {
+    const matchesFree =
+      !freeQuery ||
+      `${s.display || s.name} ${s.name} ${s.description} ${s.objects} ${s.tags.join(' ')}`
+        .toLocaleLowerCase()
+        .includes(freeQuery);
+    const values: Record<string, string> = {
+      name: `${s.display || s.name} ${s.name}`,
+      object: s.objects ?? '',
+      tag: s.tags.join(' '),
+      description: s.description
+    };
+    return (
+      matchesFree &&
+      Object.entries(searchFields).every(
+        ([key, value]) =>
+          !value ||
+          values[key]?.toLocaleLowerCase().includes(value.toLocaleLowerCase())
+      )
+    );
+  });
   $: selectedSkill = skills.find((s) => s.id === selectedSkillId) ?? null;
   $: if (selectedSkill && selectedSkill.id !== configSkillId) {
     configSkillId = selectedSkill.id;
@@ -125,6 +164,7 @@
   onDestroy(() => {
     generation++;
     fileController?.abort();
+    if (imageURL) URL.revokeObjectURL(imageURL);
   });
   function sourceLabel(source: string) {
     return source === 'built-in'
@@ -161,15 +201,11 @@
   }
   async function runRowAction(
     item: SkillCatalogItem,
-    action: 'view' | 'copy' | 'edit' | 'delete'
+    action: 'copy' | 'edit' | 'delete'
   ) {
     if (busy) return;
     await selectSkill(item);
-    if (
-      selectedSkillId !== item.id ||
-      (action !== 'delete' && !selectedVersion)
-    )
-      return;
+    if (selectedSkillId !== item.id || !selectedVersion) return;
     if (action === 'copy') openDialog('copy');
     else if (action === 'edit') await startEdit();
     else if (action === 'delete') openDialog('delete');
@@ -177,11 +213,18 @@
   function closeDetail() {
     generation++;
     fileController?.abort();
+    if (imageURL) URL.revokeObjectURL(imageURL);
+    imageURL = '';
     selectedSkillId = '';
     selectedVersion = null;
     versions = [];
     editing = false;
     loading = false;
+    propertiesOpen = false;
+  }
+  function onSkillRowToggle(item: SkillCatalogItem, expanded: boolean) {
+    if (expanded) void selectSkill(item);
+    else if (selectedSkillId === item.id) closeDetail();
   }
   async function selectSkill(item: SkillCatalogItem) {
     const current = ++generation;
@@ -192,6 +235,7 @@
     loading = true;
     detailError = '';
     editing = false;
+    propertiesOpen = false;
     try {
       const list = await api.skillVersions(item.id);
       if (current !== generation) return;
@@ -209,11 +253,16 @@
     loading = true;
     detailError = '';
     fileController?.abort();
+    fileText = '';
+    if (imageURL) URL.revokeObjectURL(imageURL);
+    imageURL = '';
     try {
       const v = await api.skillVersion(id);
       if (current !== generation) return;
       selectedVersion = v;
+      versions = versions.map((version) => (version.id === v.id ? v : version));
       editing = false;
+      propertiesOpen = false;
       await readFile('SKILL.md', v.id);
     } catch (e) {
       if (current === generation) detailError = errorMessage(e, '版本加载失败');
@@ -229,12 +278,26 @@
     selectedPath = path;
     fileText = '';
     binary = false;
+    fileView = 'read';
+    if (imageURL) URL.revokeObjectURL(imageURL);
+    imageURL = '';
     fileLoading = true;
     detailError = '';
     try {
       const blob = await api.skillFile(versionId, path, c.signal);
       const bytes = new Uint8Array(await blob.arrayBuffer());
       if (c.signal.aborted) return;
+      if (isImage(path)) {
+        const extension = path.split('.').pop()!.toLowerCase();
+        const type =
+          (
+            { svg: 'image/svg+xml', jpg: 'image/jpeg' } as Record<
+              string,
+              string
+            >
+          )[extension] || `image/${extension}`;
+        imageURL = URL.createObjectURL(new Blob([bytes], { type }));
+      }
       try {
         fileText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         binary = fileText.includes('\0');
@@ -258,6 +321,47 @@
       version.document.frontmatter.metadata?.version || `v${version.version}`
     );
   }
+  function isImage(path: string) {
+    return /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(path);
+  }
+  function isMarkdown(path: string) {
+    return /\.(?:md|mdx|markdown)$/i.test(path) || path === 'SKILL.md';
+  }
+  function versionAuthor(version: SkillVersion) {
+    return (
+      version.published_by_name ||
+      (version.origin === 'builtin' ? '平台内置' : '未记录')
+    );
+  }
+  function versionDate(version: SkillVersion) {
+    return formatDate(version.published_at || version.created_at);
+  }
+  function versionSource(version: SkillVersion) {
+    return version.source_version_id
+      ? `基于 ${sourceSkillVersionLabel(version.source_version_id)}`
+      : '初始版本';
+  }
+  function versionObjects(version: SkillVersion) {
+    return version.document.frontmatter.metadata?.objects || '未指定';
+  }
+  function versionTags(version: SkillVersion) {
+    return version.document.frontmatter.metadata?.tags || '未设置';
+  }
+  function versionFiles(version: SkillVersion, directory: string) {
+    if (directory === 'SKILL.md')
+      return version.files.filter((file) => file.path === 'SKILL.md');
+    return version.files.filter((file) =>
+      file.path.startsWith(`${directory}/`)
+    );
+  }
+  function scrollTimeline(direction: -1 | 1) {
+    timeline?.scrollBy({
+      left: direction * 280,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth'
+    });
+  }
   function sourceSkillVersionLabel(versionID: string) {
     const version = versions.find((item) => item.id === versionID);
     return version ? skillVersionLabel(version) : '历史版本';
@@ -275,9 +379,13 @@
     selectedSkillId = version.skill_id;
     selectedVersion = version;
     const id = version.id;
+    const current = generation;
     try {
+      const fullVersion = await api.skillVersion(id);
+      if (current !== generation) return;
+      selectedVersion = fullVersion;
       const files: { path: string; content: string }[] = [];
-      for (const file of version.files) {
+      for (const file of fullVersion.files) {
         const blob = await api.skillFile(id, file.path);
         const bytes = new Uint8Array(await blob.arrayBuffer());
         files.push({ path: file.path, content: base64(bytes) });
@@ -286,14 +394,16 @@
         const skillFile = files.find((file) => file.path === 'SKILL.md');
         if (skillFile) {
           const source = new TextDecoder('utf-8', { fatal: true }).decode(
-            Uint8Array.from(atob(skillFile.content), (char) => char.charCodeAt(0))
+            Uint8Array.from(atob(skillFile.content), (char) =>
+              char.charCodeAt(0)
+            )
           );
           skillFile.content = base64(
             new TextEncoder().encode(nextSkillVersion(source))
           );
         }
       }
-      if (selectedVersion?.id === id) {
+      if (current === generation && selectedVersion?.id === id) {
         editorFiles = files;
         editorVersionId = newVersion ? '' : id;
         editorSourceVersionId = newVersion
@@ -308,7 +418,7 @@
     }
   }
   async function startEdit(newVersion = false) {
-    if (!canEdit || !selectedSkill) return;
+    if (!canEdit || !selectedSkill || loading) return;
     if (newVersion) {
       const draft = versions.find((item) => item.status === 'draft');
       const base =
@@ -338,27 +448,36 @@
       const body = {
         files: draft.files,
         release_note: editorVersionId
-          ? selectedVersion?.release_note
+          ? (draft.releaseNote ?? selectedVersion?.release_note)
           : undefined,
         source_version_id: editorSourceVersionId || undefined
       };
       const v = editorVersionId
         ? await api.updateSkillVersion(selectedSkillId, editorVersionId, body)
         : await api.createSkillVersion(selectedSkillId, body);
+      const wasExisting = !!editorVersionId;
+      editorVersionId = v.id;
+      versions = versions.some((item) => item.id === v.id)
+        ? versions.map((item) => (item.id === v.id ? v : item))
+        : [v, ...versions];
       const result =
         action === 'publish'
-          ? await api.publishSkillVersion(selectedSkillId, v.id)
+          ? await api.publishSkillVersion(
+              selectedSkillId,
+              v.id,
+              draft.releaseNote ?? ''
+            )
           : v;
-      versions = editorVersionId
-        ? versions.map((item) => (item.id === result.id ? result : item))
-        : [result, ...versions];
+      versions = versions.map((item) =>
+        item.id === result.id ? result : item
+      );
       editing = false;
       await selectVersion(result.id);
       await onReload();
       onNotice(
         result.status === 'published'
           ? '技能已发布。'
-          : editorVersionId
+          : wasExisting
             ? '版本已保存。'
             : '已创建新草稿，原版本与附件保持不变。'
       );
@@ -499,350 +618,550 @@
 </script>
 
 <section class="skill-page">
-  <header class="skill-page-header">
-    <div>
-      <div class="skill-breadcrumb">
-        <span>平台</span><ChevronRight size={13} /><strong>技能</strong>
-      </div>
-      <p>标准 SKILL.md · 可复用的诊断方法与参考资料</p>
-    </div>
-    <div class="skill-header-actions">
-      <button
-        class="secondary"
-        on:click={async () => {
-          try {
-            await onReload();
-          } catch (e) {
-            onError(errorMessage(e, '刷新失败'));
-          }
-        }}><RefreshCw size={15} />刷新</button
-      >
-      {#if manageScopes.length}<button
-          class="primary"
-          on:click={() => (uploadMode = 'new')}
-          ><Plus size={16} />新增技能</button
-        >{/if}
-    </div>
-  </header>
   <div class="skill-stat-grid">
-    {#each [['技能总数', skills.length], ['内置只读', skills.filter((s) => s.source === 'built-in').length], ['已有发布版本', skills.filter((s) => s.default_version_id).length]] as stat}<article
-        class="skill-stat-card"
-      >
+    {#each [['技能总数', skills.length], ['内置只读', skills.filter((s) => s.source === 'built-in').length], ['已有发布版本', skills.filter((s) => s.default_version_id).length]] as stat}
+      <article class="skill-stat-card">
         <span>{stat[0]}</span><strong>{stat[1]}</strong>
-      </article>{/each}
+      </article>
+    {/each}
   </div>
-  <div class="skill-filterbar">
-    <SearchInput
-      bind:value={query}
-      placeholder="搜索名称、描述或标签"
-      ariaLabel="搜索技能"
-    />
-  </div>
-  <div class="skill-content" class:has-detail={!!selectedSkill}>
-    <section class="skill-list-panel panel">
-      <ExpandableTable
-        {columns}
-        rows={filteredSkills}
-        selectedIds={selectedSkillId ? [selectedSkillId] : []}
-        onRowClick={(item) => !busy && selectSkill(item)}
-        emptyText={skills.length
-          ? '没有匹配的技能，请调整筛选条件。'
-          : '尚无技能，可导入标准技能包或新建技能。'}
-      >
-        <svelte:fragment slot="cell" let:row let:column>
-          {#if column.key === 'name'}<button
-              class="skill-name-cell"
-              disabled={busy}
-              on:click|stopPropagation={() => selectSkill(row)}
-              ><BookOpen size={17} class="skill-row-icon" /><span
-                ><strong>{row.display || row.name}</strong><small
-                  >{row.name}</small
-                ></span
-              ></button
-            >
-          {:else if column.key === 'scene'}<span class="skill-scene-cell"
-              ><small>{row.objects || '未指定适用对象'}</small><small
-                >{row.tags.join('、') || '未设置技能标签'}</small
-              ></span
-            >
-          {:else if column.key === 'description'}<span class="skill-description"
-              >{row.description}</span
-            >
-          {:else if column.key === 'version'}{row.version || '—'}
-          {:else if column.key === 'status'}{skillStatusLabel(row.status)}
-          {:else if column.key === 'references'}{#if manageScopes.some((s) => s.id === row.scope_id)}<button
-                class="text-link"
-                aria-label={`查看 ${skillLabel(row)} 的引用`}
-                on:click|stopPropagation={() => showReferences(row)}
-                >{row.reference_count ?? 0}</button
-              >{:else}{row.reference_count ?? 0}{/if}
-          {:else}<div class="skill-list-actions">
-              <button
-                class="icon-button"
-                disabled={busy}
-                aria-label={`查看 ${skillLabel(row)}`}
-                data-tooltip="查看"
-                on:click|stopPropagation={() => void runRowAction(row, 'view')}
-                ><Eye size={15} /></button
-              ><button
-                class="icon-button"
-                disabled={busy || !manageScopes.length}
-                aria-label={`复制 ${skillLabel(row)}`}
-                data-tooltip="复制"
-                on:click|stopPropagation={() => void runRowAction(row, 'copy')}
-                ><Copy size={15} /></button
-              ><button
-                class="icon-button"
-                disabled={busy || !canModifyRow(row)}
-                aria-label={`编辑 ${skillLabel(row)}`}
-                data-tooltip="编辑"
-                on:click|stopPropagation={() => void runRowAction(row, 'edit')}
-                ><Pencil size={15} /></button
-              ><button
-                class="icon-button delete-action"
-                disabled={busy || !canModifyRow(row)}
-                aria-label={`删除 ${skillLabel(row)}`}
-                data-tooltip="删除"
-                on:click|stopPropagation={() =>
-                  void runRowAction(row, 'delete')}><Trash2 size={15} /></button
-              >
-            </div>{/if}
-        </svelte:fragment>
-      </ExpandableTable>
-    </section>
-    {#if selectedSkill}<aside
-        class="skill-detail-panel panel"
-        aria-label="技能详情"
-      >
-        <header class="skill-detail-header">
-          <div>
-            <h2>{selectedSkill.display || selectedSkill.name}</h2>
-            <small
-              >{sourceLabel(selectedSkill.source)} · {scopeName(
-                selectedSkill.scope_id
-              )}</small
-            >
-          </div>
-          <button
-            class="icon-button"
+  <section class="skill-list-panel panel">
+    <div class="skill-list-toolbar">
+      <div class="skill-list-title">
+        <h2>技能清单</h2>
+        <small>{filteredSkills.length} 个可见技能</small>
+      </div>
+      <div class="skill-list-toolbar-actions">
+        <SearchInput
+          className="skill-search"
+          bind:value={query}
+          fieldSearchable
+          fieldOptions={searchOptions}
+          width="min(320px, 22vw)"
+          height="34px"
+          placeholder="搜索技能或输入 name:"
+          ariaLabel="搜索技能"
+          on:fields={(event) => (searchFields = event.detail)}
+        />
+        <button
+          class="secondary"
+          type="button"
+          data-tooltip="刷新技能列表"
+          aria-label="刷新技能列表"
+          on:click={async () => {
+            try {
+              await onReload();
+            } catch (e) {
+              onError(errorMessage(e, '刷新失败'));
+            }
+          }}><RefreshCw size={15} />刷新</button
+        >
+        {#if manageScopes.length}<button
+            class="primary"
+            type="button"
+            on:click={() => (uploadMode = 'new')}
+            ><Plus size={16} />新增技能</button
+          >{/if}
+      </div>
+    </div>
+    <ExpandableTable
+      {columns}
+      rows={filteredSkills}
+      expandable
+      singleExpand
+      selectedIds={selectedSkillId ? [selectedSkillId] : []}
+      onRowToggle={onSkillRowToggle}
+      emptyText={skills.length
+        ? '没有匹配的技能，请调整筛选条件。'
+        : '尚无技能，可导入标准技能包或新建技能。'}
+    >
+      <svelte:fragment slot="cell" let:row let:column let:expanded let:toggle>
+        {#if column.key === 'name'}<button
+            class="skill-name-cell"
             disabled={busy}
-            aria-label="关闭技能详情"
-            data-tooltip="关闭"
-            on:click={closeDetail}><X size={16} /></button
+            on:click|stopPropagation={toggle}
+            ><BookOpen size={17} class="skill-row-icon" /><span
+              ><strong>{row.display || row.name}</strong><small
+                >{row.name}</small
+              ></span
+            ></button
           >
-        </header>
-        <nav class="skill-detail-tabs" aria-label="技能详情选项卡">
-          {#each [['files', '文件'], ['config', '配置'], ['report', '兼容性'], ['versions', '版本']] as [key, label]}<button
-              class:active={tab === key}
-              on:click={() => (tab = key as typeof tab)}>{label}</button
-            >{/each}
-        </nav>
-        {#if detailError}<div
-            class="skill-detail-section theme-status-danger"
-            role="alert"
+        {:else if column.key === 'objects'}<small class="skill-object-cell"
+            >{row.objects || '未指定'}</small
           >
-            {detailError}<button
-              class="secondary"
+        {:else if column.key === 'tags'}<span class="skill-tag-list"
+            >{#each row.tags as tag, index}<Tag
+                value={tag}
+                colorScheme="theme"
+                distinguishKeyOnly={false}
+                textMode="full"
+                className={`skill-tag-color-${index % 4}`}
+              />{:else}<small>未设置</small>{/each}</span
+          >
+        {:else if column.key === 'description'}<span class="skill-description"
+            >{row.description}</span
+          >
+        {:else if column.key === 'version'}{row.version || '—'}
+        {:else if column.key === 'status'}{skillStatusLabel(row.status)}
+        {:else if column.key === 'references'}{#if manageScopes.some((s) => s.id === row.scope_id)}<button
+              class="text-link"
+              aria-label={`查看 ${skillLabel(row)} 的引用`}
+              on:click|stopPropagation={() => showReferences(row)}
+              >{row.reference_count ?? 0}</button
+            >{:else}{row.reference_count ?? 0}{/if}
+        {:else}<div class="skill-list-actions">
+            <button
+              class="icon-button"
               disabled={busy}
-              on:click={() => selectedSkill && selectSkill(selectedSkill)}
-              >重试</button
+              aria-label={`查看 ${skillLabel(row)}`}
+              data-tooltip="查看"
+              aria-expanded={expanded}
+              on:click|stopPropagation={toggle}><Eye size={15} /></button
+            ><button
+              class="icon-button"
+              disabled={busy || !manageScopes.length}
+              aria-label={`复制 ${skillLabel(row)}`}
+              data-tooltip="复制"
+              on:click|stopPropagation={() => void runRowAction(row, 'copy')}
+              ><Copy size={15} /></button
+            ><button
+              class="icon-button"
+              disabled={busy || !canModifyRow(row)}
+              aria-label={`编辑 ${skillLabel(row)}`}
+              data-tooltip="编辑"
+              on:click|stopPropagation={() => void runRowAction(row, 'edit')}
+              ><Pencil size={15} /></button
+            ><button
+              class="icon-button delete-action"
+              disabled={busy || !canModifyRow(row)}
+              aria-label={`删除 ${skillLabel(row)}`}
+              data-tooltip="删除"
+              on:click|stopPropagation={() => void runRowAction(row, 'delete')}
+              ><Trash2 size={15} /></button
             >
           </div>{/if}
-        {#if loading}<div class="skill-detail-section" role="status">
-            正在加载版本…
-          </div>{:else if !selectedVersion}<div class="skill-detail-section">
-            此技能暂无版本。
-            {#if canEdit}<button
-                class="secondary"
-                disabled={busy}
-                on:click={() => openDialog('delete')}>删除技能</button
-              >{/if}
-          </div>{:else}
-          <div class="skill-detail-scroll">
-            {#if tab === 'files'}<div class="skill-detail-section">
-                <nav class="skill-file-tree" aria-label="技能文件树">
-                  {#each selectedVersion.files as file}
-                    <button
-                      class:active={selectedPath === file.path}
-                      aria-current={selectedPath === file.path
-                        ? 'true'
-                        : undefined}
-                      on:click={() => readFile(file.path)}
-                    >
-                      <span
-                        style:padding-left={`${(file.path.split('/').length - 1) * 12}px`}
-                        >{file.path}</span
-                      ><small>{file.size} B</small>
-                    </button>
-                  {/each}
-                </nav>
-                {#if fileLoading}<p role="status">
-                    正在读取文件…
-                  </p>{:else if binary}<p>
-                    二进制文件不直接预览，请导出技能包查看。
-                  </p>{:else}<pre
-                    class="skill-file-preview">{fileText}</pre>{/if}
-              </div>
-            {:else if tab === 'config'}<div
-                class="skill-detail-section skill-config"
+      </svelte:fragment>
+      <svelte:fragment slot="details" let:row>
+        {#if selectedSkill?.id === row.id}<section
+            class="skill-row-details"
+            aria-label="技能详情"
+          >
+            {#if detailError}<div
+                class="skill-detail-section theme-status-danger"
+                role="alert"
               >
-                <FormField label="所属范围"
-                  ><p>{scopeName(selectedSkill.scope_id)}</p></FormField
-                >
-                <FormField label="技能标识" required>
-                  <p>{selectedSkill.name}</p>
-                </FormField>
-                <FormField label="技能标签"
-                  ><p>{selectedSkill.tags.join('、') || '未设置'}</p></FormField
-                >
-                <FormField label="启用状态" asLabel={false}>
-                  {#if canEdit}<DropdownSelect
-                      options={[
-                        { value: 'active', label: '启用' },
-                        { value: 'disabled', label: '停用' }
-                      ]}
-                      value={configStatus}
-                      ariaLabel="技能启用状态"
-                      disabled={busy}
-                      on:change={(event) =>
-                        (configStatus = String(event.detail))}
-                    />{:else}<p>
-                      {selectedSkill.status === 'active' ? '启用' : '停用'}
-                    </p>{/if}
-                </FormField>
-                <FormField label="来源版本"
-                  ><p>
-                    {selectedVersion.source_version_id
-                      ? `基于 ${sourceSkillVersionLabel(selectedVersion.source_version_id)}`
-                      : '此版本无来源版本'}
-                  </p></FormField
-                >
-                {#if canEdit}<div class="skill-config-actions">
-                    <button
-                      class="primary"
-                      disabled={busy}
-                      on:click={saveConfig}>保存平台配置</button
-                    >
-                  </div>{/if}
-                <p class="skill-hint">
-                  名称、简介和技能正文始终以版本中的 SKILL.md
-                  为准。需改变所属范围时，请复制为目标范围的新技能，避免影响已固定的版本引用。
-                </p>
-              </div>
-            {:else if tab === 'report'}<div class="skill-detail-section">
-                <h3>环境与工具声明</h3>
-                <p>
-                  {selectedVersion.document.frontmatter.compatibility ||
-                    '未声明额外环境要求。'}
-                </p>
-                <p>
-                  工具声明：{selectedVersion.document.frontmatter
-                    .allowed_tools ?? '未指定，不额外收窄已有工具权限。'}
-                </p>
-                <p>
-                  适用对象：{selectedVersion.document.frontmatter.metadata?.[
-                    'objects'
-                  ] || '未指定。'}
-                </p>
-                <p>
-                  技能标签：{selectedSkill?.tags.join('、') ||
-                    selectedVersion.document.frontmatter.metadata?.['tags'] ||
-                    '未指定。'}
-                </p>
-                <p class="skill-hint">
-                  工具声明不授予权限；未知工具需映射，脚本不可执行。最终可用能力以当前资源与工具目录为准。
-                </p>
-                {#each selectedVersion.issues as issue}<p
-                    class:theme-status-danger={issue.severity === 'error'}
-                    class:theme-status-warning={issue.severity === 'warning'}
-                  >
-                    {issue.path}：{issue.message}
-                  </p>{/each}
-                <h3>原始元数据</h3>
-                <pre class="skill-file-preview">{JSON.stringify(
-                    selectedVersion.document.frontmatter.fields,
-                    null,
-                    2
-                  )}</pre>
-              </div>
-            {:else}<div class="skill-detail-section version-list">
-                {#each versions as version}<button
-                    class:selected={selectedVersion.id === version.id}
-                    disabled={busy}
-                    on:click={() => selectVersion(version.id)}
-                    ><strong
-                      >{skillVersionLabel(version)} · {statusLabel(
-                        version.status
-                      )}</strong
-                    ><small>{version.origin} · {version.created_at}</small
-                    >{#if version.source_version_id}<small
-                        >基于 {versions.find(
-                          (item) => item.id === version.source_version_id
-                        )
-                          ? sourceSkillVersionLabel(version.source_version_id)
-                          : '历史版本'}</small
-                      >{/if}{#if version.release_note}<small
-                        >{version.release_note}</small
-                      >{/if}
-                    ></button
-                  >{/each}
-              </div>{/if}
-          </div>
-          <div class="skill-detail-meta">
-            {skillVersionLabel(selectedVersion)} · {statusLabel(
-              selectedVersion.status
-            )} · {selectedVersion.files.length} 个文件
-          </div>
-          <footer class="skill-detail-footer">
-            {#if selectedVersion.status === 'published' && manageScopes.some((s) => s.id === scopeId)}<button
-                class="secondary"
-                disabled={busy}
-                on:click={setDefault}>设为范围默认</button
-              >{/if}
-            <button class="secondary" disabled={busy} on:click={download}
-              ><Download size={14} />导出</button
-            >
-            {#if manageScopes.length}<button
-                class="secondary"
-                disabled={busy}
-                on:click={() => openDialog('copy')}
-                ><Copy size={14} />复制</button
-              >{/if}
-            {#if canEdit}<button
-                class="secondary"
-                disabled={busy ||
-                  !canModifySkill ||
-                  selectedVersion.status !== 'draft'}
-                on:click={() => startEdit()}
-                ><Pencil size={14} />编辑技能</button
-              ><button
-                class="secondary"
-                disabled={busy}
-                on:click={() => startEdit(true)}
-                ><Plus size={14} />新版本</button
-              ><button
-                class="secondary"
-                disabled={busy ||
-                  !canModifySkill ||
-                  selectedVersion.status !== 'draft'}
-                on:click={() => openDialog('delete-version')}>删除版本</button
-              >{#if selectedVersion.status === 'published'}<button
+                {detailError}<button
                   class="secondary"
                   disabled={busy}
-                  on:click={() => openDialog('disable')}>停用</button
-                >{/if}<button
-                class="icon-button delete-action"
-                disabled={busy || !canModifySkill}
-                aria-label="删除技能"
-                data-tooltip="删除技能"
-                on:click={() => openDialog('delete')}
-                ><Trash2 size={15} /></button
-              >{/if}
-          </footer>
-        {/if}
-      </aside>{/if}
-  </div>
+                  on:click={() => selectSkill(row)}>重试</button
+                >
+              </div>{/if}
+            {#if loading && !selectedVersion}<div
+                class="skill-detail-section"
+                role="status"
+              >
+                正在加载版本…
+              </div>{:else if !selectedVersion}<div
+                class="skill-detail-section"
+              >
+                此技能暂无版本。
+                {#if canEdit}<button
+                    class="secondary"
+                    disabled={busy}
+                    on:click={() => openDialog('delete')}>删除技能</button
+                  >{/if}
+              </div>{:else}
+              <section
+                class="skill-version-timeline"
+                aria-label="技能版本时间轴"
+                aria-busy={loading}
+              >
+                <button
+                  class="skill-timeline-nav"
+                  type="button"
+                  aria-label="查看较新的版本"
+                  data-tooltip="查看较新的版本"
+                  disabled={busy}
+                  on:click={() => scrollTimeline(-1)}
+                  ><ChevronLeft size={18} /></button
+                >
+                <div class="skill-timeline-scroll" bind:this={timeline}>
+                  <div class="skill-timeline-rail">
+                    {#each versions as version}<button
+                        class="skill-timeline-node"
+                        class:selected={selectedVersion.id === version.id}
+                        type="button"
+                        disabled={busy}
+                        aria-current={selectedVersion.id === version.id
+                          ? 'true'
+                          : undefined}
+                        on:click={() => selectVersion(version.id)}
+                        ><span class="skill-timeline-dot" aria-hidden="true"
+                        ></span>
+                        <span class="skill-timeline-version"
+                          >{skillVersionLabel(version)}<Tag
+                            value={statusLabel(version.status)}
+                            colorScheme="theme"
+                            distinguishKeyOnly={false}
+                            className={`skill-version-status skill-version-status-${version.status}`}
+                          /></span
+                        ><small
+                          >{versionDate(version)} · {versionAuthor(
+                            version
+                          )}</small
+                        ><small
+                          class="skill-timeline-note"
+                          data-tooltip={version.release_note ||
+                            '未填写版本说明'}
+                          >{version.release_note || '未填写版本说明'}</small
+                        ></button
+                      >{/each}
+                  </div>
+                </div>
+                <button
+                  class="skill-timeline-nav"
+                  type="button"
+                  aria-label="查看较早的版本"
+                  data-tooltip="查看较早的版本"
+                  disabled={busy}
+                  on:click={() => scrollTimeline(1)}
+                  ><ChevronRight size={18} /></button
+                >
+              </section>
+              <section class="skill-version-details" aria-label="版本详情">
+                <header class="skill-version-details-header">
+                  <div>
+                    <h2>版本详情</h2>
+                    <small>{versionSource(selectedVersion)}</small>
+                  </div>
+                  <div>
+                    <button
+                      class="secondary"
+                      type="button"
+                      disabled={busy}
+                      on:click={() => (propertiesOpen = true)}>全部属性</button
+                    ><button
+                      class="secondary"
+                      type="button"
+                      disabled={busy}
+                      on:click={download}
+                      ><Download size={14} />导出技能包</button
+                    >
+                  </div>
+                </header>
+                <p
+                  class="skill-version-description"
+                  data-tooltip={selectedVersion.document.frontmatter
+                    .description}
+                >
+                  {selectedVersion.document.frontmatter.description}
+                </p>
+                <div class="skill-version-facts">
+                  <span
+                    ><small>适用</small>{versionObjects(selectedVersion)}</span
+                  >
+                  <span><small>标签</small>{versionTags(selectedVersion)}</span>
+                  <span
+                    ><small>许可</small>{selectedVersion.document.frontmatter
+                      .license || '未声明'}</span
+                  >
+                  <span
+                    ><small>兼容</small>{selectedVersion.document.frontmatter
+                      .compatibility || '未声明额外环境要求'}</span
+                  >
+                  <span class="skill-version-tools"
+                    ><small>允许工具</small><b
+                      data-tooltip={selectedVersion.document.frontmatter
+                        .allowed_tools || '未指定'}
+                      >{selectedVersion.document.frontmatter.allowed_tools ||
+                        '未指定'}</b
+                    ></span
+                  >
+                </div>
+              </section>
+              <div class="skill-detail-scroll">
+                <section
+                  class="skill-package-workspace"
+                  aria-label="技能包内容"
+                >
+                  <nav class="skill-package-tree" aria-label="技能包目录">
+                    <small>技能包 · {selectedVersion.files.length} 个文件</small
+                    >
+                    {#each versionFiles(selectedVersion, 'SKILL.md') as file}<button
+                        class:selected={selectedPath === file.path}
+                        type="button"
+                        aria-current={selectedPath === file.path
+                          ? 'true'
+                          : undefined}
+                        on:click={() => readFile(file.path)}
+                        ><span>{file.path}</span><small
+                          >{formatFileSize(file.size)}</small
+                        ></button
+                      >{/each}
+                    {#each ['references', 'assets', 'scripts', 'examples'] as directory}
+                      {@const files = versionFiles(selectedVersion, directory)}
+                      {#if files.length}<details open>
+                          <summary
+                            >{directory}/ <small>{files.length}</small></summary
+                          >
+                          {#each files as file}<button
+                              class:selected={selectedPath === file.path}
+                              type="button"
+                              aria-current={selectedPath === file.path
+                                ? 'true'
+                                : undefined}
+                              on:click={() => readFile(file.path)}
+                              ><span
+                                >{file.path.slice(directory.length + 1)}</span
+                              ><small>{formatFileSize(file.size)}</small
+                              ></button
+                            >{/each}
+                        </details>{/if}
+                    {/each}
+                  </nav>
+                  <section
+                    class="skill-package-viewer"
+                    aria-label="技能文件预览"
+                  >
+                    <header>
+                      <code>{selectedPath}</code>
+                      {#if isMarkdown(selectedPath)}<div>
+                          <button
+                            class:active={fileView === 'read'}
+                            type="button"
+                            aria-pressed={fileView === 'read'}
+                            on:click={() => (fileView = 'read')}>阅读</button
+                          ><button
+                            class:active={fileView === 'source'}
+                            type="button"
+                            aria-pressed={fileView === 'source'}
+                            on:click={() => (fileView = 'source')}>源码</button
+                          >
+                        </div>{/if}
+                    </header>
+                    <div class="skill-package-file-content">
+                      {#if loading || fileLoading}<p role="status">
+                          正在读取文件…
+                        </p>
+                      {:else if imageURL}<img
+                          src={imageURL}
+                          alt={selectedPath}
+                          class="skill-package-image"
+                        />
+                      {:else if binary}<div class="skill-package-binary">
+                          <strong>二进制文件</strong><code>{selectedPath}</code
+                          ><small
+                            >{formatFileSize(
+                              selectedVersion.files.find(
+                                (file) => file.path === selectedPath
+                              )?.size ?? 0
+                            )}</small
+                          ><small
+                            >SHA-256：{selectedVersion.files.find(
+                              (file) => file.path === selectedPath
+                            )?.sha256}</small
+                          ><small
+                            >不提供内容预览；可导出技能包后使用对应工具查看。</small
+                          >
+                        </div>
+                      {:else if fileView === 'read' && isMarkdown(selectedPath)}<article
+                          class="skill-markdown-preview"
+                        >
+                          {@html renderSkillMarkdown(
+                            fileText,
+                            selectedPath === 'SKILL.md'
+                          )}
+                        </article>{:else}<pre
+                          class="skill-file-preview">{fileText}</pre>{/if}
+                    </div>
+                  </section>
+                </section>
+              </div>
+              <footer class="skill-detail-footer">
+                {#if selectedVersion.status === 'published' && manageScopes.some((s) => s.id === scopeId)}<button
+                    class="secondary"
+                    disabled={busy}
+                    on:click={setDefault}>设为范围默认</button
+                  >{/if}
+                {#if manageScopes.length}<button
+                    class="secondary"
+                    disabled={busy}
+                    on:click={() => openDialog('copy')}
+                    ><Copy size={14} />复制</button
+                  >{/if}
+                {#if canEdit}<button
+                    class="secondary"
+                    disabled={busy ||
+                      !canModifySkill ||
+                      selectedVersion.status !== 'draft'}
+                    on:click={() => startEdit()}
+                    ><Pencil size={14} />编辑技能</button
+                  ><button
+                    class="secondary"
+                    disabled={busy ||
+                      loading ||
+                      selectedVersion.id !== versions[0]?.id}
+                    on:click={() => startEdit(true)}
+                    ><Plus size={14} />新版本</button
+                  ><button
+                    class="secondary"
+                    disabled={busy ||
+                      !canModifySkill ||
+                      selectedVersion.status !== 'draft'}
+                    on:click={() => openDialog('delete-version')}
+                    >删除版本</button
+                  >{#if selectedVersion.status === 'published'}<button
+                      class="secondary"
+                      disabled={busy}
+                      on:click={() => openDialog('disable')}>停用</button
+                    >{/if}<button
+                    class="icon-button delete-action"
+                    disabled={busy || !canModifySkill}
+                    aria-label="删除技能"
+                    data-tooltip="删除技能"
+                    on:click={() => openDialog('delete')}
+                    ><Trash2 size={15} /></button
+                  >{/if}
+              </footer>
+            {/if}
+          </section>{/if}
+      </svelte:fragment>
+    </ExpandableTable>
+  </section>
 </section>
+{#if propertiesOpen && selectedSkill && selectedVersion}<ModalDialog
+    title="版本完整属性"
+    message={detailError}
+    confirmLabel="关闭"
+    onConfirm={() => {
+      propertiesOpen = false;
+    }}
+    onCancel={() => (propertiesOpen = false)}
+    ><section class="skill-properties-dialog">
+      <h3>
+        {skillVersionLabel(selectedVersion)} · {statusLabel(
+          selectedVersion.status
+        )}
+      </h3>
+      <dl>
+        <div>
+          <dt>技能名称</dt>
+          <dd>
+            {selectedVersion.document.frontmatter.metadata?.display ||
+              selectedSkill.name}
+          </dd>
+        </div>
+        <div>
+          <dt>技能标识</dt>
+          <dd>{selectedVersion.document.frontmatter.name}</dd>
+        </div>
+        <div>
+          <dt>技能范围</dt>
+          <dd>{scopeName(selectedSkill.scope_id)}</dd>
+        </div>
+        <div>
+          <dt>技能来源</dt>
+          <dd>{sourceLabel(selectedSkill.source)}</dd>
+        </div>
+        <div>
+          <dt>创建时间</dt>
+          <dd>{formatDate(selectedVersion.created_at)}</dd>
+        </div>
+        <div>
+          <dt>导入来源</dt>
+          <dd>{selectedVersion.origin || '手动创建'}</dd>
+        </div>
+        <div>
+          <dt>来源版本</dt>
+          <dd>{versionSource(selectedVersion)}</dd>
+        </div>
+        <div>
+          <dt>发布者</dt>
+          <dd>{versionAuthor(selectedVersion)}</dd>
+        </div>
+        <div>
+          <dt>发布时间</dt>
+          <dd>
+            {selectedVersion.published_at
+              ? formatDate(selectedVersion.published_at)
+              : '未发布'}
+          </dd>
+        </div>
+        <div>
+          <dt>版本说明</dt>
+          <dd>{selectedVersion.release_note || '未填写'}</dd>
+        </div>
+        <div>
+          <dt>适用对象</dt>
+          <dd>{versionObjects(selectedVersion)}</dd>
+        </div>
+        <div>
+          <dt>技能标签</dt>
+          <dd>{versionTags(selectedVersion)}</dd>
+        </div>
+        <div>
+          <dt>许可类型</dt>
+          <dd>{selectedVersion.document.frontmatter.license || '未声明'}</dd>
+        </div>
+        <div>
+          <dt>兼容说明</dt>
+          <dd>
+            {selectedVersion.document.frontmatter.compatibility ||
+              '未声明额外环境要求'}
+          </dd>
+        </div>
+        <div class="wide">
+          <dt>允许工具</dt>
+          <dd>
+            {selectedVersion.document.frontmatter.allowed_tools || '未指定'}
+          </dd>
+        </div>
+        <div class="wide">
+          <dt>技能描述</dt>
+          <dd>{selectedVersion.document.frontmatter.description}</dd>
+        </div>
+        <div class="wide">
+          <dt>内容 SHA-256</dt>
+          <dd>{selectedVersion.content_sha256}</dd>
+        </div>
+        <div class="wide">
+          <dt>原始元数据</dt>
+          <dd>
+            <pre class="skill-file-preview">{JSON.stringify(
+                selectedVersion.document.frontmatter.fields,
+                null,
+                2
+              )}</pre>
+          </dd>
+        </div>
+      </dl>
+      <p class="skill-hint">
+        允许工具是技能的使用声明，不会提升调用者权限；脚本不会在平台自动执行。
+      </p>
+      {#if selectedVersion.issues.length}<h3>校验提示</h3>
+        {#each selectedVersion.issues as issue}<p
+            class:theme-status-danger={issue.severity === 'error'}
+            class:theme-status-warning={issue.severity === 'warning'}
+          >
+            {issue.path}：{issue.message}
+          </p>{/each}{/if}
+      {#if canEdit}<FormField label="启用状态" asLabel={false}
+          ><DropdownSelect
+            options={[
+              { value: 'active', label: '启用' },
+              { value: 'disabled', label: '停用' }
+            ]}
+            value={configStatus}
+            ariaLabel="技能启用状态"
+            disabled={busy}
+            on:change={(event) => (configStatus = String(event.detail))}
+          />
+          ></FormField
+        ><button class="primary" disabled={busy} on:click={saveConfig}
+          >保存平台配置</button
+        >{/if}
+    </section></ModalDialog
+  >{/if}
 {#if referenceDetail}<ModalDialog
     title={`${referenceDetail.name} · 引用详情`}
     confirmLabel="关闭"
@@ -869,8 +1188,8 @@
     scopes={manageScopes}
     workspace={{
       key:
-        editorVersionId ||
         editorSourceVersionId ||
+        editorVersionId ||
         selectedVersion?.id ||
         selectedSkillId,
       title: '编辑技能',

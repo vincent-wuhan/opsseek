@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ResourceUpdated from './ResourceUpdated.svelte';
   import type { ConnectionCheck, Resource } from '../../lib/api';
   import ConnectionTest from '../../components/ConnectionTest.svelte';
   import TagList from '../../components/TagList.svelte';
@@ -32,9 +33,7 @@
       >
     </div>
     <div><span>工具数量</span><strong>6 个</strong></div>
-    <div>
-      <span>最新更新</span><strong>{formatDate(resource.updated_at)}</strong>
-    </div>
+    <ResourceUpdated {resource} {formatDate} />
     <div><span>连接凭据</span><strong>未配置</strong></div>
     <div>
       <span>传输凭据</span><strong

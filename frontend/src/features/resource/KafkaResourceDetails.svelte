@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ResourceUpdated from './ResourceUpdated.svelte';
   import type { ConnectionCheck, Resource } from '../../lib/api';
   import { resourceEndpointFor } from './resourceCatalog';
 
@@ -37,9 +38,7 @@
           : 0}</strong
       >
     </div>
-    <div>
-      <span>最新更新</span><strong>{formatDate(resource.updated_at)}</strong>
-    </div>
+    <ResourceUpdated {resource} {formatDate} />
     <div><span>状态</span><strong>{status}</strong></div>
   </div>
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ResourceUpdated from './ResourceUpdated.svelte';
   import type { MCPSnapshot, Resource } from '../../lib/api';
   import TagList from '../../components/TagList.svelte';
   import { labelTags } from '../../lib/labels';
@@ -32,9 +33,7 @@
     <div>
       <span>工具数量</span><strong>{snapshot?.tools?.length ?? 0} 个</strong>
     </div>
-    <div>
-      <span>最新更新</span><strong>{formatDate(resource.updated_at)}</strong>
-    </div>
+    <ResourceUpdated {resource} {formatDate} />
     <div>
       <span>超时时间</span><strong
         >{Number(config.timeout_seconds ?? 120)} 秒</strong

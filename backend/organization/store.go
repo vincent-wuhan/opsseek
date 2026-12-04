@@ -588,7 +588,8 @@ func archiveScopes(ctx context.Context, tx pgx.Tx, scopeIDs []string, parentScop
 	if parentScopeID == nil || *parentScopeID == "" {
 		return invalid("organization has no parent scope for resource preservation")
 	}
-	if _, err := tx.Exec(ctx, `UPDATE resources SET scope_id=$2::uuid,updated_at=now() WHERE deleted_at IS NULL AND scope_id=ANY($1::uuid[])`, scopeIDs, *parentScopeID); err != nil {
+	actor, _ := authorization.ScopeFilterFromContext(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE resources SET scope_id=$2::uuid,updated_at=now(),updated_by=NULLIF($3,'')::uuid,updated_by_name=COALESCE((SELECT display_name FROM users WHERE id=NULLIF($3,'')::uuid),'系统') WHERE deleted_at IS NULL AND scope_id=ANY($1::uuid[])`, scopeIDs, *parentScopeID, actor.SubjectID); err != nil {
 		return fmt.Errorf("preserve scoped resources: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM role_bindings WHERE scope_id=ANY($1::uuid[])`, scopeIDs); err != nil {

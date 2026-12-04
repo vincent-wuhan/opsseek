@@ -228,6 +228,8 @@ export interface Resource {
   application_count?: number;
   created_at: string;
   updated_at: string;
+  updated_by?: string;
+  updated_by_name?: string;
 }
 
 export interface ApplicationReference {
@@ -501,6 +503,9 @@ export interface SkillVersion {
   issues: SkillPackageIssue[];
   files: SkillFile[];
   status: string;
+  created_by?: string;
+  published_by?: string;
+  published_by_name?: string;
   created_at: string;
   published_at?: string;
 }

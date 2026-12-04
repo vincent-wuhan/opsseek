@@ -33,7 +33,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := versions[0]
-	if _, err = skills.Publish(ctx, v.SkillID, v.ID, ""); err != nil {
+	if _, err = skills.Publish(ctx, "", v.SkillID, v.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("未引用的发布版可修改")}); err != nil {
@@ -50,7 +50,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = skills.Publish(ctx, v.SkillID, v2.ID, ""); err != nil {
+	if _, err = skills.Publish(ctx, "", v.SkillID, v2.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	denied := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{})
@@ -137,7 +137,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 			t.Fatalf("reference count = %d", s.ReferenceCount)
 		}
 	}
-	if _, err = skills.Publish(ctx, copy.SkillID, copy.ID, ""); err != nil {
+	if _, err = skills.Publish(ctx, "", copy.SkillID, copy.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	before, err := skills.ResolvePlan(ctx, scope, copy.SkillID, copy.ID)

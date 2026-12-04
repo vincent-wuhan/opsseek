@@ -26,27 +26,28 @@ func catalogSkill(items []Skill, id string) (Skill, bool) {
 	return Skill{}, false
 }
 
-func TestSkillPackageLifecycle(t *testing.T) {
+func skillTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {
+	t.Helper()
 	url := os.Getenv("OPSK_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("OPSK_TEST_DATABASE_URL is required")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	admin, err := pgxpool.New(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(admin.Close)
 	schema := fmt.Sprintf("skill_test_%d", time.Now().UnixNano())
 	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if _, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		t.Fatal(err)
@@ -56,12 +57,71 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	if err = migrations.Apply(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	return pool, ctx
+}
+
+func TestSkillPublisherSnapshot(t *testing.T) {
+	pool, ctx := skillTestPool(t)
+	var scope, publisher string
+	if err := pool.QueryRow(ctx, "SELECT id::text FROM scopes WHERE scope_type='platform'").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO users (display_name,password_hash) VALUES ('发布者甲','unused') RETURNING id::text`).Scan(&publisher); err != nil {
+		t.Fatal(err)
+	}
+	ctx = authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope}})
+	service := NewService(NewStore(pool), NewCatalog(pool), nil)
+	versions, err := service.Import(ctx, "", ImportInput{ScopeID: scope, Filename: "SKILL.md", Content: []byte(testSkillDocument), Selections: []ImportSelection{{Root: "."}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := versions[0]
+	if _, err = service.Publish(ctx, "not-a-user", v.SkillID, v.ID, "不应写入"); err == nil {
+		t.Fatal("accepted an invalid publisher")
+	}
+	unchanged, err := service.GetVersion(ctx, v.ID)
+	if err != nil || unchanged.Status != "draft" || unchanged.ReleaseNote != "" || unchanged.PublishedByName != "" {
+		t.Fatalf("failed publication changed version: %+v %v", unchanged, err)
+	}
+	published, err := service.Publish(ctx, publisher, v.SkillID, v.ID, "首次发布")
+	if err != nil || published.PublishedBy == nil || *published.PublishedBy != publisher || published.PublishedByName != "发布者甲" {
+		t.Fatalf("publisher: %+v %v", published, err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE users SET display_name='新名称' WHERE id=$1::uuid`, publisher); err != nil {
+		t.Fatal(err)
+	}
+	history, err := service.ListVersions(ctx, v.SkillID)
+	if err != nil || len(history) != 1 || history[0].PublishedByName != "发布者甲" || history[0].ReleaseNote != "首次发布" {
+		t.Fatalf("publisher snapshot: %+v %v", history, err)
+	}
+	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `DELETE FROM users WHERE id=$1::uuid`, publisher); err != nil {
+		t.Fatal(err)
+	}
+	retained, err := service.GetVersion(ctx, v.ID)
+	if err != nil || retained.PublishedBy != nil || retained.PublishedByName != "发布者甲" {
+		t.Fatalf("publisher snapshot after user deletion: %+v %v", retained, err)
+	}
+	name, exported, err := service.Export(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packages, err := ParsePackages(name, exported)
+	if err != nil || len(packages) != 1 || packages[0].SHA256 != v.ContentSHA256 {
+		t.Fatalf("publishing changed exported content: %+v %v", packages, err)
+	}
+}
+
+func TestSkillPackageLifecycle(t *testing.T) {
+	pool, ctx := skillTestPool(t)
 	var scope string
-	if err = pool.QueryRow(ctx, "SELECT id::text FROM scopes WHERE scope_type='platform'").Scan(&scope); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT id::text FROM scopes WHERE scope_type='platform'").Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
 	ctx = authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope}})
@@ -72,7 +132,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		archiveEntry{"demo-skill/assets/binary", "\x00\xff\r\n", 0},
 		archiveEntry{"demo-skill/scripts/check.sh", "exit 99", 0755}),
 		Selections: []ImportSelection{{Root: "demo-skill", Tags: []string{"published"}}}}
-	if _, err = service.Preview(ctx, input); err != nil {
+	if _, err := service.Preview(ctx, input); err != nil {
 		t.Fatal(err)
 	}
 	items, err := service.ListSkills(ctx, scope)
@@ -122,7 +182,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if _, err = service.Import(ctx, "", invalidPackage); err == nil {
 		t.Fatal("import trusted an earlier preview instead of reparsing uploaded bytes")
 	}
-	if _, err = service.Publish(ctx, v.SkillID, v.ID, "首次发布"); err != nil {
+	if _, err = service.Publish(ctx, "", v.SkillID, v.ID, "首次发布"); err != nil {
 		t.Fatal(err)
 	}
 	items, err = service.ListSkills(ctx, scope)
@@ -182,7 +242,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if err != nil || !bytes.Equal(editedFile.Content, editedDocument) {
 		t.Fatalf("edited file: %+v %v", editedFile, err)
 	}
-	if _, err = service.Publish(ctx, edited.SkillID, edited.ID, "发布修改后的调查边界"); err != nil {
+	if _, err = service.Publish(ctx, "", edited.SkillID, edited.ID, "发布修改后的调查边界"); err != nil {
 		t.Fatalf("publish edited draft: %v", err)
 	}
 	items, err = service.ListSkills(ctx, scope)
@@ -235,7 +295,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	for name, change := range map[string]func() error{
 		"import":  func() error { _, e := service.Import(ctx, "", input); return e },
 		"edit":    func() error { _, e := service.CreateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID}); return e },
-		"publish": func() error { _, e := service.Publish(ctx, v.SkillID, v.ID, ""); return e },
+		"publish": func() error { _, e := service.Publish(ctx, "", v.SkillID, v.ID, ""); return e },
 		"disable": func() error { _, e := service.Disable(ctx, v.SkillID, v.ID); return e },
 		"delete":  func() error { return service.Delete(ctx, v.SkillID) },
 	} {

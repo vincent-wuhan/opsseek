@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ResourceUpdated from './ResourceUpdated.svelte';
   import type { ConnectionCheck, Resource } from '../../lib/api';
   import { resourceEndpointFor } from './resourceCatalog';
 
@@ -8,15 +9,36 @@
   export let formatDate: (value: string) => string;
 
   $: agent = String(resource.subtype ?? '').toLowerCase() === 'agent';
-  $: status = resourceCheck?.status === 'succeeded' ? `正常·${resourceCheck.latency_ms}ms` : resourceCheck?.status === 'failed' ? '异常' : '尚未测试';
+  $: status =
+    resourceCheck?.status === 'succeeded'
+      ? `正常·${resourceCheck.latency_ms}ms`
+      : resourceCheck?.status === 'failed'
+        ? '异常'
+        : '尚未测试';
 </script>
 
 <div class="provider-resource-details postgres-resource-details">
   <div class="provider-resource-meta">
-    <div><span>接入方式</span><strong class:agent>{agent ? 'Agent · MCP 代理' : 'Direct'}</strong></div>
-    <div><span>连接端点</span><strong>{agent ? mcpServerEndpoint || '关联 MCP' : resourceEndpointFor(resource)}</strong></div>
-    <div><span>监控端点</span><strong>{agent ? '由 MCP 提供' : String(resource.config?.monitoring_url ?? '未配置')}</strong></div>
-    <div><span>最新更新</span><strong>{formatDate(resource.updated_at)}</strong></div>
+    <div>
+      <span>接入方式</span><strong class:agent
+        >{agent ? 'Agent · MCP 代理' : 'Direct'}</strong
+      >
+    </div>
+    <div>
+      <span>连接端点</span><strong
+        >{agent
+          ? mcpServerEndpoint || '关联 MCP'
+          : resourceEndpointFor(resource)}</strong
+      >
+    </div>
+    <div>
+      <span>监控端点</span><strong
+        >{agent
+          ? '由 MCP 提供'
+          : String(resource.config?.monitoring_url ?? '未配置')}</strong
+      >
+    </div>
+    <ResourceUpdated {resource} {formatDate} />
     <div><span>状态</span><strong>{status}</strong></div>
   </div>
 </div>

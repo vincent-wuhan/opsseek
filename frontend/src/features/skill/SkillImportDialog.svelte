@@ -36,6 +36,7 @@
   type SkillWorkspaceDraft = {
     files: SkillWorkspaceFile[];
     action: 'draft' | 'publish';
+    releaseNote?: string;
   };
   export let scopeId = '';
   export let scopes: ScopeChoice[] = [];
@@ -107,6 +108,9 @@
   let message = '';
   let fieldError = '';
   let publishValidationRequested = false;
+  let publishConfirmation = false;
+  let releaseNote = '';
+  let createdDraft: SkillVersion | null = null;
   let previewing = false;
   let importing = false;
   let controller: AbortController | null = null;
@@ -344,7 +348,9 @@
     return Array.isArray(value) ? value.join(', ') : value;
   }
   function normalizedApplicableValue(value: string | string[]) {
-    return [...new Set(Array.isArray(value) ? value : values(value))].join(', ');
+    return [...new Set(Array.isArray(value) ? value : values(value))].join(
+      ', '
+    );
   }
   function changeTarget(root: string, target: string) {
     targets = { ...targets, [root]: target };
@@ -623,7 +629,10 @@
     }
     return upload;
   }
-  async function saveCreate(action: 'draft' | 'publish' = 'draft') {
+  async function saveCreate(
+    action: 'draft' | 'publish' = 'draft',
+    publishNote = ''
+  ) {
     if (importing) return;
     publishValidationRequested = action === 'publish';
     fieldError = '';
@@ -651,15 +660,26 @@
           }
         ])
       );
-      const result = await api.importSkills(targetScope, body);
+      const itemsToSave = createdDraft
+        ? [
+            await api.updateSkillVersion(
+              createdDraft.skill_id,
+              createdDraft.id,
+              {
+                files: await workspaceFiles(createSource())
+              }
+            )
+          ]
+        : (await api.importSkills(targetScope, body)).items;
+      createdDraft = itemsToSave[0] ?? null;
       const items =
         action === 'publish'
           ? await Promise.all(
-              result.items.map((item) =>
-                api.publishSkillVersion(item.skill_id, item.id)
+              itemsToSave.map((item) =>
+                api.publishSkillVersion(item.skill_id, item.id, publishNote)
               )
             )
-          : result.items;
+          : itemsToSave;
       await onImported(items, targetScope);
     } catch (error) {
       message = errorMessage(error, '保存失败，请检查 SKILL.md 与技能名称。');
@@ -667,7 +687,10 @@
       importing = false;
     }
   }
-  async function saveWorkspace(action: 'draft' | 'publish' = 'draft') {
+  async function saveWorkspace(
+    action: 'draft' | 'publish' = 'draft',
+    publishNote = ''
+  ) {
     if (!workspace || !onWorkspaceSave || importing) return;
     const content = createSource();
     publishValidationRequested = action === 'publish';
@@ -699,28 +722,41 @@
     }
     importing = true;
     try {
-      const files: SkillWorkspaceFile[] = [
-        {
-          path: 'SKILL.md',
-          content: base64(new TextEncoder().encode(content))
-        }
-      ];
-      for (const file of createFiles) {
-        const bytes =
-          typeof file.content === 'string'
-            ? new TextEncoder().encode(file.content)
-            : new Uint8Array(await file.content.arrayBuffer());
-        files.push({ path: file.path, content: base64(bytes) });
-      }
+      const files = await workspaceFiles(content);
       await onWorkspaceSave({
         files,
-        action
+        action,
+        releaseNote: publishNote
       });
     } catch (error) {
       message = errorMessage(error, '保存技能失败');
     } finally {
       importing = false;
     }
+  }
+  async function workspaceFiles(
+    content: string
+  ): Promise<SkillWorkspaceFile[]> {
+    const files = [
+      { path: 'SKILL.md', content: base64(new TextEncoder().encode(content)) }
+    ];
+    for (const file of createFiles) {
+      const bytes =
+        typeof file.content === 'string'
+          ? new TextEncoder().encode(file.content)
+          : new Uint8Array(await file.content.arrayBuffer());
+      files.push({ path: file.path, content: base64(bytes) });
+    }
+    return files;
+  }
+  function requestPublish() {
+    if (importing) return;
+    publishConfirmation = true;
+  }
+  async function confirmPublish() {
+    publishConfirmation = false;
+    if (workspace) await saveWorkspace('publish', releaseNote);
+    else await saveCreate('publish', releaseNote);
   }
   async function preview() {
     resetPreview();
@@ -894,9 +930,7 @@
       ><button
         class="primary skill-publish"
         disabled={importing}
-        on:click={() =>
-          void (workspace ? saveWorkspace('publish') : saveCreate('publish'))}
-        >发布</button
+        on:click={requestPublish}>发布</button
       >{:else if previewing}<button class="secondary" on:click={resetPreview}
         >停止预览</button
       >
@@ -953,7 +987,9 @@
                   ariaLabel="技能范围"
                   showIcons
                   iconTone="scope"
-                  disabled={previewing || Boolean(workspace?.scopeReadonly)}
+                  disabled={previewing ||
+                    Boolean(workspace?.scopeReadonly) ||
+                    !!createdDraft}
                   on:change={(e) => (targetScope = String(e.detail))}
                 />
               </div>
@@ -994,7 +1030,7 @@
                   value={createName}
                   ariaLabel="技能标识"
                   disabled={previewing}
-                  readonly={Boolean(workspace?.nameReadonly)}
+                  readonly={Boolean(workspace?.nameReadonly) || !!createdDraft}
                   on:value={(e) => {
                     createName = String(e.detail);
                     if (!createDisplayNameCustomized)
@@ -1486,10 +1522,7 @@
                     })}
                 /></FormField
               >
-              <FormField
-                label="技能标识"
-                required
-                className="skill-form-name"
+              <FormField label="技能标识" required className="skill-form-name"
                 ><TextInput
                   value={row.document.frontmatter.name}
                   ariaLabel={`技能标识 ${row.root}`}
@@ -1674,3 +1707,23 @@
     {#if previewing}<p role="status">正在读取并校验技能包…</p>{/if}
   </div>
 </ModalDialog>
+{#if publishConfirmation}<ModalDialog
+    title="发布技能版本"
+    description="发布时会自动记录当前用户为该版本的发布者。"
+    confirmLabel="确认发布"
+    size="small"
+    onCancel={() => (publishConfirmation = false)}
+    onConfirm={() => void confirmPublish()}
+    ><FormField label="版本说明">
+      <textarea
+        class="skill-release-note"
+        bind:value={releaseNote}
+        maxlength="2000"
+        placeholder="简要说明本版本新增、调整或修复的内容。"
+        aria-label="版本说明"
+      ></textarea>
+    </FormField>
+    <p class="skill-release-note-hint">
+      仅用于平台版本追溯，不写入 SKILL.md 或导出的技能包。
+    </p></ModalDialog
+  >{/if}

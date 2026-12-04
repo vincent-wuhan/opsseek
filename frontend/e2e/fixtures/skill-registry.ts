@@ -6,12 +6,11 @@ const skills = [
   {
     id: 'builtin',
     scope_id: scope.id,
-    name: '内置示例',
-    identifier: 'builtin-skill',
+    name: 'builtin-skill',
+    display: '内置示例',
     description: '只读的标准技能',
     source: 'built-in',
     default_version_id: 'builtin-v1',
-    category: 'diagnosis',
     tags: [],
     maintainer: 'system',
     status: 'active'
@@ -19,12 +18,11 @@ const skills = [
   {
     id: 'custom',
     scope_id: scope.id,
-    name: '自建示例',
-    identifier: 'custom-skill',
+    name: 'custom-skill',
+    display: '自建示例',
     description: '可编辑的标准技能',
     source: 'imported',
     default_version_id: 'custom-v1',
-    category: 'diagnosis',
     tags: [],
     maintainer: '',
     status: 'active'

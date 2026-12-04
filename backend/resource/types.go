@@ -23,6 +23,8 @@ type Resource struct {
 	ApplicationCount     int               `json:"application_count"`
 	CreatedAt            time.Time         `json:"created_at"`
 	UpdatedAt            time.Time         `json:"updated_at"`
+	UpdatedBy            *string           `json:"updated_by,omitempty"`
+	UpdatedByName        string            `json:"updated_by_name"`
 }
 
 type ApplicationReference struct {

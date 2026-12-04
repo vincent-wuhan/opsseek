@@ -122,6 +122,7 @@ type publishStore struct {
 	version   Version
 	versions  []Version
 	published bool
+	actorID   string
 }
 
 func (s *patchStore) UpdateSkill(_ context.Context, id string, patch SkillPatch) (Skill, error) {
@@ -142,8 +143,10 @@ func (s *publishStore) ListVersions(context.Context, string) ([]Version, error) 
 	return s.versions, nil
 }
 
-func (s *publishStore) PublishVersion(_ context.Context, _, _ string, _ string) (Version, error) {
+func (s *publishStore) PublishVersion(_ context.Context, _, _ string, note, actorID string) (Version, error) {
 	s.published = true
+	s.actorID = actorID
+	s.version.ReleaseNote = note
 	s.version.Status = "published"
 	return s.version, nil
 }
@@ -275,11 +278,21 @@ func TestPublishRequiresIncreasingSemanticVersion(t *testing.T) {
 			store := &publishStore{version: draft, versions: []Version{draft, published}}
 			catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Source: "user", Status: "active"}}
 			service := NewService(store, catalog, nil)
-			_, err := service.Publish(context.Background(), "skill", "draft", "")
+			result, err := service.Publish(context.Background(), " actor ", "skill", "draft", "  发布说明  ")
 			if candidate.valid != (err == nil) || store.published != candidate.valid {
 				t.Fatalf("Publish() error=%v published=%t", err, store.published)
 			}
+			if candidate.valid && (store.actorID != "actor" || result.ReleaseNote != "发布说明") {
+				t.Fatalf("publisher or release note not forwarded: %+v", result)
+			}
 		})
+	}
+}
+
+func TestPublishRejectsOversizedReleaseNote(t *testing.T) {
+	service := NewService(nil, nil, nil)
+	if _, err := service.Publish(context.Background(), "actor", "skill", "draft", strings.Repeat("变", 2001)); err == nil {
+		t.Fatal("accepted oversized release note")
 	}
 }
 

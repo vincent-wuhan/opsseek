@@ -46,7 +46,7 @@ SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name,
           ) reference
           JOIN applications application ON application.id = reference.application_id
          WHERE application.deleted_at IS NULL),
-       resource.created_at, resource.updated_at
+       resource.created_at, resource.updated_at, resource.updated_by::text, resource.updated_by_name
   FROM resources resource
  WHERE resource.deleted_at IS NULL`
 
@@ -69,9 +69,9 @@ func (s *store) Create(ctx context.Context, input CreateInput) (Resource, error)
 		ciphertext, keyVersion, purpose = input.Credential.Ciphertext, input.Credential.KeyVersion, input.Credential.Purpose
 	}
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, external_uid, source_resource_id, labels, config, credential_ciphertext, credential_key_version, credential_purpose)
-		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		RETURNING id::text`, input.ScopeID, input.Kind, input.Subtype, nullableString(input.AgentRef), input.SchemaVersion, input.Name, input.ExternalUID, input.SourceResourceID, labels, config, ciphertext, keyVersion, purpose).Scan(&id)
+		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, external_uid, source_resource_id, labels, config, credential_ciphertext, credential_key_version, credential_purpose, updated_by, updated_by_name)
+		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14,'')::uuid, COALESCE((SELECT display_name FROM users WHERE id=NULLIF($14,'')::uuid),'系统'))
+		RETURNING id::text`, input.ScopeID, input.Kind, input.Subtype, nullableString(input.AgentRef), input.SchemaVersion, input.Name, input.ExternalUID, input.SourceResourceID, labels, config, ciphertext, keyVersion, purpose, resourceActorID(ctx)).Scan(&id)
 	if err != nil {
 		return Resource{}, mapStoreError(err)
 	}
@@ -89,15 +89,16 @@ func (s *store) UpsertImported(ctx context.Context, input ImportedInput) (Resour
 	}
 	var id string
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, external_uid, source_resource_id, labels, config)
-		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10)
+		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, external_uid, source_resource_id, labels, config, updated_by, updated_by_name)
+		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, NULLIF($11,'')::uuid, COALESCE((SELECT display_name FROM users WHERE id=NULLIF($11,'')::uuid),'系统'))
 		ON CONFLICT (scope_id, kind, external_uid, source_resource_id)
 		WHERE deleted_at IS NULL AND external_uid <> '' AND source_resource_id <> ''
 		DO UPDATE SET subtype = EXCLUDED.subtype, agent_ref = EXCLUDED.agent_ref, schema_version = EXCLUDED.schema_version, name = EXCLUDED.name,
 		              labels = EXCLUDED.labels, config = EXCLUDED.config,
+		              updated_by = EXCLUDED.updated_by, updated_by_name = EXCLUDED.updated_by_name,
 		              updated_at = now(), deleted_at = NULL
 		RETURNING id::text`, input.ScopeID, input.Kind, input.Subtype, nullableString(input.AgentRef), input.SchemaVersion, input.Name,
-		input.ExternalUID, input.SourceResourceID, labels, config).Scan(&id)
+		input.ExternalUID, input.SourceResourceID, labels, config, resourceActorID(ctx)).Scan(&id)
 	if err != nil {
 		return Resource{}, mapStoreError(err)
 	}
@@ -128,7 +129,7 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 	limitPosition := len(queryArgs) + 1
 	offsetPosition := len(queryArgs) + 2
 	queryArgs = append(queryArgs, pagination.PageSize, pagination.Offset())
-	rows, err := s.pool.Query(ctx, "SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL, (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL), resource.created_at, resource.updated_at"+base+" ORDER BY resource.created_at DESC, resource.id LIMIT $"+strconv.Itoa(limitPosition)+" OFFSET $"+strconv.Itoa(offsetPosition), queryArgs...)
+	rows, err := s.pool.Query(ctx, "SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL, (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL), resource.created_at, resource.updated_at, resource.updated_by::text, resource.updated_by_name"+base+" ORDER BY resource.created_at DESC, resource.id LIMIT $"+strconv.Itoa(limitPosition)+" OFFSET $"+strconv.Itoa(offsetPosition), queryArgs...)
 	if err != nil {
 		return Page[Resource]{}, fmt.Errorf("list resources: %w", err)
 	}
@@ -207,7 +208,8 @@ func (s *store) Update(ctx context.Context, id string, input UpdateInput) (Resou
 
 func resourceUpdateStatement(ctx context.Context, id string, input UpdateInput) (string, []any, error) {
 	set := []string{"updated_at = now()"}
-	args := []any{id}
+	args := []any{id, resourceActorID(ctx)}
+	set = append(set, "updated_by = NULLIF($2,'')::uuid", "updated_by_name = COALESCE((SELECT display_name FROM users WHERE id=NULLIF($2,'')::uuid),'系统')")
 	appendValue := func(column string, value any, cast string) {
 		args = append(args, value)
 		set = append(set, column+" = $"+strconv.Itoa(len(args))+cast)
@@ -317,7 +319,7 @@ func (s *store) deleteResources(ctx context.Context, ids []string) error {
 	if inUse {
 		return ErrInUse
 	}
-	updateQuery, updateArgs := exactResourceQuery("UPDATE resources resource SET deleted_at = now(), updated_at = now() WHERE resource.id = ANY($1::uuid[]) AND resource.deleted_at IS NULL", ctx, ids)
+	updateQuery, updateArgs := exactResourceQuery("UPDATE resources resource SET deleted_at = now(), updated_at = now(), updated_by = NULLIF($2,'')::uuid, updated_by_name = COALESCE((SELECT display_name FROM users WHERE id=NULLIF($2,'')::uuid),'系统') WHERE resource.id = ANY($1::uuid[]) AND resource.deleted_at IS NULL", ctx, ids, resourceActorID(ctx))
 	command, err := tx.Exec(ctx, updateQuery, updateArgs...)
 	if err != nil {
 		return mapStoreError(err)
@@ -459,7 +461,7 @@ WITH RECURSIVE walk(id, depth) AS (
 )
 SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid,
 	       resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL,
-       resource.created_at, resource.updated_at, selected.depth
+       resource.created_at, resource.updated_at, resource.updated_by::text, resource.updated_by_name, selected.depth
   FROM selected JOIN resources resource ON resource.id = selected.id
  WHERE resource.deleted_at IS NULL`
 	args := []any{resourceID, depth}
@@ -509,7 +511,7 @@ SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name,
 	       resource.external_uid, resource.source_resource_id, resource.labels, resource.config,
 	       resource.credential_ciphertext IS NOT NULL,
 	       (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL),
-	       resource.created_at, resource.updated_at
+	       resource.created_at, resource.updated_at, resource.updated_by::text, resource.updated_by_name
   FROM chain
   JOIN scope_defaults defaults ON defaults.scope_id = chain.id AND defaults.default_key = $2
   JOIN resources resource ON resource.id = defaults.resource_id
@@ -523,7 +525,7 @@ func scanTopologyNode(row rowScanner) (Resource, int, error) {
 	var item Resource
 	var labelsRaw, configRaw []byte
 	var depth int
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Subtype, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.CreatedAt, &item.UpdatedAt, &depth); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Subtype, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.CreatedAt, &item.UpdatedAt, &item.UpdatedBy, &item.UpdatedByName, &depth); err != nil {
 		return Resource{}, 0, mapStoreError(err)
 	}
 	if err := json.Unmarshal(labelsRaw, &item.Labels); err != nil {
@@ -540,7 +542,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanResource(row rowScanner) (Resource, error) {
 	var item Resource
 	var labelsRaw, configRaw []byte
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Subtype, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.ApplicationCount, &item.CreatedAt, &item.UpdatedAt); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Subtype, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.ApplicationCount, &item.CreatedAt, &item.UpdatedAt, &item.UpdatedBy, &item.UpdatedByName); err != nil {
 		return Resource{}, mapStoreError(err)
 	}
 	if err := json.Unmarshal(labelsRaw, &item.Labels); err != nil {
@@ -550,6 +552,11 @@ func scanResource(row rowScanner) (Resource, error) {
 		return Resource{}, fmt.Errorf("decode resource config: %w", err)
 	}
 	return item, nil
+}
+
+func resourceActorID(ctx context.Context) string {
+	filter, _ := authorization.ScopeFilterFromContext(ctx)
+	return strings.TrimSpace(filter.SubjectID)
 }
 
 func scanRelation(row rowScanner) (Relation, error) {
