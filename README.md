@@ -5,6 +5,7 @@ OpsSeek 是面向 Kubernetes 和中间件的 AI 运维平台，提供资源目�
 ## 快速开始
 
 前置：Go 1.26.5+、Node.js 22、npm 11、Docker 和 Docker Compose v2。
+注：本地构建容器镜像（如 `make up`）建议安装 Docker Buildx 插件，避免构建无关镜像。
 
 ### 容器服务
 

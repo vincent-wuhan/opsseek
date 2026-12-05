@@ -1,6 +1,6 @@
 # Package artifacts built on the host; no source compilation in this file.
 FROM alpine:3.22 AS runtime-base
-ARG ALPINE_MIRROR=https://mirrors.aliyun.com/alpine
+ARG ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|g" /etc/apk/repositories
 RUN apk add --no-cache ca-certificates \
     && addgroup -g 65532 nonroot \
@@ -15,15 +15,15 @@ LABEL org.opencontainers.image.version=${VERSION} \
       org.opencontainers.image.created=${BUILD_TIME}
 HEALTHCHECK --interval=15s --timeout=3s --start-period=60s --retries=3 CMD health_base=${OPSK_BASE_PATH:-/opsseek}; wget -q -O /dev/null "http://127.0.0.1:${OPSK_LISTEN_PORT:-8080}${health_base%/}/health/ready" || exit 1
 
-FROM runtime-base AS server
-EXPOSE 8080
-COPY backend/bin/opsseek-server /app/opsseek-server
-ENTRYPOINT ["/app/opsseek-server"]
-
 FROM runtime-base AS app
 EXPOSE 8080
 COPY backend/bin/opsseek-app /app/opsseek-app
 ENTRYPOINT ["/app/opsseek-app"]
+
+FROM runtime-base AS server
+EXPOSE 8080
+COPY backend/bin/opsseek-server /app/opsseek-server
+ENTRYPOINT ["/app/opsseek-server"]
 
 FROM server AS worker
 ENV OPSK_SERVICE_ROLES=worker

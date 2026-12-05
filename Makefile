@@ -13,7 +13,7 @@ DOCKERFILE ?= deploy/Dockerfile
 # ignored so a stale global GOPROXY cannot disable the fallback chain.
 GOPROXY = https://goproxy.cn|https://proxy.golang.org|direct
 export GOPROXY
-ALPINE_MIRROR ?= https://mirrors.aliyun.com/alpine
+ALPINE_MIRROR ?= https://mirrors.tuna.tsinghua.edu.cn/alpine
 NPM_REGISTRY ?= https://registry.npmmirror.com
 CGO_ENABLED ?= 0
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)

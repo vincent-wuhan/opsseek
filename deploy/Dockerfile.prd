@@ -1,6 +1,6 @@
 FROM node:22-alpine AS frontend-builder
 
-ARG ALPINE_MIRROR=https://mirrors.aliyun.com/alpine
+ARG ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG VERSION=dev
 ARG COMMIT=unknown
@@ -17,7 +17,7 @@ RUN make frontend-build VERSION="${VERSION}" COMMIT="${COMMIT}" BUILD_TIME="${BU
 FROM golang:1.26-alpine AS backend-source
 
 ARG GOPROXY=https://goproxy.cn|https://proxy.golang.org|direct
-ARG ALPINE_MIRROR=https://mirrors.aliyun.com/alpine
+ARG ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
@@ -38,7 +38,7 @@ RUN make -o webui-assets backend-build VERSION="${VERSION}" COMMIT="${COMMIT}" B
 
 FROM alpine:3.22 AS runtime-base
 
-ARG ALPINE_MIRROR=https://mirrors.aliyun.com/alpine
+ARG ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|g" /etc/apk/repositories
 
 # Repository and SSH operations run in-process in Go.

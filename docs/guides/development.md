@@ -12,6 +12,7 @@
 ### 1.1 准备环境
 
 本机开发需要 Go、Node.js/npm；容器运行需要 Docker 和 Docker Compose。具体版本以 `backend/go.mod`、`frontend/package.json` 为准。
+本地构建容器镜像（如 `make up`）建议安装 Docker Buildx 插件，避免构建无关镜像。
 
 ```bash
 make env                         # .env 不存在时从 .env.example 创建，并同步根目录两个环境文件到 deploy/compose/
