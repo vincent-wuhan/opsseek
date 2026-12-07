@@ -5,13 +5,13 @@ import (
 	"testing"
 )
 
-func TestLoadOrdersEmbeddedMigrations(t *testing.T) {
+func TestLoadSingleInitialMigration(t *testing.T) {
 	items, err := load()
 	if err != nil {
 		t.Fatalf("load() error = %v", err)
 	}
-	if len(items) != 2 {
-		t.Fatalf("load() returned %d migrations, want baseline and instance listener migration", len(items))
+	if len(items) != 1 {
+		t.Fatalf("load() returned %d migrations, want one initial migration", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
 		t.Fatalf("loaded migrations = %#v, want initial baseline", items)
@@ -22,11 +22,6 @@ func TestLoadOrdersEmbeddedMigrations(t *testing.T) {
 		}
 		if item.checksum != migrationChecksum([]byte(item.sql)) {
 			t.Fatalf("migration checksum does not match SQL: %#v", item)
-		}
-	}
-	for index := 1; index < len(items); index++ {
-		if items[index-1].version >= items[index].version {
-			t.Fatalf("migrations are not ordered: %#v", items)
 		}
 	}
 }
@@ -120,68 +115,14 @@ func TestBaselineDefinesLatestColumnsWithoutIncrementalChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	sql := items[0].sql
-	for _, forbidden := range []string{"ADD COLUMN", "DROP COLUMN", "Consolidated from", "UPDATE resource_schemas", "UPDATE resources", "UPDATE diagnosis_sessions"} {
+	for _, forbidden := range []string{"ADD COLUMN", "DROP COLUMN", "Consolidated from", "UPDATE resource_schemas", "UPDATE resources", "UPDATE diagnosis_sessions", "listening_address"} {
 		if strings.Contains(sql, forbidden) {
 			t.Errorf("baseline contains historical change %q", forbidden)
 		}
 	}
-	for _, expected := range []string{"CREATE TABLE project_topology_annotations", "CREATE TABLE project_topology_positions", "CREATE TABLE project_topology_edges", "scope_shared boolean", "collaboration smallint", "lease_owner text", "listening_address text", "listening_address_pending boolean", "\"default\": 2883", "'Elasticsearch'", "Elasticsearch 文档数据库资源，支持集群、索引和分片诊断。", "'MongoDB'"} {
+	for _, expected := range []string{"CREATE TABLE project_topology_annotations", "CREATE TABLE project_topology_positions", "CREATE TABLE project_topology_edges", "scope_shared boolean", "collaboration smallint", "lease_owner text", "endpoints text[] DEFAULT '{}'::text[] NOT NULL", "endpoints_pending boolean DEFAULT true NOT NULL", "\"default\": 2883", "'Elasticsearch'", "Elasticsearch 文档数据库资源，支持集群、索引和分片诊断。", "'MongoDB'"} {
 		if !strings.Contains(sql, expected) {
 			t.Errorf("baseline missing final definition %q", expected)
 		}
 	}
-}
-
-func TestLoadPriorActiveMigrations(t *testing.T) {
-	items, err := loadPriorActive()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 5 {
-		t.Fatalf("loadPriorActive() returned %d migrations, want 5", len(items))
-	}
-	for index, item := range items {
-		if item.version != int64(index+1) || item.sql == "" || item.checksum == "" {
-			t.Fatalf("unexpected archived migration: %#v", item)
-		}
-	}
-	if items[0].name != "initial" || items[4].name != "mongodb_agent_toolkit" {
-		t.Fatalf("unexpected archived migration names: %#v", items)
-	}
-}
-
-func TestResourceTypeLabelsMigrationCoversRequestedKinds(t *testing.T) {
-	items, err := loadLegacy()
-	if err != nil {
-		t.Fatalf("load() error = %v", err)
-	}
-	for _, item := range items {
-		if item.version == 91 {
-			for _, expected := range []string{"'Artifact' THEN '制品仓库'", "'Repository' THEN '代码仓库'", "'Nacos' THEN '注册中心和配置中心'", "'TongHttpServer' THEN '前端代理'", "'Kafka' THEN '消息队列'", "'Elasticsearch' THEN '文档检索'", "'MinIO' THEN '对象存储'", "'MCP' THEN '工具接入'", "'Monitor' THEN '可观察性'"} {
-				if !strings.Contains(item.sql, expected) {
-					t.Errorf("migration 91 does not contain %q", expected)
-				}
-			}
-			return
-		}
-	}
-	t.Fatal("migration 91 was not loaded")
-}
-
-func TestObservabilityModesMigrationAddsSkywalkingAndNormalizesLegacyModes(t *testing.T) {
-	items, err := loadLegacy()
-	if err != nil {
-		t.Fatalf("load() error = %v", err)
-	}
-	for _, item := range items {
-		if item.version == 95 {
-			for _, expected := range []string{"'Skywalking'", "'Prometheus'", "'Alertmanager'", "SET subtype = 'Direct'"} {
-				if !strings.Contains(item.sql, expected) {
-					t.Errorf("migration 95 does not contain %q", expected)
-				}
-			}
-			return
-		}
-	}
-	t.Fatal("migration 95 was not loaded")
 }
