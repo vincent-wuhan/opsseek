@@ -92,7 +92,6 @@
   export let accessProjectUsers: Record<string, User[]> = {};
   export let teamAccessExpanded: Record<string, boolean> = {};
   export let onTeamDeleted: (team: Team) => void = () => {};
-  export let onTeamCreated: (team: Team) => void = () => {};
   export let selectedAccessTeamIds: string[] = [];
   export let selectedAccessUserIds: string[] = [];
   export let teamDialogOpen = false;
@@ -980,6 +979,7 @@
     }
   }
   async function createTeam() {
+    if (busy) return;
     teamNameError = teamName.trim() ? '' : '请填写团队名称。';
     if (teamNameError) return;
     await action(async () => {
@@ -990,13 +990,7 @@
         labels: parseLabels(teamLabels),
         owner_ids: teamOwnerIds
       });
-      try {
-        teams = (await api.teams()).items;
-      } catch {
-        teams = [...teams.filter((team) => team.id !== created.id), created];
-      }
       teams = [...teams.filter((team) => team.id !== created.id), created];
-      onTeamCreated(created);
       teamDialogOpen = false;
       onNotice(`团队“${created.name}”已创建`);
     });

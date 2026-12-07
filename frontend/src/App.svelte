@@ -1552,12 +1552,6 @@
             );
             if (selectedTeamId === team.id) chooseTeam('');
           }}
-          onTeamCreated={(team) => {
-            teams = [...teams.filter((item) => item.id !== team.id), team];
-            selectedTeamId = team.id;
-            selectedProjectId = '';
-            selectedScopeId = team.scope.id;
-          }}
           platformName={platform?.name ?? '平台'}
           {resources}
           {scopeChoices}

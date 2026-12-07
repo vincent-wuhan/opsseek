@@ -97,6 +97,27 @@ func TestConcurrentTeamCreation(t *testing.T) {
 	}
 }
 
+func TestSuccessiveTeamCreation(t *testing.T) {
+	pool := integrationPool(t)
+	service := organization.NewService(organization.NewStore(pool))
+	ctx := context.Background()
+	for index := range 3 {
+		started := time.Now()
+		created, err := service.CreateTeam(ctx, organization.CreateTeamInput{Name: fmt.Sprintf("successive-%d", index)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("create %d: %s", index+1, time.Since(started))
+		page, err := service.ListTeams(ctx, organization.Pagination{Page: 1, PageSize: 100})
+		if err != nil || page.Total != int64(index+1) || len(page.Items) != index+1 {
+			t.Fatalf("team list after create: %+v %v", page, err)
+		}
+		if page.Items[0].ID != created.ID {
+			t.Fatal("new team missing from list")
+		}
+	}
+}
+
 func TestDatabaseRejectsIllegalScopeHierarchy(t *testing.T) {
 	pool := integrationPool(t)
 	platform, err := organization.NewService(organization.NewStore(pool)).GetPlatform(context.Background())
