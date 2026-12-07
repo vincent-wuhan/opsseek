@@ -1,0 +1,290 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+
+const imports = readFileSync('src/main.ts', 'utf8')
+  .split('\n')
+  .filter((line) => line.startsWith("import './") && line.includes(".css'"))
+  .map((line) => line.replace("'./", "'/opsseek/src/"))
+  .join('\n');
+
+for (const theme of ['light', 'dark']) {
+  test(
+    'compact topology nodes and endpoint tooltips (' + theme + ')',
+    async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.route('**/topology-nodes.html', (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body:
+            '<html data-theme="' +
+            theme +
+            '"><body><main id="fixture"></main><script type="module">' +
+            imports +
+            "import '/opsseek/e2e/fixtures/topology-nodes.ts';</script></body></html>"
+        })
+      );
+      await page.goto('topology-nodes.html');
+      const app = page.locator('[data-topology-node="app"]');
+      const primary = app.locator('.topology-node-primary');
+      await expect(primary).toContainText('订单服务');
+      await expect(primary.locator('.topology-scope-badge')).toHaveCount(0);
+      await expect(primary.locator('.project-node-status')).toHaveText('告警');
+      await expect(primary.locator('.project-node-status svg')).toHaveCount(1);
+      await expect(app.locator('.topology-node-secondary')).toHaveText(
+        '跨项目订单平台 项目外'
+      );
+      const endpoint = app.locator('.topology-node-endpoint');
+      await expect(endpoint).toHaveText(
+        'service-with-a-long-domain.example.com:8080'
+      );
+      const count = app.locator('.topology-instance-count');
+      await expect(count).toHaveText('10');
+      await count.hover();
+      const detail = page.locator('.topology-detail-float');
+      await expect(detail).toHaveCount(0);
+      await expect(page.getByRole('tooltip')).toContainText('实例9');
+      await expect(page.getByRole('tooltip')).toContainText(
+        '[2001:db8::1]:8080'
+      );
+      await expect(page.getByRole('tooltip')).toHaveCSS(
+        'white-space',
+        'pre-wrap'
+      );
+      await endpoint.hover();
+      await expect(detail).toHaveCount(0);
+      await expect(page.getByRole('tooltip')).toHaveText(
+        'service-with-a-long-domain.example.com:8080'
+      );
+      await page.mouse.move(0, 0);
+      await app.locator('.topology-node-main').focus();
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      await expect(
+        page.locator('[data-topology-node="entity"] .topology-node-secondary')
+      ).toHaveText('合作方 外部');
+      await expect(
+        page.locator('[data-topology-node="resource"] .topology-node-secondary')
+      ).toHaveText('研发团队 团队');
+      await expect(
+        page.locator('[data-topology-node="entity"] .topology-node-instances')
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-topology-node="pending"] .topology-node-endpoint')
+      ).toHaveText('获取中…');
+      await expect(
+        page.locator('[data-topology-node="empty"] .topology-instance-count')
+      ).toHaveText('0');
+      await expect(
+        page.locator('[data-topology-node="external"] .topology-node-endpoint')
+      ).toHaveText('10.0.0.1:8080');
+      const layout = await app.evaluate((node) => {
+        const rect = (selector: string) =>
+          node.querySelector(selector)!.getBoundingClientRect();
+        const endpoint = node.querySelector(
+          '.topology-node-endpoint'
+        ) as HTMLElement;
+        return {
+          width: node.getBoundingClientRect().width,
+          rail: rect('.topology-node-type-rail').width,
+          height: node.getBoundingClientRect().height,
+          iconLeft: rect('.topology-node-icon').left,
+          secondLeft: rect('.topology-node-secondary').left,
+          thirdLeft: rect('.topology-node-endpoints').left,
+          statusTop: rect('.project-node-status').top,
+          primaryTop: rect('.topology-node-primary').top,
+          primaryHeight: rect('.topology-node-primary').height,
+          statusHeight: rect('.project-node-status').height,
+          statusTransform: getComputedStyle(
+            node.querySelector('.project-node-status')!
+          ).transform,
+          secondTop: rect('.topology-node-secondary').top,
+          dividerTop: rect('.topology-node-divider').top,
+          overflow: endpoint.scrollWidth > endpoint.clientWidth,
+          countWidth: rect('.topology-node-instances').width,
+          gap:
+            rect('.topology-node-instances').left -
+            rect('.topology-node-endpoint').right,
+          endpointBottom: rect('.topology-node-endpoint').bottom,
+          bottom: node.getBoundingClientRect().bottom
+        };
+      });
+      expect(layout.width).toBe(200);
+      expect(layout.rail).toBe(22);
+      expect(layout.secondLeft).toBe(layout.iconLeft);
+      expect(layout.thirdLeft).toBe(layout.iconLeft);
+      expect(layout.statusTransform).toBe('matrix(1, 0, 0, 1, 0, -3)');
+      expect(layout.secondTop).toBeLessThan(layout.dividerTop);
+      expect(layout.height).toBe(72);
+      expect(layout.overflow).toBe(true);
+      expect(layout.countWidth).toBeLessThan(60);
+      expect(layout.gap).toBeGreaterThanOrEqual(4);
+      expect(layout.endpointBottom).toBeLessThan(layout.bottom);
+      await expect(
+        page.locator('.topology-edges path.edge-depends_on')
+      ).toHaveAttribute('d', /^M/);
+      await primary.locator('.project-node-status').hover();
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      await expect(detail.locator('.topology-detail-actions')).toHaveCount(0);
+      await expect(detail.locator('.topology-detail-identity')).toHaveText(
+        '订单服务 orders-api'
+      );
+      await expect(detail.locator('dt')).toHaveText([
+        '项目',
+        '实例',
+        '端点',
+        '负责',
+        '标签',
+        '状态',
+        '描述'
+      ]);
+      await expect(detail.locator('dd').nth(3)).toHaveText(
+        '技术 张三 | 运维 李四'
+      );
+      await expect(detail.locator('dd').last()).toHaveText('处理订单');
+      await expect(
+        detail
+          .locator('dt')
+          .filter({ hasText: /^状态$/ })
+          .locator('+ dd')
+      ).toHaveText('告警');
+      await expect(detail.locator('.project-node-status')).toHaveCount(0);
+      const resource = page.locator('[data-topology-node="resource"]');
+      await expect(resource.locator('.project-node-status')).toHaveText('异常');
+      await expect(resource.locator('.project-node-status svg')).toHaveCount(1);
+      await resource.hover();
+      await expect(detail.locator('dt')).toHaveText([
+        '资源',
+        '端点',
+        '归属',
+        '标签',
+        '状态'
+      ]);
+      await expect(detail).toContainText('运行时 · Docker');
+      await expect(detail).toContainText('Docker · Direct');
+      await expect(detail).toContainText('团队 · 研发团队');
+      await expect(detail.locator('dd').last()).toHaveText('异常');
+      await expect(detail.locator('.project-node-status')).toHaveCount(0);
+      const entity = page.locator('[data-topology-node="entity"]');
+      await expect(entity.locator('.project-node-status')).toHaveText('正常');
+      await entity.locator('.topology-node-object').hover();
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      await expect(detail.locator('dt')).toHaveText([
+        '项目',
+        '应用',
+        '端点',
+        '描述'
+      ]);
+      await expect(detail.locator('dd')).toHaveText([
+        '合作方',
+        '支付服务',
+        'https://payment.example/api',
+        '外部依赖'
+      ]);
+      await page.setViewportSize({ width: 600, height: 800 });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth
+        )
+      ).toBe(true);
+      expect(errors).toEqual([]);
+    }
+  );
+}
+
+test('application status column and entity configuration on a narrow viewport', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 720, height: 600 });
+  await page.route(/topology-nodes.html[?]/, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body:
+        '<html><body><main id="fixture"></main><script type="module">' +
+        imports +
+        "import '/opsseek/e2e/fixtures/topology-nodes.ts';</script></body></html>"
+    })
+  );
+  let submitted: unknown;
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/workspace'))
+      return route.fulfill({
+        json: {
+          summary: {},
+          resources: [],
+          alerts: [
+            {
+              id: 'alert',
+              target_resource_id: 'host',
+              severity: 'warning',
+              title: '关联告警',
+              status: 'active'
+            }
+          ],
+          applications: ['active', 'disabled', 'healthy'].map(
+            (status, index) => ({
+              id: status,
+              name: status,
+              code: status,
+              project_id: 'project',
+              status,
+              runtime_kind: 'virtual_machine',
+              instances: [],
+              dependencies: index < 2 ? [{ target_resource_id: 'host' }] : [],
+              relations: [],
+              technical_owner_ids: [],
+              operations_owner_ids: []
+            })
+          )
+        }
+      });
+    if (path.endsWith('/topology'))
+      return route.fulfill({
+        json: {
+          nodes: [{ id: 'existing', kind: 'annotation', name: '已有实体' }],
+          edges: []
+        }
+      });
+    if (path.endsWith('/annotations')) {
+      submitted = route.request().postDataJSON();
+      return route.fulfill({ json: { id: 'entity', kind: 'annotation' } });
+    }
+    if (path.endsWith('/position')) return route.fulfill({ status: 204 });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('topology-nodes.html?configure');
+  const statuses = page.locator(
+    '.project-applications-panel .project-node-status'
+  );
+  await expect(statuses).toHaveText(['告警', '异常', '正常']);
+  await expect(statuses.locator('svg')).toHaveCount(3);
+  await page.getByRole('tab', { name: '拓扑' }).click();
+  const existing = page.locator(
+    '[data-topology-node="existing"] .topology-node-title'
+  );
+  const detail = page.locator('.topology-node-detail');
+  await existing.hover();
+  await expect(detail).toContainText('已有实体');
+  await expect(detail.locator('.topology-detail-actions')).toHaveCount(0);
+  await existing.click();
+  await expect(detail.getByRole('button', { name: '移除' })).toBeVisible();
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await page
+    .getByRole('button', { name: '实体', exact: true })
+    .dispatchEvent('dragstart', { dataTransfer });
+  await page
+    .locator('.topology-canvas-wrap')
+    .dispatchEvent('drop', { dataTransfer, clientX: 240, clientY: 400 });
+  const form = page.getByRole('region', { name: '配置拓扑组件' });
+  await form.getByLabel('项目（可选）').fill('合作方');
+  await form.getByLabel('端点（可选）').fill('https://partner.example');
+  await form.getByLabel('描述（可选）').fill('外部支付接入');
+  await form.getByRole('button', { name: '确认并添加' }).click();
+  await expect(form).not.toBeVisible();
+  expect(submitted).toEqual({
+    project_name: '合作方',
+    application_name: '',
+    endpoint: 'https://partner.example',
+    description: '外部支付接入'
+  });
+});

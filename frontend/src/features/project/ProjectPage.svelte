@@ -55,12 +55,15 @@
   } from '../resource/resourceCatalog';
   import TagList from '../../components/TagList.svelte';
   import ApplicationWizard from './ApplicationWizard.svelte';
+  import ApplicationEndpoints from './ApplicationEndpoints.svelte';
+  import ProjectNodeStatus from './ProjectNodeStatus.svelte';
   import TopologyApplicationCreate from './TopologyApplicationCreate.svelte';
   import ProjectTopologyView from './ProjectTopology.svelte';
   import ProjectCreateForm from './ProjectCreateForm.svelte';
   import {
     runtimeLabel,
     matchesSearchFields,
+    projectNodeStatusLabel,
     type ApplicationDraft,
     type ApplicationRuntimeKind,
     type ApplicationResourceCreationRequest,
@@ -179,7 +182,7 @@
   const applicationColumns: ReadonlyTableColumn[] = [
     { key: 'application', label: '应用', width: '29%' },
     { key: 'runtime', label: '运行时', width: '12%' },
-    { key: 'listening_address', label: '监听地址', width: '14%' },
+    { key: 'endpoints', label: '端点', width: '14%' },
     { key: 'instances', label: '实例', width: '5%' },
     { key: 'resources', label: '资源', width: '5%' },
     { key: 'labels', label: '标签', width: '13%' },
@@ -192,11 +195,12 @@
     }
   ];
   const applicationInstanceColumns: ReadonlyTableColumn[] = [
-    { key: 'name', label: '实例', width: '22%' },
-    { key: 'runtime', label: '运行时', width: '14%' },
-    { key: 'resource', label: '运行资源', width: '24%' },
-    { key: 'selector', label: '定位条件', width: '28%' },
-    { key: 'status', label: '状态', width: '12%' }
+    { key: 'name', label: '实例', width: '16%' },
+    { key: 'runtime', label: '运行时', width: '10%' },
+    { key: 'resource', label: '运行资源', width: '18%' },
+    { key: 'selector', label: '定位条件', width: '24%' },
+    { key: 'endpoints', label: '端点', width: '22%' },
+    { key: 'status', label: '状态', width: '10%' }
   ];
   const workspaceSearchOptions = [
     { key: 'name', label: '应用名称', placeholder: '输入应用名称' },
@@ -280,7 +284,10 @@
         name: application.name,
         code: application.code,
         runtime: `${application.runtime_kind} ${runtimeLabel(application.runtime_kind as ApplicationRuntimeKind)}`,
-        status: statusLabel(application.status),
+        status: projectNodeStatusLabel(
+          application.status,
+          applicationAlertCounts[application.id]
+        ),
         label: Object.entries(application.labels ?? {})
           .map(([key, value]) => `${key}=${value}`)
           .join(' ')
@@ -420,15 +427,22 @@
   );
   $: applicationAlertCounts = Object.fromEntries(
     (workspace?.applications ?? []).map((application) => {
-      const resourceIDs = new Set(applicationResourceIDs(application));
       return [
         application.id,
-        (workspace?.alerts ?? []).filter((alert) =>
-          resourceIDs.has(alert.target_resource_id)
-        ).length
+        applicationResourceIDs(application).reduce(
+          (total, id) => total + (resourceAlertCounts[id] ?? 0),
+          0
+        )
       ];
     })
   );
+  $: resourceAlertCounts = (workspace?.alerts ?? []).reduce<
+    Record<string, number>
+  >((counts, alert) => {
+    counts[alert.target_resource_id] =
+      (counts[alert.target_resource_id] ?? 0) + 1;
+    return counts;
+  }, {});
   $: normalizedProjectSearch = projectSearch.trim().toLocaleLowerCase();
   $: filteredProjects = normalizedProjectSearch
     ? visibleProjects.filter((project) =>
@@ -586,6 +600,9 @@
   function applicationInstanceRows(application: Application) {
     return application.instances.map((instance) => ({
       name: instance.name,
+      endpoints:
+        instance.endpoints?.join('、') ||
+        (instance.endpoints_pending ? '获取中…' : '—'),
       runtime: runtimeLabel(
         instance.runtime_kind as
           'virtual_machine' | 'containerized' | 'cloud_native'
@@ -753,8 +770,8 @@
       listeningAddressPollProjectId = projectId;
     }
     if (
-      !workspace?.applications.some(
-        (application) => application.listening_address_pending
+      !workspace?.applications.some((application) =>
+        application.instances.some((instance) => instance.endpoints_pending)
       )
     ) {
       clearTimeout(listeningAddressPollTimer);
@@ -1769,14 +1786,7 @@
                       /><span
                         ><strong>{row.name}</strong><small>{row.code}</small
                         ></span
-                      >{#if applicationAlertCounts[row.id]}<span
-                          class="application-alert-indicator"
-                          data-tooltip={`${applicationAlertCounts[row.id]} 条关联告警`}
-                          aria-label={`${applicationAlertCounts[row.id]} 条关联告警`}
-                          ><AlertTriangle size={13} />{applicationAlertCounts[
-                            row.id
-                          ]}</span
-                        >{/if}</span
+                      ></span
                     >
                   {:else if column.key === 'runtime'}
                     <span
@@ -1793,17 +1803,10 @@
                           : '未绑定运行时'}</small
                       ></span
                     >
-                  {:else if column.key === 'listening_address'}<span
-                      class="application-table-value"
-                      data-tooltip={row.listening_address_pending
-                        ? '正在异步获取监听地址'
-                        : row.listening_address || '未发现监听地址'}
-                      ><strong
-                        >{row.listening_address_pending
-                          ? '获取中…'
-                          : row.listening_address || '—'}</strong
-                      ></span
-                    >
+                  {:else if column.key === 'endpoints'}<ApplicationEndpoints
+                      instances={row.instances}
+                      showInstanceNames={false}
+                    />
                   {:else if column.key === 'instances'}<span
                       class="application-table-count"
                       >{row.instances.length}</span
@@ -1821,10 +1824,9 @@
                       maxWidth="130px"
                       emptyText="—"
                     />
-                  {:else if column.key === 'status'}<StatusBadge
-                      className="status-label"
-                      tone={row.status}
-                      label={statusLabel(row.status)}
+                  {:else if column.key === 'status'}<ProjectNodeStatus
+                      status={row.status}
+                      alertCount={applicationAlertCounts[row.id]}
                     />
                   {:else if column.key === 'actions'}
                     <span class="application-table-actions">
@@ -1875,11 +1877,10 @@
                         >
                       </div>
                       <div>
-                        <small>监听地址</small><strong
-                          >{row.listening_address_pending
-                            ? '获取中…'
-                            : row.listening_address || '—'}</strong
-                        >
+                        <small>端点</small><ApplicationEndpoints
+                          instances={row.instances}
+                          showInstanceNames={false}
+                        />
                       </div>
                       <div>
                         <small>关键</small><strong
@@ -1954,6 +1955,8 @@
               configurationOpen={Boolean(topologyComponentIntent)}
               pendingComponent={topologyComponentIntent}
               {applicationAlertCounts}
+              {resourceAlertCounts}
+              {users}
               onSelectionChange={inspectTopologySelection}
               onRefresh={loadTopology}
               onConfigureNode={configureTopologyComponent}
@@ -2355,7 +2358,7 @@
                       /></label
                     >
                     <label
-                      >说明<textarea
+                      >描述（可选）<textarea
                         bind:value={topologyAnnotationDescription}
                         rows="4"
                         placeholder="补充实体职责或关系说明"

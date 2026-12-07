@@ -1,12 +1,26 @@
 package kubernetes
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
+
+func TestPodTargetPreservesHostNetworkAndDistinctHostMappings(t *testing.T) {
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "orders"},
+		Spec: corev1.PodSpec{HostNetwork: true, Containers: []corev1.Container{{Name: "api", Ports: []corev1.ContainerPort{
+			{ContainerPort: 8080, HostPort: 18080, HostIP: "0.0.0.0"},
+			{ContainerPort: 8080, HostPort: 18081, HostIP: "192.168.0.5"},
+			{ContainerPort: 8080, HostPort: 18080, HostIP: "0.0.0.0"},
+		}}}}, Status: corev1.PodStatus{PodIP: "10.244.0.5", HostIP: "10.0.0.5"}}
+	got := podTarget(pod)
+	if got.HostIP != "10.0.0.5" || !got.HostNetwork || len(got.Ports) != 2 || got.Ports[0].HostPort != 18080 || got.Ports[1].HostIP != "192.168.0.5" || got.Ports[1].HostPort != 18081 || got.Ports[0].Protocol != "TCP" {
+		t.Fatalf("pod target=%+v", got)
+	}
+}
 
 func TestValidatePodPath(t *testing.T) {
 	for _, path := range []string{"", "relative.log", "/var/log/../etc/passwd", "/"} {

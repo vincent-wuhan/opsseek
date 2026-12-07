@@ -1926,17 +1926,14 @@
   min-width: 0;
 }
 
-.map-side-column.topology-configuring > .map-side-panel {
-  visibility: hidden;
+.map-side-column.topology-configuring:has(> .topology-config-overlay) > .map-side-panel {
+  display: none;
 }
 
 .topology-config-overlay {
-  position: absolute;
-  z-index: 20;
-  inset: 0;
+  grid-column: 1 / -1;
   display: grid;
   place-items: stretch;
-  overflow: hidden;
   background: var(--theme-bg-page);
 }
 
@@ -2472,25 +2469,6 @@
   color: var(--theme-fg-muted);
   font-size: 10px;
   white-space: nowrap;
-}
-
-.application-alert-indicator,
-.topology-alert-indicator {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  gap: 3px;
-  color: var(--theme-warning);
-  font-size: 10px;
-  font-weight: 650;
-}
-
-.topology-alert-indicator {
-  padding: 3px 5px;
-  background: var(--theme-bg-warning-soft);
-  border: 1px solid var(--theme-warning-border);
-  border-radius: 10px;
 }
 
 .topology-caption {

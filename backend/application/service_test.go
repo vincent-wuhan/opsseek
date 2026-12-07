@@ -20,6 +20,7 @@ type testStore struct {
 	candidates     []Application
 	workspace      Workspace
 	listenerWrites chan string
+	instanceWrites chan map[string][]string
 	annotation     TopologyAnnotationInput
 }
 type testBindingValidator struct{ err error }
@@ -86,9 +87,16 @@ func (s *testStore) CreateMany(_ context.Context, inputs []CreateInput) ([]Appli
 	}
 	return applications, nil
 }
-func (s *testStore) SetListeningAddress(_ context.Context, _ string, _ time.Time, address string) error {
+func (s *testStore) SetInstanceEndpoints(_ context.Context, _ string, _ time.Time, instances map[string][]string) error {
+	if s.instanceWrites != nil {
+		s.instanceWrites <- instances
+	}
 	if s.listenerWrites != nil {
-		s.listenerWrites <- address
+		var values []string
+		for _, endpoints := range instances {
+			values = append(values, endpoints...)
+		}
+		s.listenerWrites <- strings.Join(values, "、")
 	}
 	return nil
 }
@@ -161,11 +169,10 @@ func TestCreateTopologyAnnotationRequiresProjectOrApplication(t *testing.T) {
 
 func TestWorkspaceRefreshesListeningAddressAsynchronously(t *testing.T) {
 	store := &testStore{workspace: Workspace{Applications: []Application{{
-		ID:               "application-1",
-		UpdatedAt:        time.Now(),
-		ListeningAddress: "10.0.0.8:8080",
+		ID:        "application-1",
+		UpdatedAt: time.Now(),
 		Instances: []Instance{
-			{RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}},
+			{ID: "instance-1", Endpoints: []string{"10.0.0.8:8080"}, RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}},
 		},
 	}}}, listenerWrites: make(chan string, 1)}
 	service := NewService(store)
@@ -185,8 +192,8 @@ func TestWorkspaceRefreshesListeningAddressAsynchronously(t *testing.T) {
 	case err := <-errs:
 		t.Fatalf("Workspace() error = %v", err)
 	case workspace := <-result:
-		if got := workspace.Applications[0].ListeningAddress; got != "10.0.0.8:8080" {
-			t.Fatalf("ListeningAddress = %q, want stored value", got)
+		if got := workspace.Applications[0].Instances[0].Endpoints; len(got) != 1 || got[0] != "10.0.0.8:8080" {
+			t.Fatalf("Endpoints = %v, want stored value", got)
 		}
 	case <-time.After(time.Second):
 		close(resolver.release)
@@ -206,6 +213,28 @@ func TestWorkspaceRefreshesListeningAddressAsynchronously(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("workspace listener address was not saved")
+	}
+}
+
+func TestListenerAddressesKeepInstanceAssociation(t *testing.T) {
+	store := &testStore{listenerWrites: make(chan string, 1), instanceWrites: make(chan map[string][]string, 1)}
+	service := NewService(store)
+	service.SetListenerResolver(testListenerResolver{values: map[string][]string{
+		"host-a": {"[::1]:8080", "service.example:8080", "10.0.0.1:8080", "10.0.0.1:9090"},
+		"host-b": {"10.0.0.2:8080"},
+	}})
+	service.scheduleListeningAddress(context.Background(), Application{ID: "app", Instances: []Instance{
+		{ID: "first", RuntimeKind: RuntimeHost, TargetResourceID: "host-a"},
+		{ID: "second", RuntimeKind: RuntimeHost, TargetResourceID: "host-b"},
+		{ID: "same-binding", RuntimeKind: RuntimeHost, TargetResourceID: "host-a"},
+	}})
+	select {
+	case values := <-store.instanceWrites:
+		if strings.Join(values["first"], "、") != "10.0.0.1:8080、10.0.0.1:9090、service.example:8080、[::1]:8080" || strings.Join(values["second"], "、") != "10.0.0.2:8080" || strings.Join(values["same-binding"], "、") != strings.Join(values["first"], "、") {
+			t.Fatalf("incorrect instance association: %v", values)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("instance addresses not saved")
 	}
 }
 
@@ -266,11 +295,11 @@ func TestScheduleListeningAddressPreservesStoredAddressOnFailure(t *testing.T) {
 	store := &testStore{listenerWrites: make(chan string, 1)}
 	service := NewService(store)
 	service.SetListenerResolver(testListenerResolver{err: errors.New("runtime unavailable")})
-	service.scheduleListeningAddress(context.Background(), Application{ID: "application-1", UpdatedAt: time.Now(), ListeningAddress: "10.0.0.8:8080", Instances: []Instance{{RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}}}})
+	service.scheduleListeningAddress(context.Background(), Application{ID: "application-1", UpdatedAt: time.Now(), Instances: []Instance{{ID: "first", Endpoints: []string{"10.0.0.8:8080"}, RuntimeKind: RuntimeHost, TargetResourceID: "runtime-a", Selector: map[string]any{"process_command_line": "orders"}}}})
 	select {
 	case got := <-store.listenerWrites:
-		if got != "10.0.0.8:8080" {
-			t.Fatalf("saved listener address = %q, want stored value", got)
+		if got != "" {
+			t.Fatalf("failed discovery must not overwrite stored instance endpoints: %q", got)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("listener address was not saved after failed refresh")

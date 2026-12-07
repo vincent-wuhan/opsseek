@@ -1,7 +1,8 @@
 <script lang="ts">
+  import ApplicationEndpoints from './ApplicationEndpoints.svelte';
+  import ProjectNodeStatus from './ProjectNodeStatus.svelte';
   import {
     AppWindow,
-    AlertTriangle,
     ArrowRight,
     Boxes,
     Check,
@@ -25,14 +26,22 @@
   import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
+  import TagList from '../../components/TagList.svelte';
+  import { labelTags } from '../../lib/labels';
   import type {
     Application,
     Project,
     ProjectTopology,
-    Resource
+    Resource,
+    User
   } from '../../lib/api';
   import { api } from '../../lib/api';
-  import { matchesSearchFields } from './projectTypes';
+  import {
+    instanceEndpointsTooltip,
+    matchesSearchFields,
+    preferredInstanceEndpoint,
+    projectNodeStatusLabel
+  } from './projectTypes';
   import {
     resourceCategoryFor,
     resourceCategoryIcon,
@@ -63,6 +72,8 @@
   export let onConfigureNode: (intent: ComponentIntent) => void = () => {};
   export let onEditApplication: (application: Application) => void = () => {};
   export let applicationAlertCounts: Record<string, number> = {};
+  export let resourceAlertCounts: Record<string, number> = {};
+  export let users: User[] = [];
   export let onSelectionChange: (selection: {
     node: ProjectTopology['nodes'][number] | null;
     edge: ProjectTopology['edges'][number] | null;
@@ -73,8 +84,8 @@
   type Node = ProjectTopology['nodes'][number];
   type Edge = ProjectTopology['edges'][number];
   type AnchorSide = 'top' | 'right' | 'bottom' | 'left';
-  const NODE_WIDTH = 180;
-  const NODE_HEIGHT = 60;
+  const NODE_WIDTH = 200;
+  const NODE_HEIGHT = 72;
   const resourceKinds = Object.keys(resourceCategoryOptions).filter(
     (kind) => kind !== '全部' && resourceDomainFor(kind) !== '运行时'
   );
@@ -120,10 +131,18 @@
   } | null = null;
   let nodeDetailOffset: Point | null = null;
   let nodeDetailAnchor: Point | null = null;
+  let nodeDetailHeight = 0;
+  let endpointTooltipActive = false;
   let selectedNodeAnchor: Point | null = null;
   let edgeDetailOffset: Point | null = null;
 
   $: nodes = topology?.nodes ?? [];
+  $: applicationsByID = new Map(
+    applications.map((application) => [application.id, application])
+  );
+  $: userNames = new Map(
+    users.map((user) => [user.id, user.display_name || user.username])
+  );
   $: edges = topology?.edges ?? [];
   $: displayNodes = nodes.filter((node) => node.kind !== 'project');
   $: normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
@@ -135,9 +154,7 @@
       ? displayNodes
           .filter((node) => {
             if (node.kind !== 'application') return false;
-            const application = applications.find(
-              (item) => item.id === node.id
-            );
+            const application = applicationsByID.get(node.id);
             const labels = Object.entries(
               (application?.labels ?? node.metadata?.labels ?? {}) as Record<
                 string,
@@ -152,8 +169,10 @@
               runtime:
                 application?.runtime_kind ??
                 String(node.metadata?.runtime_kind ?? ''),
-              status:
+              status: projectNodeStatusLabel(
                 application?.status ?? String(node.metadata?.status ?? ''),
+                applicationAlertCounts[node.id]
+              ),
               label: labels
             };
             return matchesSearchFields(
@@ -285,7 +304,7 @@
     );
   }
   function scopeLabel(node: Node) {
-    if (node.kind === 'annotation') return '未纳管';
+    if (node.kind === 'annotation') return '外部';
     if (!isExternal(node)) return '';
     const type = String(node.metadata?.scope_type ?? '');
     if (type === 'platform') return '平台';
@@ -317,17 +336,34 @@
     return letters.length === 2 ? [letters[0], '', letters[1]] : letters;
   }
   function nodeEndpoint(node: Node) {
-    if (node.kind === 'application') {
-      const application = applications.find((item) => item.id === node.id);
-      if (application?.listening_address_pending) return '获取中…';
-      return (
-        application?.listening_address ?? String(node.metadata?.endpoint ?? '')
-      ).trim();
-    }
     return String(node.metadata?.endpoint ?? '').trim();
   }
-  function nodeSubtitle(node: Node) {
-    return `端点：${nodeEndpoint(node) || '—'}`;
+  function nodeInstances(node: Node, application?: Application) {
+    return application?.instances ?? node.instances ?? [];
+  }
+  function ownerNames(ids: unknown, names: Map<string, string>) {
+    return (
+      (Array.isArray(ids)
+        ? ids
+            .map((id) => names.get(id))
+            .filter(Boolean)
+            .join('、')
+        : '') || '—'
+    );
+  }
+  function resourceOwnership(node: Node) {
+    const type = node.metadata?.scope_type;
+    const level =
+      type === 'platform'
+        ? '平台'
+        : type === 'team'
+          ? '团队'
+          : type === 'project'
+            ? '项目'
+            : '';
+    return (
+      [level, nodeScopeObjectName(node)].filter(Boolean).join(' · ') || '—'
+    );
   }
   function nodeScopeObjectName(node: Node) {
     if (node.kind === 'application') return node.project_name || project.name;
@@ -342,7 +378,8 @@
       )
     )
       return 'database';
-    if (['Kafka', 'RocketMQ', 'RabbitMQ'].includes(kind ?? '')) return 'messaging';
+    if (['Kafka', 'RocketMQ', 'RabbitMQ'].includes(kind ?? ''))
+      return 'messaging';
     if (kind === 'Redis') return 'cache';
     if (kind === 'Nacos') return 'configuration';
     if (kind === 'Repository') return 'repository';
@@ -507,10 +544,26 @@
   function clearHoverState() {
     hoveredNodeID = '';
     hoveredEdgeID = '';
+    endpointTooltipActive = false;
     restoreSelectedDetailAnchor();
   }
-  function hoverNode(node: Node) {
-    if (mode === 'edit') return;
+  function hoverNode(event: PointerEvent, node: Node) {
+    if (
+      event.pointerType === 'touch' ||
+      nodeDrag ||
+      panDrag ||
+      detailDrag ||
+      connectionSource ||
+      configurationOpen
+    )
+      return;
+    endpointTooltipActive =
+      event.target instanceof Element &&
+      Boolean(
+        event.target.closest(
+          '.topology-node-endpoint[data-tooltip], .topology-instance-count'
+        )
+      );
     hoveredNodeID = node.id;
     hoveredEdgeID = '';
     nodeDetailAnchor = positions.get(node.id) ?? { x: 0, y: 0 };
@@ -521,9 +574,7 @@
     hoveredNodeID = '';
   }
   function scheduleHoverClear() {
-    hoveredNodeID = '';
-    hoveredEdgeID = '';
-    restoreSelectedDetailAnchor();
+    clearHoverState();
   }
   function beginNodeDrag(event: PointerEvent, node: Node) {
     if (
@@ -599,6 +650,11 @@
     zoom = Math.max(0.55, Math.min(1.6, Number((zoom + delta).toFixed(2))));
   }
   function zoomCanvas(event: WheelEvent) {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.topology-detail-float')
+    )
+      return;
     event.preventDefault();
     adjustZoom(event.deltaY < 0 ? 0.1 : -0.1);
   }
@@ -738,14 +794,14 @@
     const top = Math.max(8, Math.min(canvasHeight - 215, target.y));
     return `left:${left}px;top:${top}px;right:auto;bottom:auto;`;
   }
-  function detailFloatStyle(node: Node) {
+  function detailFloatStyle(node: Node, height: number) {
     const point = nodeDetailAnchor ?? positions.get(node.id) ?? { x: 0, y: 0 };
     const left =
       point.x + NODE_WIDTH + 10 > canvasWidth - 290
         ? Math.max(10, point.x - 300)
         : point.x + NODE_WIDTH + 10;
     const offset = nodeDetailOffset ?? { x: 0, y: 0 };
-    return `left:${left + offset.x}px;top:${Math.max(8, Math.min(canvasHeight - 250, point.y)) + offset.y}px;right:auto;bottom:auto;`;
+    return `left:${left + offset.x}px;top:${Math.max(8, Math.min(canvasHeight - height - 8, point.y)) + offset.y}px;right:auto;bottom:auto;max-height:${viewport.height / zoom - 16}px;`;
   }
   function edgeDetailFloatStyle(edge: Edge) {
     const source = positions.get(edge.source_id);
@@ -1122,7 +1178,10 @@
   }}
 />
 
-<section class="topology-session">
+<section
+  class="topology-session"
+  style:--topology-node-width={NODE_WIDTH + 'px'}
+>
   <div
     class:editing={mode === 'edit'}
     class:configuring={configurationOpen}
@@ -1407,6 +1466,12 @@
           {#each displayNodes as node (node.id)}
             {@const point = positions.get(node.id) ?? { x: 0, y: 0 }}
             {@const Icon = nodeIcon(node)}
+            {@const application = applicationsByID.get(node.id)}
+            {@const instances = nodeInstances(node, application)}
+            {@const endpoint =
+              node.kind === 'application'
+                ? preferredInstanceEndpoint(instances)
+                : nodeEndpoint(node) || '—'}
             {@const faded =
               (selectedNode && !highlightedNodeIDs.has(node.id)) ||
               (selectedEdge &&
@@ -1425,7 +1490,7 @@
                 matchingApplicationIDs.has(node.id)}
               class:dragging={nodeDrag?.id === node.id}
               style={`left:${point.x}px;top:${point.y}px;`}
-              on:pointerenter={() => hoverNode(node)}
+              on:pointerover={(event) => hoverNode(event, node)}
               on:pointerleave={scheduleHoverClear}
               on:pointerdown={(event) => beginNodeDrag(event, node)}
             >
@@ -1454,27 +1519,41 @@
                             brandOnly
                           />{:else}<Icon size={15} />{/if}</span
                       ><strong>{node.name}</strong></span
-                    ><span class="topology-node-meta"
-                      >{#if scopeLabel(node)}<ScopeLevelBadge
-                          className="topology-scope-badge"
-                          type={scopeBadgeType(node)}
-                          label={scopeLabel(node)}
-                        />{/if}{#if node.kind === 'application' && applicationAlertCounts[node.id]}<span
-                          class="topology-alert-indicator"
-                          data-tooltip={`${applicationAlertCounts[node.id]} 条关联告警`}
-                          ><AlertTriangle size={12} />{applicationAlertCounts[
-                            node.id
-                          ]}</span
-                        >{/if}</span
-                    ></span
-                  ><span class="topology-node-divider" aria-hidden="true"
-                  ></span><span
-                    class="topology-node-row topology-node-secondary"
-                    ><small>{nodeSubtitle(node)}</small><small
-                      class="topology-node-object"
-                      >{nodeScopeObjectName(node)}</small
-                    ></span
-                  ></span
+                    ><ProjectNodeStatus
+                      iconOnly
+                      status={application?.status ??
+                        String(node.metadata?.status ?? '')}
+                      alertCount={node.kind === 'application'
+                        ? applicationAlertCounts[node.id]
+                        : resourceAlertCounts[node.id]}
+                    /></span
+                  ><span class="topology-node-row topology-node-secondary">
+                    <small class="topology-node-object"
+                      >{nodeScopeObjectName(node) || '—'}</small
+                    >
+                    {#if scopeLabel(node)}<ScopeLevelBadge
+                        className="topology-scope-badge"
+                        type={scopeBadgeType(node)}
+                        label={scopeLabel(node)}
+                      />{/if}
+                  </span><span class="topology-node-divider" aria-hidden="true"
+                  ></span>
+                  <span class="topology-node-row topology-node-endpoints">
+                    <small
+                      class="topology-node-endpoint"
+                      data-tooltip={endpoint === '—' || endpoint === '获取中…'
+                        ? undefined
+                        : endpoint}>{endpoint}</small
+                    >
+                    {#if node.kind === 'application'}<small
+                        class="topology-node-instances"
+                        ><span
+                          class="topology-instance-count"
+                          data-tooltip={instanceEndpointsTooltip(instances)}
+                          >{instances.length}</span
+                        > 个实例</small
+                      >{/if}
+                  </span></span
                 ></button
               >
               {#if mode === 'edit'}
@@ -1521,9 +1600,10 @@
                         ><PendingIcon size={15} /></span
                       ><strong>{pendingTitle}</strong></span
                     ></span
-                  ><span class="topology-node-divider" aria-hidden="true"
-                  ></span><span
-                    class="topology-node-row topology-node-secondary"
+                  ><span class="topology-node-row topology-node-secondary"
+                  ></span>
+                  <span class="topology-node-divider" aria-hidden="true"></span>
+                  <span class="topology-node-row topology-node-endpoints"
                   ></span></span
                 >
               </div>
@@ -1597,10 +1677,16 @@
               >
             </div>
           {/if}
-          {#if selectedNode}<aside
-              class="topology-detail-float"
+          {#if selectedNode && !endpointTooltipActive}
+            {@const app = applicationsByID.get(selectedNode.id)}
+            {@const meta = selectedNode.metadata}
+            {@const instances = nodeInstances(selectedNode, app)}
+            {@const code = app?.code ?? String(meta?.code ?? '')}
+            <aside
+              class="topology-detail-float topology-node-detail"
               class:hover-detail={hoverDetailActive}
-              style={detailFloatStyle(selectedNode)}
+              bind:offsetHeight={nodeDetailHeight}
+              style={detailFloatStyle(selectedNode, nodeDetailHeight)}
             >
               <header
                 role="group"
@@ -1617,37 +1703,93 @@
                   on:click={closeNodeDetail}><X size={14} /></button
                 >
               </header>
-              <strong class="topology-detail-name">{selectedNode.name}</strong
-              ><small>{nodeType(selectedNode)}</small
+              <div class="topology-detail-identity">
+                <strong
+                  class="topology-detail-name"
+                  data-tooltip={selectedNode.name}>{selectedNode.name}</strong
+                >
+                {#if selectedNode.kind === 'application' && code}<small
+                    data-tooltip={code}>{code}</small
+                  >{/if}
+              </div>
+              <small>{nodeType(selectedNode)}</small
               >{#if selectedNode.kind === 'annotation'}<dl>
                   <dt>项目</dt>
-                  <dd>{String(selectedNode.metadata?.project_name ?? '—')}</dd>
+                  <dd>{String(meta?.project_name || '—')}</dd>
                   <dt>应用</dt>
                   <dd>
-                    {String(selectedNode.metadata?.application_name ?? '—')}
+                    {String(meta?.application_name || '—')}
                   </dd>
                   <dt>端点</dt>
                   <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
-                  <dt>说明</dt>
-                  <dd>{String(selectedNode.metadata?.description ?? '—')}</dd>
+                  <dt>描述</dt>
+                  <dd>{String(meta?.description || '—')}</dd>
                 </dl>{:else if selectedNode.kind === 'application'}<dl>
-                  <dt>状态</dt>
-                  <dd>{String(selectedNode.metadata?.status ?? '未知')}</dd>
-                  <dt>实例数量</dt>
-                  <dd>{String(selectedNode.metadata?.instance_count ?? 0)}</dd>
-                  <dt>端点</dt>
-                  <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
-                  <dt>所属项目</dt>
+                  <dt>项目</dt>
                   <dd>{selectedNode.project_name || project.name}</dd>
+                  <dt>实例</dt>
+                  <dd>{instances.length}</dd>
+                  <dt>端点</dt>
+                  <dd>
+                    <ApplicationEndpoints {instances} />
+                  </dd>
+                  <dt>负责</dt>
+                  <dd>
+                    <small>技术</small>
+                    {ownerNames(
+                      app?.technical_owner_ids ?? meta?.technical_owner_ids,
+                      userNames
+                    )} <small aria-hidden="true">|</small> <small>运维</small>
+                    {ownerNames(
+                      app?.operations_owner_ids ?? meta?.operations_owner_ids,
+                      userNames
+                    )}
+                  </dd>
+                  <dt>标签</dt>
+                  <dd>
+                    <TagList
+                      tags={labelTags(
+                        (app?.labels ?? meta?.labels) as Application['labels']
+                      )}
+                      emptyText="—"
+                    />
+                  </dd>
+                  <dt>状态</dt>
+                  <dd>
+                    {projectNodeStatusLabel(
+                      app?.status ?? String(meta?.status ?? ''),
+                      applicationAlertCounts[selectedNode.id]
+                    )}
+                  </dd>
+                  <dt>描述</dt>
+                  <dd>
+                    {app?.description || String(meta?.description || '—')}
+                  </dd>
                 </dl>{:else}<dl>
-                  <dt>资源类型</dt>
-                  <dd>{selectedNode.resource_kind}</dd>
-                  <dt>连接方式</dt>
-                  <dd>{String(selectedNode.metadata?.subtype ?? 'Direct')}</dd>
+                  <dt>资源</dt>
+                  <dd>
+                    {selectedNode.resource_kind} · {String(
+                      meta?.subtype || 'Direct'
+                    )}
+                  </dd>
                   <dt>端点</dt>
                   <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
-                  <dt>范围</dt>
-                  <dd>{scopeLabel(selectedNode) || '项目'}</dd>
+                  <dt>归属</dt>
+                  <dd>{resourceOwnership(selectedNode)}</dd>
+                  <dt>标签</dt>
+                  <dd>
+                    <TagList
+                      tags={labelTags(meta?.labels as Application['labels'])}
+                      emptyText="—"
+                    />
+                  </dd>
+                  <dt>状态</dt>
+                  <dd>
+                    {projectNodeStatusLabel(
+                      String(meta?.status ?? ''),
+                      resourceAlertCounts[selectedNode.id]
+                    )}
+                  </dd>
                 </dl>{/if}{#if !hoverDetailActive && mode === 'edit' && ((selectedNode.kind === 'application' && selectedNode.project_id === project.id) || selectedNode.kind === 'annotation' || (selectedNode.kind === 'resource' && selectedNode.metadata?.topology_member))}<div
                   class="topology-detail-actions"
                   class:single-action={selectedNode.kind !== 'application'}
@@ -2038,8 +2180,8 @@
     z-index: 1;
     display: flex;
     align-items: center;
-    width: 180px;
-    height: 60px;
+    width: var(--topology-node-width);
+    height: 72px;
     overflow: hidden;
     border: 1px solid var(--topology-border);
     border-radius: 5px;
@@ -2145,7 +2287,7 @@
   }
   .topology-node-copy {
     display: grid;
-    grid-template-rows: minmax(0, 1fr) 1px minmax(0, 1fr);
+    grid-template-rows: 25px 20px 1px minmax(0, 1fr);
     align-self: stretch;
     min-width: 0;
     flex: 1;
@@ -2159,8 +2301,20 @@
     min-width: 0;
   }
   .topology-node-primary,
-  .topology-node-secondary {
+  .topology-node-secondary,
+  .topology-node-endpoints {
     min-height: 0;
+  }
+  .topology-node-secondary {
+    padding-left: 0;
+    padding-bottom: 4px;
+    transform: translateY(-1px);
+  }
+  .topology-node-endpoints {
+    padding-left: 0;
+  }
+  .topology-node-primary :global(.project-node-status) {
+    transform: translateY(-3px);
   }
   .topology-node-divider {
     background: linear-gradient(
@@ -2194,32 +2348,26 @@
     color: var(--theme-fg-muted);
     font-size: 9px;
   }
-  .topology-node-secondary > small:first-child {
-    flex: 0 1 auto;
-    max-width: 46%;
+  .topology-node-object,
+  .topology-node-endpoint {
+    min-width: 0;
   }
-  .topology-node-copy .topology-node-object {
+  .topology-node-object {
     flex: 1 1 0;
-    text-align: right;
   }
-  .topology-node-meta {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 3px;
-    max-width: 48%;
+  .topology-node-instances {
+    flex: none;
+  }
+  .topology-instance-count {
+    color: var(--theme-icon-fg);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: help;
   }
   :global(.topology-scope-badge) {
     min-height: 16px;
     padding: 1px 4px;
     font-size: 8px;
-  }
-  .topology-alert-indicator {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    color: var(--theme-warning);
-    font-size: 9px;
   }
   .topology-anchor {
     position: absolute;
@@ -2318,6 +2466,10 @@
   .topology-detail-float.hover-detail {
     pointer-events: none;
   }
+  .topology-node-detail {
+    overflow: auto;
+    align-content: start;
+  }
   .topology-detail-float header span {
     justify-content: flex-start;
     color: var(--theme-fg-muted);
@@ -2327,13 +2479,25 @@
     color: var(--theme-fg);
     font-size: 12px;
   }
-  .topology-detail-name {
+  .topology-detail-identity {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  .topology-detail-identity small {
+    max-width: 48%;
+  }
+  .topology-detail-name,
+  .topology-detail-identity small {
     overflow: hidden;
     font-size: 13px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .topology-detail-float > small,
+  .topology-detail-identity small,
+  .topology-detail-float dd small,
   .topology-link-config small {
     color: var(--theme-fg-muted);
     font-size: 10px;
@@ -2341,7 +2505,7 @@
   }
   .topology-detail-float dl {
     display: grid;
-    grid-template-columns: 70px minmax(0, 1fr);
+    grid-template-columns: 32px minmax(0, 1fr);
     gap: 6px 8px;
     margin: 2px 0;
     font-size: 10px;

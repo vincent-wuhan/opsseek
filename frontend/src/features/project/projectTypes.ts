@@ -1,4 +1,61 @@
-import type { Resource } from '../../lib/api';
+import type { ApplicationInstance, Resource } from '../../lib/api';
+
+export function projectNodeStatus(status: string, alertCount = 0) {
+  if (
+    status &&
+    !['active', 'healthy', 'up', 'normal', 'succeeded', 'warning'].includes(
+      status
+    )
+  )
+    return 'danger';
+  return alertCount > 0 || status === 'warning' ? 'warning' : 'success';
+}
+
+export function projectNodeStatusLabel(status: string, alertCount = 0) {
+  return { danger: '异常', warning: '告警', success: '正常' }[
+    projectNodeStatus(status, alertCount)
+  ];
+}
+
+type EndpointInstance = Pick<
+  ApplicationInstance,
+  'name' | 'endpoints' | 'endpoints_pending'
+>;
+
+export function preferredInstanceEndpoint(instances: EndpointInstance[]) {
+  const endpoints = instances.find(
+    (instance) => instance.endpoints?.length
+  )?.endpoints;
+  if (!endpoints)
+    return instances.some((instance) => instance.endpoints_pending)
+      ? '获取中…'
+      : '—';
+  return (
+    endpoints.find((endpoint) => {
+      try {
+        return !new URL(
+          endpoint.includes('://') ? endpoint : 'http://' + endpoint
+        ).hostname.includes(':');
+      } catch {
+        return false;
+      }
+    }) ?? endpoints[0]
+  );
+}
+
+export function instanceEndpointsTooltip(instances: EndpointInstance[]) {
+  return (
+    instances
+      .map(
+        (instance) =>
+          instance.name +
+          '\n  ' +
+          (instance.endpoints.join('\n  ') ||
+            (instance.endpoints_pending ? '正在获取端点' : '未发现端点'))
+      )
+      .join('\n') || '暂无实例'
+  );
+}
 
 export type ApplicationRuntimeKind =
   'virtual_machine' | 'containerized' | 'cloud_native';

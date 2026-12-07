@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>项目驾驶舱 · 节点端点布局方案</title>
+    <link rel="stylesheet" href="../src/app.css" />
+    <style>
+      body {
+        margin: 0;
+        font:
+          13px/1.5 Inter,
+          system-ui,
+          sans-serif;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--theme-border-focus);
+        outline-offset: 3px;
+      }
+      main {
+        max-width: 1440px;
+        margin: auto;
+        padding: 28px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      h2 {
+        font-size: 15px;
+      }
+      header,
+      .canvas-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      header p,
+      .guide,
+      .spec,
+      .hint {
+        color: var(--theme-fg-muted);
+      }
+      header p {
+        margin-top: 6px;
+      }
+      .control {
+        min-height: 32px;
+        padding: 5px 12px;
+        border: 1px solid var(--theme-border-strong);
+        border-radius: 5px;
+        background: var(--theme-bg-surface);
+        color: var(--theme-fg);
+      }
+      .control:hover {
+        color: var(--theme-icon-fg);
+        background: var(--theme-bg-hover);
+      }
+      nav {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+        margin: 22px 0 14px;
+      }
+      nav button {
+        padding: 12px;
+        border: 1px solid var(--theme-border);
+        border-radius: 6px;
+        text-align: left;
+        color: var(--theme-fg);
+        background: var(--theme-bg-surface);
+      }
+      nav button:hover {
+        border-color: var(--theme-border-focus);
+      }
+      nav button[aria-pressed='true'] {
+        border-color: var(--theme-border-focus);
+        background: var(--theme-bg-selected);
+      }
+      nav b,
+      nav small {
+        display: block;
+      }
+      nav small {
+        color: var(--theme-fg-muted);
+        margin-top: 4px;
+      }
+      .guide {
+        min-height: 66px;
+        padding: 12px 0 18px;
+      }
+      .guide strong {
+        color: var(--theme-fg);
+      }
+      .canvas {
+        border: 1px solid var(--theme-border);
+        border-radius: 7px;
+        overflow: hidden;
+        background: var(--theme-bg-surface);
+      }
+      .canvas-heading {
+        padding: 12px 18px;
+        border-bottom: 1px solid var(--theme-border);
+      }
+      .canvas-heading span {
+        color: var(--theme-fg-muted);
+        font-size: 12px;
+      }
+      .stage {
+        position: relative;
+        padding: 35px 26px;
+        overflow-x: auto;
+      }
+      .flow {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: max-content;
+        min-width: 100%;
+        gap: 0;
+      }
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 50px;
+      }
+      .branch {
+        width: 74px;
+        height: 172px;
+        flex: none;
+        position: relative;
+      }
+      .branch svg {
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+      .branch path {
+        fill: none;
+        stroke: var(--theme-border-strong);
+        stroke-width: 1.4;
+      }
+      .branch text {
+        font-size: 9px;
+        fill: var(--theme-fg-muted);
+      }
+      .node {
+        --tone: var(--theme-action);
+        --fill: var(--theme-topology-app-bg);
+        --stroke: var(--theme-topology-app-border);
+        display: flex;
+        flex: none;
+        width: 250px;
+        min-height: 82px;
+        border: 1px solid var(--stroke);
+        border-radius: 5px;
+        background: var(--fill);
+        color: var(--theme-fg);
+        position: relative;
+      }
+      .resource {
+        --tone: var(--theme-topology-resource);
+        --fill: var(--theme-topology-resource-bg);
+        --stroke: var(--theme-topology-resource-border);
+      }
+      .runtime {
+        --tone: var(--theme-runtime);
+        --fill: var(--theme-topology-runtime-bg);
+        --stroke: var(--theme-topology-runtime-border);
+      }
+      .entity {
+        --tone: var(--theme-warning);
+        --fill: var(--theme-topology-entity-bg);
+        --stroke: var(--theme-topology-entity-border);
+      }
+      .node::before,
+      .node::after {
+        content: '';
+        position: absolute;
+        width: 5px;
+        height: 5px;
+        top: calc(50% - 3px);
+        border: 1px solid var(--stroke);
+        border-radius: 50%;
+        background: var(--theme-bg-surface);
+      }
+      .node::before {
+        left: -4px;
+      }
+      .node::after {
+        right: -4px;
+      }
+      .rail {
+        width: 22px;
+        flex: none;
+        background: var(--tone);
+        color: var(--theme-bg-raised);
+        border-radius: 4px 0 0 4px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+      .copy {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 9px;
+      }
+      .title {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+      }
+      .icon {
+        color: var(--tone);
+        font-size: 15px;
+        flex: none;
+      }
+      .title strong {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 11px;
+      }
+      .badge {
+        flex: none;
+        color: var(--tone);
+        font-size: 9px;
+        border: 1px solid var(--stroke);
+        border-radius: 3px;
+        padding: 0 3px;
+      }
+      .scope {
+        display: block;
+        color: var(--theme-fg-muted);
+        font-size: 10px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .endpoints {
+        margin-top: 5px;
+        padding-top: 5px;
+        border-top: 1px solid var(--stroke);
+        font:
+          11px/1.5 ui-monospace,
+          SFMono-Regular,
+          Consolas,
+          monospace;
+      }
+      .address {
+        display: block;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .instance-group {
+        display: grid;
+        grid-template-columns: 48px minmax(0, 1fr);
+        gap: 6px;
+        align-items: baseline;
+      }
+      .instance-group > small {
+        color: var(--theme-fg-muted);
+        font: 9px/1.5 system-ui;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .endpoint-detail .instance-group {
+        display: grid;
+      }
+      .endpoint-detail .instance-group > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .endpoint-count {
+        color: var(--theme-fg-muted);
+        font:
+          10px/1.5 system-ui,
+          sans-serif;
+      }
+      .endpoint-detail {
+        display: none;
+        position: absolute;
+        left: 0;
+        top: calc(100% + 5px);
+        z-index: 3;
+        width: max(100%, 250px);
+        max-width: 350px;
+        max-height: 150px;
+        overflow: auto;
+        padding: 9px 11px;
+        border: 1px solid var(--theme-border);
+        border-radius: 5px;
+        background: var(--theme-bg-raised);
+        box-shadow: var(--theme-shadow-soft);
+        font:
+          11px/1.6 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+      }
+      .endpoint-detail span {
+        display: block;
+      }
+      .endpoint-detail small {
+        color: var(--theme-fg-muted);
+      }
+      .node:hover,
+      .node:focus-within {
+        z-index: 4;
+      }
+      .node:hover .endpoint-detail,
+      .node:focus-within .endpoint-detail {
+        display: block;
+      }
+      .endpoints button {
+        border: 0;
+        padding: 0;
+        color: var(--theme-fg-muted);
+        background: transparent;
+        text-decoration: underline;
+        font: 10px/1.5 system-ui;
+      }
+      .option-b .node {
+        width: 300px;
+        min-height: 82px;
+      }
+      .option-b .address {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .option-c .node {
+        width: 250px;
+        height: 94px;
+      }
+      .option-c .scope {
+        display: none;
+      }
+      .option-c .endpoints {
+        max-height: 54px;
+        overflow-y: auto;
+        scrollbar-width: thin;
+      }
+      .option-c .address {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .option-d .node {
+        width: 284px;
+        min-height: 78px;
+      }
+      .option-d .title {
+        margin-bottom: 5px;
+      }
+      .option-d .scope {
+        max-width: 80px;
+        margin-left: auto;
+      }
+      .option-d .endpoints {
+        border: 1px solid var(--stroke);
+        border-radius: 3px;
+        padding: 4px 6px;
+        margin-top: 0;
+      }
+      .option-d .address {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .hint {
+        padding: 0 18px 14px;
+        font-size: 12px;
+      }
+      .tests {
+        margin-top: 22px;
+      }
+      .samples {
+        display: flex;
+        align-items: start;
+        flex-wrap: wrap;
+        gap: 26px;
+        padding: 18px 0 60px;
+      }
+      .samples > div > p {
+        color: var(--theme-fg-muted);
+        margin-bottom: 8px;
+        font-size: 11px;
+      }
+      .spec {
+        border-top: 1px solid var(--theme-border);
+        padding-top: 14px;
+        font-size: 12px;
+      }
+      @media (max-width: 760px) {
+        main {
+          padding: 16px;
+        }
+        header {
+          align-items: start;
+        }
+        nav {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .guide {
+          min-height: 0;
+        }
+        .canvas-heading span {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>拓扑节点 · 端点展示</h1>
+          <p>
+            保留现有类型竖栏、类型配色、标题图标与连线锚点，只调整节点的信息分配。
+          </p>
+        </div>
+        <button type="button" class="control" id="theme">切换深色</button>
+      </header>
+      <nav aria-label="节点布局方案"></nav>
+      <section class="guide" aria-live="polite"></section>
+      <section class="canvas">
+        <div class="canvas-heading">
+          <h2>交易平台 / 生产项目</h2>
+          <span>应用、资源、运行时、实体 · 实际字号展示</span>
+        </div>
+        <div class="stage"><div class="flow" id="flow"></div></div>
+        <p class="hint">
+          窄屏保持节点原尺寸，可横向查看画布；悬停节点或用 Tab
+          聚焦端点可查看全部地址，长地址也可悬停查看全文。
+        </p>
+      </section>
+      <section class="tests">
+        <h2>边界样本</h2>
+        <div class="samples" id="samples"></div>
+      </section>
+      <p class="spec">
+        所有方案：地址可选择复制，缺失端点明确显示“未发现端点”；未纳管实体与跨项目应用保留范围标记。选用方案后需同步调整节点尺寸、布局间距及连线路径，不仅修改
+        CSS。
+      </p>
+    </main>
+    <script>
+      const designs = [
+        {
+          name: '01 · 三行紧凑卡',
+          subtitle: '250px · 固定信息层级',
+          description:
+            '<strong>标题 → 项目 → 实例端点。</strong> 应用默认展示一个实例组，更多实例显示数量并可聚焦查看；组内保留该实例的多个端点。保留高密度画布，长域名仍需省略。适合应用和资源较多的日常总览。',
+          className: 'option-a'
+        },
+        {
+          name: '02 · 全端点自适应卡',
+          subtitle: '300px · 地址完整换行',
+          description:
+            '<strong>项目归属独立一行，所有端点逐行展示。</strong> 长域名与 IPv6 自动换行，卡片随内容增高。信息最完整，但不同节点高度不一致，布局要为大节点预留空间。适合优先阅读地址、端点数量较少的画布。',
+          className: 'option-b'
+        },
+        {
+          name: '03 · 固定高度端点窗',
+          subtitle: '250 × 94px · 内部滚动',
+          description:
+            '<strong>标题下方只放端点列表，项目归属收进详情。</strong> 多地址内部纵向滚动，节点尺寸保持一致；需将节点内滚轮与画布缩放隔离。适合节点多且每个节点包含多个地址的场景。',
+          className: 'option-c'
+        },
+        {
+          name: '04 · 地址带双行卡',
+          subtitle: '284px · 主次分区',
+          description:
+            '<strong>标题与项目同排，端点使用整宽地址带。</strong> 应用最多直接显示两个实例组，每组保留多个端点，长地址换行；更多实例通过数量入口查看。兼顾可读性与密度，但项目名可能省略。适合多数应用一到两个实例的驾驶舱。',
+          className: 'option-d'
+        }
+      ];
+      const nodes = [
+        {
+          name: '订单服务',
+          type: '应用',
+          icon: '▣',
+          kind: '',
+          scope: '交易生产项目',
+          endpoints: ['10.24.8.12:8080', '10.24.8.13:8080'],
+          instances: [
+            {
+              name: '实例 01',
+              endpoints: ['10.24.8.12:8080', '10.24.8.12:9090']
+            },
+            { name: '实例 02', endpoints: ['10.24.8.13:8080'] }
+          ],
+          badge: ''
+        },
+        {
+          name: '订单数据库',
+          type: '资源',
+          icon: '▤',
+          kind: 'resource',
+          scope: '交易生产项目',
+          endpoints: ['postgresql-primary.internal:5432'],
+          badge: ''
+        },
+        {
+          name: '支付网关',
+          type: '实体',
+          icon: '◇',
+          kind: 'entity',
+          scope: '外部支付平台',
+          endpoints: ['https://payment-gateway.partner.example.com/api/v1'],
+          badge: '未纳管'
+        },
+        {
+          name: '生产容器运行时',
+          type: '运行时',
+          icon: '▦',
+          kind: 'runtime',
+          scope: '基础设施项目',
+          endpoints: ['10.24.2.10:2376'],
+          badge: '项目外'
+        }
+      ];
+      const samples = [
+        {
+          ...nodes[0],
+          name: 'IPv6 双栈应用',
+          instances: [
+            {
+              name: '双栈实例',
+              endpoints: ['[2001:db8:1234:5678::12]:8080', '10.24.8.12:8080']
+            }
+          ],
+          endpoints: ['[2001:db8:1234:5678::12]:8080', '10.24.8.12:8080']
+        },
+        {
+          ...nodes[1],
+          name: '多节点集群',
+          endpoints: Array.from(
+            { length: 6 },
+            (_, i) => '10.24.10.' + (i + 10) + ':9092'
+          )
+        },
+        { ...nodes[2], name: '未配置端点的实体', endpoints: [] }
+      ];
+      const escapeHTML = (value) =>
+        String(value).replace(
+          /[&<>"']/g,
+          (char) =>
+            ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;'
+            })[char]
+        );
+      let selected = 0;
+      function node(item) {
+        const groups =
+          item.instances ??
+          item.endpoints.map((value) => ({ name: '', endpoints: [value] }));
+        const limit = selected === 0 ? 1 : selected === 3 ? 2 : groups.length;
+        const values = groups.slice(0, limit);
+        const addresses = values.length
+          ? values
+              .map(
+                (group) =>
+                  (group.name
+                    ? '<div class="instance-group"><small>' +
+                      escapeHTML(group.name) +
+                      '</small><div>'
+                    : '') +
+                  group.endpoints
+                    .map(
+                      (value) =>
+                        '<span class="address" title="' +
+                        escapeHTML(value) +
+                        '">' +
+                        escapeHTML(value) +
+                        '</span>'
+                    )
+                    .join('') +
+                  (group.name ? '</div></div>' : '')
+              )
+              .join('')
+          : '<span class="endpoint-count">未发现端点</span>';
+        const extra = groups.length - values.length;
+        const count =
+          extra > 0
+            ? '<button type="button" aria-label="查看全部 ' +
+              groups.length +
+              (item.instances ? ' 个实例">另 ' : ' 个端点">另 ') +
+              extra +
+              (item.instances ? ' 个实例</button>' : ' 个端点</button>')
+            : '';
+        const scope =
+          '<span class="scope" title="' +
+          escapeHTML(item.scope) +
+          '">' +
+          escapeHTML(item.scope) +
+          '</span>';
+        return (
+          '<article class="node ' +
+          item.kind +
+          '" tabindex="0" aria-label="' +
+          escapeHTML(item.name) +
+          '，' +
+          item.endpoints.length +
+          ' 个端点"><span class="rail">' +
+          [...item.type].map((c) => '<span>' + c + '</span>').join('') +
+          '</span><div class="copy"><div class="title"><span class="icon" aria-hidden="true">' +
+          item.icon +
+          '</span><strong title="' +
+          escapeHTML(item.name) +
+          '">' +
+          escapeHTML(item.name) +
+          '</strong>' +
+          (item.badge ? '<span class="badge">' + item.badge + '</span>' : '') +
+          (selected === 3 ? scope : '') +
+          '</div>' +
+          (selected === 3 ? '' : scope) +
+          '<div class="endpoints">' +
+          addresses +
+          count +
+          '</div></div><div class="endpoint-detail"><small>' +
+          escapeHTML(item.scope) +
+          ' · 全部端点</small>' +
+          (groups
+            .map(
+              (group) =>
+                '<div class="instance-group"><small>' +
+                escapeHTML(group.name) +
+                '</small><span>' +
+                group.endpoints.map(escapeHTML).join('<br>') +
+                '</span></div>'
+            )
+            .join('') || '<span>未发现端点</span>') +
+          '</div></article>'
+        );
+      }
+      const branch =
+        '<div class="branch" aria-hidden="true"><svg viewBox="0 0 74 172"><path d="M0 86 H32 V24 H74 M32 86 V148 H74"/><text x="37" y="17">依赖</text><text x="37" y="163">依赖</text></svg></div>';
+      function render() {
+        document.querySelector('nav').innerHTML = designs
+          .map(
+            (d, i) =>
+              '<button type="button" data-option="' +
+              i +
+              '" aria-pressed="' +
+              (i === selected) +
+              '"><b>' +
+              d.name +
+              '</b><small>' +
+              d.subtitle +
+              '</small></button>'
+          )
+          .join('');
+        document.querySelector('.guide').innerHTML =
+          designs[selected].description;
+        document.querySelector('main').className = designs[selected].className;
+        document.querySelector('#flow').innerHTML =
+          node(nodes[3]) +
+          branch +
+          node(nodes[0]) +
+          branch +
+          '<div class="stack">' +
+          node(nodes[1]) +
+          node(nodes[2]) +
+          '</div>';
+        document.querySelector('#samples').innerHTML = samples
+          .map(
+            (item, i) =>
+              '<div><p>' +
+              ['长地址 / IPv6', '多个端点 / 超量展示', '端点为空'][i] +
+              '</p>' +
+              node(item) +
+              '</div>'
+          )
+          .join('');
+      }
+      document.querySelector('nav').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-option]');
+        if (button) {
+          selected = Number(button.dataset.option);
+          render();
+          document.querySelector('[data-option="' + selected + '"]').focus();
+        }
+      });
+      document.querySelector('#theme').addEventListener('click', () => {
+        const dark = document.documentElement.dataset.theme !== 'dark';
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        document.querySelector('#theme').textContent = dark
+          ? '切换浅色'
+          : '切换深色';
+      });
+      render();
+    </script>
+  </body>
+</html>

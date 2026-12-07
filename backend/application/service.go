@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +62,7 @@ type ListenerResolver interface {
 }
 
 type listenerAddressWriter interface {
-	SetListeningAddress(context.Context, string, time.Time, string) error
+	SetInstanceEndpoints(context.Context, string, time.Time, map[string][]string) error
 }
 
 type Service struct {
@@ -765,12 +764,10 @@ func (s *Service) scheduleListeningAddress(ctx context.Context, item Application
 		defer cancel()
 		bindings := make([]Instance, 0, len(item.Instances))
 		seenBindings := make(map[string]struct{}, len(item.Instances))
-		bindingEncodingFailed := false
 		for _, instance := range item.Instances {
 			selector, err := json.Marshal(instance.Selector)
 			if err != nil {
 				slog.Warn("encode application listener selector", "application_id", item.ID, "error", err)
-				bindingEncodingFailed = true
 				continue
 			}
 			key := instance.RuntimeKind + "\x00" + instance.TargetResourceID + "\x00" + string(selector)
@@ -781,6 +778,7 @@ func (s *Service) scheduleListeningAddress(ctx context.Context, item Application
 			bindings = append(bindings, instance)
 		}
 		type result struct {
+			key    string
 			values []string
 			err    error
 		}
@@ -799,22 +797,23 @@ func (s *Service) scheduleListeningAddress(ctx context.Context, item Application
 					return
 				}
 				values, err := s.listenerResolver.ResolveApplicationListeners(resolveCtx, instance.RuntimeKind, instance.TargetResourceID, instance.Selector)
-				results <- result{values: values, err: err}
+				selector, _ := json.Marshal(instance.Selector)
+				key := instance.RuntimeKind + "\x00" + instance.TargetResourceID + "\x00" + string(selector)
+				results <- result{key: key, values: values, err: err}
 			}(instance)
 		}
 		go func() {
 			wg.Wait()
 			close(results)
 		}()
-		seen := map[string]struct{}{}
-		addresses := make([]string, 0, len(item.Instances))
-		failed := bindingEncodingFailed
+		bindingAddresses := make(map[string][]string, len(bindings))
 		for result := range results {
 			if result.err != nil {
 				slog.Warn("resolve application listener address", "application_id", item.ID, "error", result.err)
-				failed = true
 				continue
 			}
+			values := make([]string, 0, len(result.values))
+			seen := map[string]struct{}{}
 			for _, value := range result.values {
 				value = strings.TrimSpace(value)
 				if value == "" {
@@ -824,17 +823,25 @@ func (s *Service) scheduleListeningAddress(ctx context.Context, item Application
 					continue
 				}
 				seen[value] = struct{}{}
-				addresses = append(addresses, value)
+				values = append(values, value)
 			}
+			sortInstanceEndpoints(values)
+			bindingAddresses[result.key] = values
 		}
-		address := item.ListeningAddress
-		if !failed {
-			sort.Strings(addresses)
-			address = strings.Join(addresses, "、")
+		instanceAddresses := make(map[string][]string, len(item.Instances))
+		for _, instance := range item.Instances {
+			selector, err := json.Marshal(instance.Selector)
+			if err != nil {
+				continue
+			}
+			key := instance.RuntimeKind + "\x00" + instance.TargetResourceID + "\x00" + string(selector)
+			if value, ok := bindingAddresses[key]; ok {
+				instanceAddresses[instance.ID] = value
+			}
 		}
 		writeCtx, writeCancel := context.WithTimeout(background, 5*time.Second)
 		defer writeCancel()
-		if err := writer.SetListeningAddress(writeCtx, item.ID, item.UpdatedAt, address); err != nil {
+		if err := writer.SetInstanceEndpoints(writeCtx, item.ID, item.UpdatedAt, instanceAddresses); err != nil {
 			slog.Warn("store application listener address", "application_id", item.ID, "error", err)
 		}
 	}()

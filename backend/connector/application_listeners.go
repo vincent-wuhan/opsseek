@@ -93,16 +93,33 @@ func (s *Service) kubernetesApplicationListeners(ctx context.Context, resourceID
 		return nil, err
 	}
 	podName := selectorValue(selector, "pod_name")
+	return kubernetesPodAddresses(pods.Pods, podName), nil
+}
+
+func kubernetesPodAddresses(pods []kt.PodTarget, podName string) []string {
 	result := make([]string, 0)
-	for _, pod := range pods.Pods {
+	for _, pod := range pods {
 		if podName != "" && pod.Name != podName {
 			continue
 		}
 		for _, port := range pod.Ports {
-			result = appendAddress(result, pod.IP, int(port.Port))
+			address, number := pod.IP, port.Port
+			if pod.HostNetwork {
+				address = pod.HostIP
+			}
+			if port.HostPort > 0 {
+				address, number = port.HostIP, port.HostPort
+				if ip := net.ParseIP(address); address == "" || (ip != nil && ip.IsUnspecified()) {
+					address = pod.HostIP
+				}
+			}
+			if ip := net.ParseIP(address); address == "" || (ip != nil && ip.IsUnspecified()) {
+				continue
+			}
+			result = appendAddress(result, address, int(number))
 		}
 	}
-	return uniqueAddresses(result), nil
+	return uniqueAddresses(result)
 }
 
 func (s *Service) runtimeResource(ctx context.Context, resourceID, kind string) (engine.ContextResource, error) {

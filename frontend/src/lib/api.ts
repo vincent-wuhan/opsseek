@@ -109,6 +109,8 @@ export interface ApplicationInstance {
   id: string;
   application_id: string;
   name: string;
+  endpoints: string[];
+  endpoints_pending: boolean;
   runtime_kind: string;
   target_resource_id: string;
   target_resource_name?: string;
@@ -149,8 +151,6 @@ export interface Application {
   external_uid?: string;
   labels: Record<string, string>;
   critical: boolean;
-  listening_address?: string;
-  listening_address_pending?: boolean;
   technical_owner_ids: string[];
   operations_owner_ids: string[];
   instances: ApplicationInstance[];
@@ -193,6 +193,7 @@ export interface ProjectTopology {
     project_id?: string;
     project_name?: string;
     resource_kind?: string;
+    instances?: Array<Pick<ApplicationInstance, 'id' | 'name' | 'endpoints' | 'endpoints_pending'>>;
     metadata?: Record<string, unknown>;
     position?: { x: number; y: number };
   }>;

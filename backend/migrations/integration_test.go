@@ -295,14 +295,18 @@ func TestPriorHistoryConsolidatesWithoutRebuildingTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil || count != 1 {
+	current, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil || count != len(current) {
 		t.Fatalf("history count=%d err=%v", count, err)
 	}
 	var value string
 	if err := pool.QueryRow(ctx, `SELECT value FROM prior_baseline_preservation_probe`).Scan(&value); err != nil || value != "keep" {
 		t.Fatalf("existing data lost: %v", err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='applications' AND column_name IN ('listening_address','listening_address_pending')`).Scan(&count); err != nil || count != 2 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='application_instances' AND column_name IN ('endpoints','endpoints_pending')`).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("listener columns=%d err=%v", count, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resource_schemas WHERE kind='MongoDB' AND description='MongoDB 文档数据库资源，支持 Direct 和 Agent 只读诊断工具。'`).Scan(&count); err != nil || count != 1 {

@@ -117,11 +117,13 @@ type FileOutput struct {
 // returned so callers can keep pod log/file reads bounded without guessing a
 // container name from user input.
 type PodTarget struct {
-	Namespace  string    `json:"namespace"`
-	Name       string    `json:"name"`
-	Containers []string  `json:"containers,omitempty"`
-	IP         string    `json:"ip,omitempty"`
-	Ports      []PodPort `json:"ports,omitempty"`
+	Namespace   string    `json:"namespace"`
+	Name        string    `json:"name"`
+	Containers  []string  `json:"containers,omitempty"`
+	IP          string    `json:"ip,omitempty"`
+	HostIP      string    `json:"host_ip,omitempty"`
+	HostNetwork bool      `json:"host_network,omitempty"`
+	Ports       []PodPort `json:"ports,omitempty"`
 }
 
 // PodPort is a container port declared by the workload for a selected pod.
@@ -129,6 +131,8 @@ type PodTarget struct {
 type PodPort struct {
 	Name     string `json:"name,omitempty"`
 	Port     int32  `json:"port"`
+	HostIP   string `json:"host_ip,omitempty"`
+	HostPort int32  `json:"host_port,omitempty"`
 	Protocol string `json:"protocol"`
 }
 
@@ -696,30 +700,7 @@ func WorkloadPods(ctx context.Context, input client.ConnectionInput, kind, names
 				continue
 			}
 			seen[pod.Name] = true
-			containers := make([]string, 0, len(pod.Spec.Containers))
-			ports := make([]PodPort, 0)
-			portSeen := map[string]struct{}{}
-			for _, container := range pod.Spec.Containers {
-				if strings.TrimSpace(container.Name) != "" {
-					containers = append(containers, container.Name)
-				}
-				for _, port := range container.Ports {
-					if port.ContainerPort <= 0 {
-						continue
-					}
-					protocol := string(port.Protocol)
-					if protocol == "" {
-						protocol = string(corev1.ProtocolTCP)
-					}
-					key := protocol + ":" + fmt.Sprint(port.ContainerPort)
-					if _, exists := portSeen[key]; exists {
-						continue
-					}
-					portSeen[key] = struct{}{}
-					ports = append(ports, PodPort{Name: port.Name, Port: port.ContainerPort, Protocol: protocol})
-				}
-			}
-			result.Pods = append(result.Pods, PodTarget{Namespace: pod.Namespace, Name: pod.Name, Containers: containers, IP: pod.Status.PodIP, Ports: ports})
+			result.Pods = append(result.Pods, podTarget(pod))
 		}
 		if result.Truncated {
 			break
@@ -730,6 +711,32 @@ func WorkloadPods(ctx context.Context, input client.ConnectionInput, kind, names
 	}
 	result.Count = len(result.Pods)
 	return result, nil
+}
+
+func podTarget(pod corev1.Pod) PodTarget {
+	result := PodTarget{Namespace: pod.Namespace, Name: pod.Name, IP: pod.Status.PodIP, HostIP: pod.Status.HostIP, HostNetwork: pod.Spec.HostNetwork, Containers: []string{}, Ports: []PodPort{}}
+	seen := map[string]struct{}{}
+	for _, container := range pod.Spec.Containers {
+		if strings.TrimSpace(container.Name) != "" {
+			result.Containers = append(result.Containers, container.Name)
+		}
+		for _, port := range container.Ports {
+			if port.ContainerPort <= 0 {
+				continue
+			}
+			protocol := string(port.Protocol)
+			if protocol == "" {
+				protocol = string(corev1.ProtocolTCP)
+			}
+			key := fmt.Sprintf("%s:%d:%s:%d", protocol, port.ContainerPort, port.HostIP, port.HostPort)
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			result.Ports = append(result.Ports, PodPort{Name: port.Name, Port: port.ContainerPort, HostIP: port.HostIP, HostPort: port.HostPort, Protocol: protocol})
+		}
+	}
+	return result
 }
 
 func modernJobSelector(selector string) string {

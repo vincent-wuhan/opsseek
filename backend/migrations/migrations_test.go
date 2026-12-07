@@ -10,8 +10,8 @@ func TestLoadOrdersEmbeddedMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load() error = %v", err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("load() returned %d migrations, want initial baseline only", len(items))
+	if len(items) != 2 {
+		t.Fatalf("load() returned %d migrations, want baseline and instance listener migration", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
 		t.Fatalf("loaded migrations = %#v, want initial baseline", items)

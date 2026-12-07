@@ -16,20 +16,18 @@ type Application struct {
 	// RuntimeKind is the application's declared runtime family. Each instance
 	// repeats the same value so its binding can be validated and diagnosed in
 	// isolation.
-	RuntimeKind             string            `json:"runtime_kind"`
-	Status                  string            `json:"status"`
-	ExternalUID             string            `json:"external_uid,omitempty"`
-	Labels                  map[string]string `json:"labels"`
-	Critical                bool              `json:"critical"`
-	ListeningAddress        string            `json:"listening_address,omitempty"`
-	ListeningAddressPending bool              `json:"listening_address_pending,omitempty"`
-	TechnicalOwnerIDs       []string          `json:"technical_owner_ids"`
-	OperationsOwnerIDs      []string          `json:"operations_owner_ids"`
-	Instances               []Instance        `json:"instances"`
-	Dependencies            []Dependency      `json:"dependencies"`
-	Relations               []Relation        `json:"relations"`
-	CreatedAt               time.Time         `json:"created_at"`
-	UpdatedAt               time.Time         `json:"updated_at"`
+	RuntimeKind        string            `json:"runtime_kind"`
+	Status             string            `json:"status"`
+	ExternalUID        string            `json:"external_uid,omitempty"`
+	Labels             map[string]string `json:"labels"`
+	Critical           bool              `json:"critical"`
+	TechnicalOwnerIDs  []string          `json:"technical_owner_ids"`
+	OperationsOwnerIDs []string          `json:"operations_owner_ids"`
+	Instances          []Instance        `json:"instances"`
+	Dependencies       []Dependency      `json:"dependencies"`
+	Relations          []Relation        `json:"relations"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
 }
 
 type Instance struct {
@@ -42,6 +40,8 @@ type Instance struct {
 	TargetResourceID   string         `json:"target_resource_id"`
 	TargetResourceName string         `json:"target_resource_name,omitempty"`
 	TargetResourceKind string         `json:"target_resource_kind,omitempty"`
+	Endpoints          []string       `json:"endpoints"`
+	EndpointsPending   bool           `json:"endpoints_pending"`
 	Selector           map[string]any `json:"selector"`
 	LogBinding         map[string]any `json:"log_binding"`
 	Status             string         `json:"status"`
@@ -107,15 +107,23 @@ type TopologyEdgeInput struct {
 }
 
 type TopologyNode struct {
-	ID           string            `json:"id"`
-	Kind         string            `json:"kind"`
-	Name         string            `json:"name"`
-	ScopeID      string            `json:"scope_id,omitempty"`
-	ProjectID    string            `json:"project_id,omitempty"`
-	ProjectName  string            `json:"project_name,omitempty"`
-	ResourceKind string            `json:"resource_kind,omitempty"`
-	Metadata     map[string]any    `json:"metadata,omitempty"`
-	Position     *TopologyPosition `json:"position,omitempty"`
+	Instances    []InstanceEndpoints `json:"instances,omitempty"`
+	ID           string              `json:"id"`
+	Kind         string              `json:"kind"`
+	Name         string              `json:"name"`
+	ScopeID      string              `json:"scope_id,omitempty"`
+	ProjectID    string              `json:"project_id,omitempty"`
+	ProjectName  string              `json:"project_name,omitempty"`
+	ResourceKind string              `json:"resource_kind,omitempty"`
+	Metadata     map[string]any      `json:"metadata,omitempty"`
+	Position     *TopologyPosition   `json:"position,omitempty"`
+}
+
+type InstanceEndpoints struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Endpoints        []string `json:"endpoints"`
+	EndpointsPending bool     `json:"endpoints_pending"`
 }
 
 type TopologyPosition struct {
@@ -209,6 +217,8 @@ type DiagnosticApplication struct {
 // selected application. IDs are retained for server-side correlation and are
 // stripped before the snapshot is sent to a model.
 type DiagnosticInstance struct {
+	Endpoints            []string       `json:"endpoints"`
+	EndpointsPending     bool           `json:"endpoints_pending"`
 	ID                   string         `json:"id"`
 	Type                 string         `json:"type"`
 	Name                 string         `json:"name"`

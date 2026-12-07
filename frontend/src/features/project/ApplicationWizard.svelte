@@ -13,6 +13,7 @@
     X
   } from 'lucide-svelte';
   import { onDestroy, onMount } from 'svelte';
+  import ApplicationEndpoints from './ApplicationEndpoints.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import Combobox, {
     type ComboboxOption
@@ -1947,16 +1948,10 @@
                       )}
                   /></FormField
                 >
-                <FormField label="监听地址" className="full-field"
-                  ><TextInput
-                    value={initialApplication?.listening_address_pending
-                      ? '正在获取…'
-                      : initialApplication?.listening_address ||
-                        '保存后自动获取'}
-                    readonly
-                    ariaLabel="监听地址"
-                  /></FormField
-                >
+                <FormField label="实例端点" className="full-field">
+                  {#if initialApplication}<ApplicationEndpoints instances={initialApplication.instances} />
+                  {:else}<span>保存后按实例自动获取</span>{/if}
+                </FormField>
                 <FormField label="应用描述" className="full-field"
                   ><TextArea
                     value={activeDraft.description}

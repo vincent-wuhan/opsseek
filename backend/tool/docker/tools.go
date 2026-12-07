@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"github.com/docker/docker/api/types/image"
 	dockerapi "github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/docker/go-connections/nat"
 	"opsseek/backend/engine"
 	"opsseek/backend/mcpserver/docker/client"
 )
@@ -330,7 +333,8 @@ func ContainerInspect(ctx context.Context, input ContainerInspectInput) (Contain
 }
 
 // ContainerListeners returns the addressable port mappings reported by Docker
-// for one container. Unpublished ports use the container network address.
+// for one container. Wildcard host bindings use the connected daemon's host;
+// host-network ports require declarations because no process commands are run.
 func ContainerListeners(ctx context.Context, input ContainerListenersInput) (ContainerListenersOutput, error) {
 	if strings.EqualFold(input.DaemonType, "containerd") {
 		return ContainerListenersOutput{}, fmt.Errorf("containerd 模式不提供 Docker 端口映射；请使用 Host 或 Kubernetes 资源发现监听地址")
@@ -345,16 +349,16 @@ func ContainerListeners(ctx context.Context, input ContainerListenersInput) (Con
 		if callErr != nil {
 			return callErr
 		}
-		output.Listeners = containerListeners(inspect)
+		output.Listeners = containerListeners(inspect, cli.DaemonHost())
 		return nil
 	})
 	output.ConnectionFallback = warning
 	return output, err
 }
 
-func containerListeners(inspect container.InspectResponse) []ContainerListener {
+func containerListeners(inspect container.InspectResponse, daemonHost string) []ContainerListener {
 	if inspect.NetworkSettings == nil {
-		return []ContainerListener{}
+		inspect.NetworkSettings = &container.NetworkSettings{}
 	}
 	addresses := make([]string, 0, len(inspect.NetworkSettings.Networks))
 	for _, network := range inspect.NetworkSettings.Networks {
@@ -363,20 +367,32 @@ func containerListeners(inspect container.InspectResponse) []ContainerListener {
 		}
 	}
 	sort.Strings(addresses)
+	hostNetwork := inspect.ContainerJSONBase != nil && inspect.HostConfig != nil && inspect.HostConfig.NetworkMode.IsHost()
+	ports := inspect.NetworkSettings.Ports
+	if hostNetwork && inspect.Config != nil {
+		ports = make(map[nat.Port][]nat.PortBinding, len(inspect.Config.ExposedPorts))
+		for port := range inspect.Config.ExposedPorts {
+			ports[port] = nil
+		}
+		for port, bindings := range inspect.NetworkSettings.Ports {
+			ports[port] = bindings
+		}
+	}
 	seen := map[string]struct{}{}
-	listeners := make([]ContainerListener, 0, len(inspect.NetworkSettings.Ports))
-	for rawPort, bindings := range inspect.NetworkSettings.Ports {
+	listeners := make([]ContainerListener, 0, len(ports))
+	for rawPort, bindings := range ports {
 		value, protocol, found := strings.Cut(string(rawPort), "/")
 		port, parseErr := strconv.Atoi(value)
 		if !found || parseErr != nil || port <= 0 || port > 65535 {
 			continue
 		}
 		if len(bindings) == 0 {
+			if hostNetwork {
+				listeners = appendContainerListener(listeners, seen, dockerListenerHost("", daemonHost), port, protocol)
+				continue
+			}
 			for _, address := range addresses {
 				listeners = appendContainerListener(listeners, seen, address, port, protocol)
-			}
-			if len(addresses) == 0 {
-				listeners = appendContainerListener(listeners, seen, "", port, protocol)
 			}
 			continue
 		}
@@ -385,7 +401,7 @@ func containerListeners(inspect container.InspectResponse) []ContainerListener {
 			if err != nil || publishedPort <= 0 || publishedPort > 65535 {
 				continue
 			}
-			listeners = appendContainerListener(listeners, seen, binding.HostIP, publishedPort, protocol)
+			listeners = appendContainerListener(listeners, seen, dockerListenerHost(binding.HostIP, daemonHost), publishedPort, protocol)
 		}
 	}
 	sort.Slice(listeners, func(i, j int) bool {
@@ -400,7 +416,29 @@ func containerListeners(inspect container.InspectResponse) []ContainerListener {
 	return listeners
 }
 
+func dockerListenerHost(address, daemonHost string) string {
+	address = strings.TrimSpace(address)
+	ip := net.ParseIP(address)
+	if address != "" && (ip == nil || !ip.IsUnspecified()) {
+		return address
+	}
+	endpoint, err := url.Parse(daemonHost)
+	if err == nil && endpoint.Scheme == "unix" {
+		return "0.0.0.0"
+	}
+	if err == nil && endpoint.Hostname() != "" {
+		host := endpoint.Hostname()
+		if ip := net.ParseIP(host); ip == nil || !ip.IsUnspecified() {
+			return host
+		}
+	}
+	return ""
+}
+
 func appendContainerListener(listeners []ContainerListener, seen map[string]struct{}, address string, port int, protocol string) []ContainerListener {
+	if strings.TrimSpace(address) == "" {
+		return listeners
+	}
 	key := address + "\x00" + strconv.Itoa(port) + "\x00" + protocol
 	if _, exists := seen[key]; exists {
 		return listeners
