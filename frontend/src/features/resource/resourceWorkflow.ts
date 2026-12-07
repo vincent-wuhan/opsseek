@@ -1,5 +1,12 @@
 import type { ResourceSchema } from '../../lib/api';
 
+export function parseRocketMQNameServers(input: string): string[] {
+  return input
+    .split(input.includes(',') ? ',' : /\s+/)
+    .map((address) => address.trim())
+    .filter(Boolean);
+}
+
 export function resourceAddStepTitle(step: number, kind: string, subtype = '') {
   if (step === 1) return '基础配置';
   if (kind === 'MCP')

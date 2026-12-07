@@ -129,6 +129,7 @@
     kubernetesCredentialForSave,
     kubernetesConfigurationValid,
     kubernetesKubeconfigText,
+    parseRocketMQNameServers,
     resourceAddStepTitle,
     resourceAddStepDescription
   } from './resourceWorkflow';
@@ -2944,10 +2945,7 @@
   function rocketMQDraft() {
     return {
       accessMode: rocketMQAccessMode,
-      namesrvAddrs: rocketMQNameServers
-        .split(/[\n,]+/)
-        .map((value) => value.trim())
-        .filter(Boolean),
+      namesrvAddrs: parseRocketMQNameServers(rocketMQNameServers),
       brokerAddr: rocketMQBrokerAddress.trim(),
       namespace: rocketMQNamespace.trim(),
       accessKey: rocketMQAccessKey.trim(),
@@ -2959,10 +2957,7 @@
   function rocketMQConfigurationComplete() {
     if (rocketMQAccessMode === 'agent' && !rocketMQMCPResourceId) return false;
     if (rocketMQAccessMode === 'agent' && !rocketMQNameServers.trim()) return true;
-    return rocketMQNameServers
-      .split(/[\n,]+/)
-      .map((value) => value.trim())
-      .filter(Boolean).length > 0;
+    return parseRocketMQNameServers(rocketMQNameServers).length > 0;
   }
   function resetRocketMQDraftTest() {
     rocketMQDraftTest = null;
@@ -3345,7 +3340,7 @@
       .map(([key, value]) => `${key}=${value}`)
       .join(', ');
     rocketMQAccessMode = String(resource.subtype ?? '').toLowerCase() === 'agent' ? 'agent' : 'direct';
-    rocketMQNameServers = Array.isArray(resource.config?.namesrv_addrs) ? resource.config.namesrv_addrs.join('\n') : '';
+    rocketMQNameServers = Array.isArray(resource.config?.namesrv_addrs) ? resource.config.namesrv_addrs.join(', ') : '';
     rocketMQBrokerAddress = String(resource.config?.broker_addr ?? '');
     rocketMQNamespace = String(resource.config?.namespace ?? '');
     rocketMQTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
@@ -6480,7 +6475,7 @@
             <RocketMQReviewStep
               {resourceName}
               accessMode={rocketMQAccessMode}
-              nameServers={rocketMQNameServers}
+              nameServers={parseRocketMQNameServers(rocketMQNameServers).join(', ')}
               mcpServerName={resources.find(
                 (r) => r.id === rocketMQMCPResourceId
               )?.name ?? ''}

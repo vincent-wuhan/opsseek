@@ -16,11 +16,21 @@ import {
   mcpConfigForSave,
   mcpConfigurationValid,
   parseMCPHeaders,
+  parseRocketMQNameServers,
   resourceAddStepDescription,
   resourceAddStepTitle
 } from './resourceWorkflow';
 
 describe('resource workflow helpers', () => {
+  it.each([
+    ['ns1:9876,ns2:9876', ['ns1:9876', 'ns2:9876']],
+    ['  ns1:9876   ns2:9876  ', ['ns1:9876', 'ns2:9876']],
+    [' ns1:9876 ,  [::1]:9876, ', ['ns1:9876', '[::1]:9876']],
+    ['ns1:9876 ns2:9876, ns3:9876', ['ns1:9876 ns2:9876', 'ns3:9876']],
+    [' , , ', []]
+  ])('parses RocketMQ NameServer input %s', (input, expected) => {
+    expect(parseRocketMQNameServers(input)).toEqual(expected);
+  });
   it('allows keeping existing database credentials or replacing them as a pair', () => {
     expect(databaseCredentialComplete('', '', true, true)).toBe(true);
     expect(databaseCredentialComplete('user', 'secret', true, true)).toBe(true);
@@ -268,7 +278,8 @@ describe('resource workflow helpers', () => {
   });
 
   it('allows an edited Host to retain its encrypted SSH credential', async () => {
-    const { hostConnectionConfigurationValid } = await import('./resourceWorkflow');
+    const { hostConnectionConfigurationValid } =
+      await import('./resourceWorkflow');
     expect(
       hostConnectionConfigurationValid({
         accessMode: 'direct',

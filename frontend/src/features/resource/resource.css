@@ -2070,6 +2070,9 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
+.rocketmq-nameserver-field {
+  grid-column: span 3;
+}
 .docker-daemon-fields {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -2529,6 +2532,7 @@
     grid-template-columns: 1fr;
   }
   .docker-host-field,
+  .rocketmq-nameserver-field,
   .docker-timeout-field,
   .docker-daemon-type-field,
   .docker-daemon-address-field,
