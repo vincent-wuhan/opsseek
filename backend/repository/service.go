@@ -400,7 +400,7 @@ func (s *Service) uploadPostgres(ctx context.Context, id string, r io.Reader, it
 		return UploadResult{}, err
 	}
 	var existing []byte
-	if err := s.storage.Postgres.QueryRow(ctx, `SELECT bundle FROM repository_bundles WHERE resource_id=$1::uuid`, id).Scan(&existing); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := s.storage.Postgres.QueryRow(ctx, `SELECT bundle FROM repository_bundles WHERE resource_id=$1::text`, id).Scan(&existing); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return UploadResult{}, err
 	}
 	if len(existing) > 0 {
@@ -445,7 +445,7 @@ func (s *Service) uploadPostgres(ctx context.Context, id string, r io.Reader, it
 	if err != nil {
 		return UploadResult{}, err
 	}
-	if _, err := s.storage.Postgres.Exec(ctx, `INSERT INTO repository_bundles(resource_id,bundle) VALUES($1::uuid,$2) ON CONFLICT(resource_id) DO UPDATE SET bundle=EXCLUDED.bundle,updated_at=now()`, id, bundle); err != nil {
+	if _, err := s.storage.Postgres.Exec(ctx, `INSERT INTO repository_bundles(resource_id,bundle) VALUES($1::text,$2) ON CONFLICT(resource_id) DO UPDATE SET bundle=EXCLUDED.bundle,updated_at=now()`, id, bundle); err != nil {
 		return UploadResult{}, err
 	}
 	if err := s.updateStorageConfig(ctx, id, item, "postgres", id, branch, commitID); err != nil {

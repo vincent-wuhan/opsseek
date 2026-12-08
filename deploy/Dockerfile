@@ -2,11 +2,11 @@
 FROM alpine:3.22 AS runtime-base
 ARG ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|g" /etc/apk/repositories
-RUN apk add --no-cache ca-certificates \
+RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -g 65532 nonroot \
     && adduser -D -u 65532 -G nonroot nonroot
 USER 65532:65532
-ENV HOME=/home/nonroot
+ENV HOME=/home/nonroot TZ=Asia/Shanghai
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown

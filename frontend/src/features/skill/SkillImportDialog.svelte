@@ -651,7 +651,7 @@
         JSON.stringify([
           {
             root: '.',
-            display: createDisplayName || '',
+            name: createDisplayName || '',
             description: createDescription,
             compatibility: createCompatibility,
             version: createSkillVersion,
@@ -856,7 +856,7 @@
           selected.map((root) => ({
             root,
             skill_id: targets[root] || undefined,
-            display: displayNames[root] || '',
+            name: displayNames[root] || '',
             description: descriptions[root] || '',
             license: licenses[root] || '',
             compatibility: compatibilities[root] || '',

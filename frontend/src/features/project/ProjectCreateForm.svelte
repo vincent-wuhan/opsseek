@@ -20,7 +20,7 @@
   export let onSave: (input: {
     teamId: string;
     name: string;
-    code: string;
+    id: string;
     icon: string;
     description: string;
     labels: Record<string, string>;
@@ -33,7 +33,7 @@
 
   let teamId = initialProject?.team_id || defaultTeamId || teams[0]?.id || '';
   let name = initialProject?.name || '';
-  let code = initialProject?.code || generateProjectCode();
+  let id = initialProject?.id || generateProjectCode();
   let icon = initialProject?.icon || 'lucide:FolderKanban';
   let description = initialProject?.description || '';
   let labels = formatLabels(initialProject?.labels);
@@ -57,8 +57,8 @@
     .filter((user) => user.status === 'active')
     .map((user) => ({
       value: user.id,
-      label: user.display_name || user.username,
-      description: user.display_name ? user.username : user.email || user.phone
+      label: user.name,
+      description: user.id
     }));
 
   function generateProjectCode() {
@@ -81,8 +81,8 @@
       importanceLevelError = '请选择项目等级。';
       return;
     }
-    if (!teamId || !name.trim() || !code.trim()) {
-      error = '请选择所属团队并填写项目名称和项目编号。';
+    if (!teamId || !name.trim() || !id.trim()) {
+      error = '请选择所属团队并填写项目名称和项目 ID。';
       return;
     }
     saving = true;
@@ -90,7 +90,7 @@
       await onSave({
         teamId,
         name: name.trim(),
-        code: code.trim(),
+        id: id.trim(),
         icon,
         description: description.trim(),
         labels: parseLabels(labels),
@@ -171,8 +171,8 @@
               on:change={() => (importanceLevelError = '')}
             />
           </FormField>
-          <FormField label="项目编号" required className="project-code-field">
-            <TextInput bind:value={code} required placeholder="ABC1234" />
+          <FormField label="项目 ID" required className="project-code-field">
+            <TextInput bind:value={id} required placeholder="ABC1234" />
           </FormField>
         </div>
         <FormField label="项目名称" required className="project-name-field">
@@ -247,7 +247,7 @@
                 <div>
                   <strong>{application.name}</strong><small
                     >{runtimeLabel(application.runtimeKind)} · {application
-                      .instances.length} 个实例 · {application.code}</small
+                      .instances.length} 个实例 · {application.id}</small
                   >
                 </div>
                 <button

@@ -37,13 +37,13 @@ func recordCapabilityUse(ctx context.Context, tx pgx.Tx, event Event) error {
 	// version while sending different content to the model.
 	var actual string
 	expected := fmt.Sprint(event.Payload["revision"])
-	query := `SELECT revision::text FROM expert_versions WHERE id=$1::uuid`
+	query := `SELECT revision::text FROM expert_versions WHERE id=$1::text`
 	if kind == "skill" {
 		expected = fmt.Sprint(event.Payload["content_sha256"])
-		query = `SELECT content_sha256 FROM skill_versions WHERE id=$1::uuid`
+		query = `SELECT content_sha256 FROM skill_versions WHERE id=$1::text`
 	}
 	if kind == "expert_group" {
-		query = `SELECT revision::text FROM expert_group_versions WHERE id=$1::uuid`
+		query = `SELECT revision::text FROM expert_group_versions WHERE id=$1::text`
 	}
 	if err := tx.QueryRow(ctx, query, versionID).Scan(&actual); err != nil {
 		return err
@@ -51,6 +51,6 @@ func recordCapabilityUse(ctx context.Context, tx pgx.Tx, event Event) error {
 	if actual != expected {
 		return fmt.Errorf("能力版本在加载期间发生变化，请重新执行")
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) VALUES($1,$2::uuid,$3::uuid,$4) ON CONFLICT DO NOTHING`, kind, id, versionID, event.ExecutionID)
+	_, err := tx.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) VALUES($1,$2::text,$3::text,$4) ON CONFLICT DO NOTHING`, kind, id, versionID, event.ExecutionID)
 	return err
 }

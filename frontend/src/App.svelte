@@ -1153,11 +1153,11 @@
                 alt=""
                 class="avatar avatar-image"
               />{:else}<span class="avatar"
-                >{(currentUser?.display_name || currentUser?.username || 'U')
+                >{(currentUser?.name || currentUser?.id || 'U')
                   .slice(0, 1)
                   .toUpperCase()}</span
               >{/if}<span class="user-menu-name"
-              >{currentUser?.display_name || currentUser?.username}</span
+              >{currentUser?.name || currentUser?.id}</span
             >
           </button>
           {#if userMenuOpen}<div class="user-menu" role="menu">
@@ -1355,7 +1355,7 @@
                 projectWorkspace.applications.find(
                   (application) =>
                     application.name === applicationRef ||
-                    application.code === applicationRef
+                    application.id === applicationRef
                 );
               if (target) projectApplicationFocusId = target.id;
             } catch (error) {

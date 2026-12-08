@@ -142,7 +142,7 @@ type createExpertVersionRequest struct {
 }
 type createExpertRequest struct {
 	ScopeID     string         `json:"scope_id"`
-	Identifier  string         `json:"identifier"`
+	ID          string         `json:"id"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Tags        []string       `json:"tags"`
@@ -155,7 +155,7 @@ type updateExpertRequest struct {
 }
 type createExpertGroupRequest struct {
 	ScopeID     string         `json:"scope_id"`
-	Identifier  string         `json:"identifier"`
+	ID          string         `json:"id"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Tags        []string       `json:"tags"`
@@ -297,7 +297,7 @@ func (h aiHandler) createExpert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := h.experts.CreateExpert(r.Context(), expert.ExpertInput{
-		ScopeID: body.ScopeID, Identifier: body.Identifier, Name: body.Name,
+		ScopeID: body.ScopeID, ID: body.ID, Name: body.Name,
 		Description: body.Description, Tags: body.Tags, Config: body.Config, Status: body.Status,
 	})
 	if err != nil {
@@ -339,7 +339,7 @@ func (h aiHandler) createExpertGroup(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.experts.CreateExpertGroup(r.Context(), expert.ExpertGroupInput{ScopeID: body.ScopeID, Identifier: body.Identifier, Name: body.Name, Description: body.Description, Tags: body.Tags, Config: body.Config, Status: body.Status})
+	item, err := h.experts.CreateExpertGroup(r.Context(), expert.ExpertGroupInput{ScopeID: body.ScopeID, ID: body.ID, Name: body.Name, Description: body.Description, Tags: body.Tags, Config: body.Config, Status: body.Status})
 	if err != nil {
 		writeAIError(w, r, err)
 		return

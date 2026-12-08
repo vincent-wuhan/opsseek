@@ -2,10 +2,9 @@ import { appURL } from './health';
 
 export interface User {
   id: string;
-  username: string;
   email: string;
   phone: string;
-  display_name: string;
+  name: string;
   status: string;
   must_change_password: boolean;
   created_at: string;
@@ -49,7 +48,6 @@ export interface Platform {
   id: string;
   scope: Scope;
   name: string;
-  code: string;
   status: string;
   created_at: string;
   updated_at: string;
@@ -75,7 +73,6 @@ export interface Project {
   team_id: string;
   scope: Scope;
   name: string;
-  code: string;
   description: string;
   icon: string;
   labels: Record<string, string>;
@@ -135,7 +132,6 @@ export interface ApplicationRelation {
   application_id: string;
   target_application_id: string;
   target_application_name?: string;
-  target_application_code?: string;
   relation_kind: 'depends_on';
   status: string;
 }
@@ -143,7 +139,6 @@ export interface Application {
   id: string;
   project_id: string;
   name: string;
-  code: string;
   description: string;
   icon: string;
   runtime_kind: string;
@@ -193,7 +188,12 @@ export interface ProjectTopology {
     project_id?: string;
     project_name?: string;
     resource_kind?: string;
-    instances?: Array<Pick<ApplicationInstance, 'id' | 'name' | 'endpoints' | 'endpoints_pending'>>;
+    instances?: Array<
+      Pick<
+        ApplicationInstance,
+        'id' | 'name' | 'endpoints' | 'endpoints_pending'
+      >
+    >;
     metadata?: Record<string, unknown>;
     position?: { x: number; y: number };
   }>;
@@ -383,7 +383,6 @@ export interface SkillCatalogItem {
   id: string;
   scope_id: string;
   name: string;
-  display?: string;
   description: string;
   objects?: string;
   version?: string;
@@ -429,7 +428,6 @@ export interface ExpertCatalogItem {
   id: string;
   scope_id: string;
   source: 'built-in' | 'user';
-  identifier: string;
   name: string;
   description: string;
   tags: string[];
@@ -441,7 +439,6 @@ export interface ExpertGroupCatalogItem {
   id: string;
   scope_id: string;
   source: 'built-in' | 'user';
-  identifier: string;
   name: string;
   description: string;
   tags: string[];
@@ -487,7 +484,7 @@ export interface ExtractedSkillPackage {
 export interface SkillImportSelection {
   root: string;
   skill_id?: string;
-  display?: string;
+  name?: string;
   description?: string;
   objects?: string[];
   tags?: string[];
@@ -546,7 +543,6 @@ export interface InspectionTask {
   name: string;
   description?: string;
   cron: string;
-  timezone: string;
   status: string;
   target_scope_ids: string[];
   target_resource_ids: string[];
@@ -613,7 +609,6 @@ export interface InspectionNotificationRule {
   condition_match: 'all' | 'any';
   active_start?: string;
   active_end?: string;
-  timezone?: string;
   priority: number;
   subject_template: string;
   body_template: string;
@@ -1231,11 +1226,8 @@ export const api = {
     request<void>('api/v1/auth/bootstrap', json({ password }), false),
   me: () => request<User>('api/v1/auth/me'),
   sessionContext: () => request<SessionContext>('api/v1/auth/me/context'),
-  updateProfile: (body: {
-    display_name: string;
-    email: string;
-    phone: string;
-  }) => request<User>('api/v1/auth/me', patch(body)),
+  updateProfile: (body: { name: string; email: string; phone: string }) =>
+    request<User>('api/v1/auth/me', patch(body)),
   changePassword: (body: { current_password?: string; new_password: string }) =>
     request<User>('api/v1/auth/me/password', json(body)),
   preferences: () => request<UserPreferences>('api/v1/auth/me/preferences'),
@@ -1286,7 +1278,7 @@ export const api = {
     teamId: string,
     body: {
       name: string;
-      code: string;
+      id: string;
       description: string;
       icon: string;
       labels: Record<string, string>;
@@ -1796,7 +1788,7 @@ export const api = {
     ),
   createExpert: (body: {
     scope_id: string;
-    identifier: string;
+    id: string;
     name: string;
     description?: string;
     tags?: string[];
@@ -1837,7 +1829,7 @@ export const api = {
     ),
   createExpertGroup: (body: {
     scope_id: string;
-    identifier: string;
+    id: string;
     name: string;
     description?: string;
     tags?: string[];
@@ -2258,10 +2250,10 @@ export const api = {
     ),
   users: () => request<User[]>('api/v1/users/'),
   createUser: (body: {
-    username: string;
+    id: string;
     email: string;
     phone: string;
-    display_name: string;
+    name: string;
     password: string;
     password_mode: 'manual' | 'generated';
     grants: Array<{
@@ -2284,7 +2276,7 @@ export const api = {
     id: string,
     body: {
       status?: string;
-      display_name?: string;
+      name?: string;
       email?: string;
       phone?: string;
     }

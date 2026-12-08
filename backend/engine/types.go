@@ -127,7 +127,7 @@ type BuiltinSkillSelector interface {
 type BuiltinSkillSummary struct {
 	SkillID           string `json:"skill_id,omitempty"`
 	Source            string `json:"source,omitempty"`
-	Identifier        string `json:"identifier"`
+	ID                string `json:"id"`
 	VersionID         string `json:"version_id"`
 	Description       string `json:"description"`
 	ApplicableObjects string `json:"applicable_objects"`
@@ -143,11 +143,11 @@ type BuiltinSkillCatalog interface {
 // AutomaticSkill is a server-owned diagnostic routing decision. It is never
 // accepted from the public request payload.
 type AutomaticSkill struct {
-	SkillID    string
-	Identifier string
-	Reason     string
-	VersionID  string
-	Preload    bool
+	SkillID   string
+	ID        string
+	Reason    string
+	VersionID string
+	Preload   bool
 }
 
 // Expert is a versioned expert prompt contract. It
@@ -316,11 +316,11 @@ func (r *Request) Normalize() error {
 	r.SkillID = strings.TrimSpace(r.SkillID)
 	r.SkillVersionID = strings.TrimSpace(r.SkillVersionID)
 	for index := range r.AutomaticSkills {
-		r.AutomaticSkills[index].Identifier = strings.TrimSpace(r.AutomaticSkills[index].Identifier)
+		r.AutomaticSkills[index].ID = strings.TrimSpace(r.AutomaticSkills[index].ID)
 		r.AutomaticSkills[index].Reason = strings.TrimSpace(r.AutomaticSkills[index].Reason)
 		r.AutomaticSkills[index].VersionID = strings.TrimSpace(r.AutomaticSkills[index].VersionID)
-		if r.AutomaticSkills[index].Identifier == "" {
-			return &ValidationError{Message: "automatic skill identifier is required"}
+		if r.AutomaticSkills[index].ID == "" {
+			return &ValidationError{Message: "automatic skill id is required"}
 		}
 	}
 	r.ExpertID = strings.TrimSpace(r.ExpertID)

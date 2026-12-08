@@ -40,7 +40,7 @@ func TestApplyImportSelectionUpdatesSkillMetadata(t *testing.T) {
 	allowedTools := "repository_search repository_file"
 	version := "2.1.0"
 	updated, err := applyImportSelection(pkg, ImportSelection{
-		DisplayName:       &displayName,
+		Name:              &displayName,
 		Description:       &description,
 		License:           &license,
 		Compatibility:     &compatibility,
@@ -237,10 +237,10 @@ func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
 }
 
 func TestUpdateVersionReplacesTheExistingDraft(t *testing.T) {
-	store := &draftStore{}
-	catalog := planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Name: "demo-skill", Source: "user", Status: "active"}}
+	store := &draftStore{version: Version{ID: "draft", SkillID: "demo-skill", Status: "draft"}}
+	catalog := planCatalog{item: Skill{ID: "demo-skill", ScopeID: "scope", Name: "示例技能", Source: "user", Status: "active"}}
 	service := NewService(store, catalog, nil)
-	updated, err := service.UpdateVersion(context.Background(), "actor", CreateVersionInput{SkillID: "skill", VersionID: "draft", ReleaseNote: "补充边界", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
+	updated, err := service.UpdateVersion(context.Background(), "actor", CreateVersionInput{SkillID: "demo-skill", VersionID: "draft", ReleaseNote: "补充边界", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
 	if err != nil || !store.called || updated.ID != "draft" || store.input.ReleaseNote != "补充边界" || len(store.input.Files) != 1 {
 		t.Fatalf("UpdateVersion() = %#v, %v; store=%#v", updated, err, store)
 	}

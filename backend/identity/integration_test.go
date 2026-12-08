@@ -23,11 +23,11 @@ func TestIdentityLifecycle(t *testing.T) {
 	service := NewService(NewStore(pool), 15*time.Minute, 7*24*time.Hour)
 	admin := bootstrapTestAdmin(t, service, "admin@example.com")
 
-	if _, err := service.BootstrapAdmin(context.Background(), BootstrapInput{Username: "other", Email: "other@example.com", Password: integrationPassword}); !errors.Is(err, ErrBootstrapComplete) {
+	if _, err := service.BootstrapAdmin(context.Background(), BootstrapInput{ID: "other", Email: "other@example.com", Password: integrationPassword}); !errors.Is(err, ErrBootstrapComplete) {
 		t.Fatalf("second BootstrapAdmin() error = %v, want ErrBootstrapComplete", err)
 	}
 	var passwordHash string
-	if err := pool.QueryRow(context.Background(), "SELECT password_hash FROM users WHERE id = $1::uuid", admin.ID).Scan(&passwordHash); err != nil {
+	if err := pool.QueryRow(context.Background(), "SELECT password_hash FROM users WHERE id = $1::text", admin.ID).Scan(&passwordHash); err != nil {
 		t.Fatalf("read password hash: %v", err)
 	}
 	if !strings.HasPrefix(passwordHash, "$argon2id$") || strings.Contains(passwordHash, integrationPassword) {
@@ -37,7 +37,7 @@ func TestIdentityLifecycle(t *testing.T) {
 	if _, _, err := service.Login(context.Background(), admin.Email, "wrong password value", SessionMetadata{}); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("Login(wrong password) error = %v", err)
 	}
-	_, tokens, err := service.Login(context.Background(), strings.ToUpper(admin.Username), integrationPassword, SessionMetadata{UserAgent: "integration-test", ClientIP: "192.0.2.10"})
+	_, tokens, err := service.Login(context.Background(), strings.ToUpper(admin.ID), integrationPassword, SessionMetadata{UserAgent: "integration-test", ClientIP: "192.0.2.10"})
 	if err != nil {
 		t.Fatalf("Login() error = %v", err)
 	}
@@ -45,7 +45,7 @@ func TestIdentityLifecycle(t *testing.T) {
 		t.Fatalf("Authenticate() error = %v", err)
 	}
 	var storedAccessHash, storedRefreshHash []byte
-	if err := pool.QueryRow(context.Background(), "SELECT access_token_hash, refresh_token_hash FROM sessions WHERE user_id = $1::uuid", admin.ID).Scan(&storedAccessHash, &storedRefreshHash); err != nil {
+	if err := pool.QueryRow(context.Background(), "SELECT access_token_hash, refresh_token_hash FROM sessions WHERE user_id = $1::text", admin.ID).Scan(&storedAccessHash, &storedRefreshHash); err != nil {
 		t.Fatalf("read session hashes: %v", err)
 	}
 	if string(storedAccessHash) == tokens.AccessToken || string(storedRefreshHash) == tokens.RefreshToken {
@@ -90,16 +90,16 @@ func TestIdentityLifecycle(t *testing.T) {
 func TestOptionalProfileIdentifiersRemainUnique(t *testing.T) {
 	pool := identityIntegrationPool(t)
 	service := NewService(NewStore(pool), 15*time.Minute, 7*24*time.Hour)
-	admin, err := service.BootstrapAdmin(context.Background(), BootstrapInput{Username: "admin", Password: integrationPassword})
+	admin, err := service.BootstrapAdmin(context.Background(), BootstrapInput{ID: "admin", Password: integrationPassword})
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
-	if admin.DisplayName != "admin" || admin.Email != "" || admin.Phone != "" {
+	if admin.Name != "admin" || admin.Email != "" || admin.Phone != "" {
 		t.Fatalf("bootstrap profile = %#v", admin)
 	}
 
 	_, err = service.CreateUser(context.Background(), CreateUserInput{
-		Username: "operator-one",
+		ID:       "operator-one",
 		Email:    "operator@example.com",
 		Phone:    "+86 138-0013-8000",
 		Password: integrationPassword,
@@ -107,10 +107,10 @@ func TestOptionalProfileIdentifiersRemainUnique(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateUser() error = %v", err)
 	}
-	if _, err := service.CreateUser(context.Background(), CreateUserInput{Username: "operator-two", Email: "OPERATOR@example.com", Password: integrationPassword}); !errors.Is(err, ErrConflict) {
+	if _, err := service.CreateUser(context.Background(), CreateUserInput{ID: "operator-two", Email: "OPERATOR@example.com", Password: integrationPassword}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("CreateUser(duplicate email) error = %v, want ErrConflict", err)
 	}
-	if _, err := service.CreateUser(context.Background(), CreateUserInput{Username: "operator-three", Phone: "+8613800138000", Password: integrationPassword}); !errors.Is(err, ErrConflict) {
+	if _, err := service.CreateUser(context.Background(), CreateUserInput{ID: "operator-three", Phone: "+8613800138000", Password: integrationPassword}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("CreateUser(duplicate phone) error = %v, want ErrConflict", err)
 	}
 }
@@ -127,10 +127,10 @@ func TestConcurrentBootstrapCreatesOneAdministrator(t *testing.T) {
 			defer wait.Done()
 			<-start
 			_, err := service.BootstrapAdmin(context.Background(), BootstrapInput{
-				Username:    fmt.Sprintf("admin-%d", index),
-				Email:       fmt.Sprintf("admin-%d@example.com", index),
-				DisplayName: "Concurrent Admin",
-				Password:    integrationPassword,
+				ID:       fmt.Sprintf("admin-%d", index),
+				Email:    fmt.Sprintf("admin-%d@example.com", index),
+				Name:     "Concurrent Admin",
+				Password: integrationPassword,
 			})
 			results <- err
 		}()
@@ -170,7 +170,7 @@ func TestDisabledAndLockedUsersCannotUseSessions(t *testing.T) {
 	}
 
 	for _, status := range []string{StatusDisabled, StatusLocked} {
-		if _, err := pool.Exec(context.Background(), "UPDATE users SET status = $2, updated_at = now() WHERE id = $1::uuid", admin.ID, status); err != nil {
+		if _, err := pool.Exec(context.Background(), "UPDATE users SET status = $2, updated_at = now() WHERE id = $1::text", admin.ID, status); err != nil {
 			t.Fatalf("set user status: %v", err)
 		}
 		if _, err := service.Authenticate(context.Background(), tokens.AccessToken); !errors.Is(err, ErrInvalidSession) {
@@ -258,8 +258,8 @@ func TestConcurrentRefreshAllowsOneWinner(t *testing.T) {
 
 func bootstrapTestAdmin(t *testing.T, service *Service, email string) User {
 	t.Helper()
-	username, _, _ := strings.Cut(email, "@")
-	user, err := service.BootstrapAdmin(context.Background(), BootstrapInput{Username: username, Email: email, Phone: "+8613800138000", DisplayName: "Test Admin", Password: integrationPassword})
+	id, _, _ := strings.Cut(email, "@")
+	user, err := service.BootstrapAdmin(context.Background(), BootstrapInput{ID: id, Email: email, Phone: "+8613800138000", Name: "Test Admin", Password: integrationPassword})
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}

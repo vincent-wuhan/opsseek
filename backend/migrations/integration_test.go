@@ -175,7 +175,7 @@ func TestAuditRetentionIsAppendOnlyAndRecorded(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO audit_events (action, result, details, created_at) VALUES ('retention.test', 'success', '{}'::jsonb, now() - interval '90 days') RETURNING id::text`).Scan(&eventID); err != nil {
 		t.Fatalf("insert audit event: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE audit_events SET action = 'tampered' WHERE id = $1::uuid`, eventID); err == nil {
+	if _, err := pool.Exec(ctx, `UPDATE audit_events SET action = 'tampered' WHERE id = $1::text`, eventID); err == nil {
 		t.Fatal("UPDATE audit_events succeeded, want append-only rejection")
 	}
 	var removed int64

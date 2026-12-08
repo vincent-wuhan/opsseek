@@ -95,12 +95,12 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 	if len(applicationIDs) > 0 {
 		input.ApplicationID = applicationIDs[0]
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration) VALUES ($1::uuid, NULLIF($2, '')::uuid, $3::uuid[], NULLIF($4, '')::uuid, $5, NULLIF($6, '')::uuid, NULLIF($7, ''), $8::jsonb, 'queued', $9, $10) RETURNING id::text`, input.ScopeID, input.ApplicationID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration)).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration) VALUES ($1::text, NULLIF($2, '')::text, $3::text[], NULLIF($4, '')::text, $5, NULLIF($6, '')::text, NULLIF($7, ''), $8::jsonb, 'queued', $9, $10) RETURNING id::text`, input.ScopeID, input.ApplicationID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration)).Scan(&id)
 	if err != nil {
 		return Session{}, mapStoreError(err)
 	}
 	for _, resourceID := range input.TargetResourceIDs {
-		if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_targets (session_id, resource_id) VALUES ($1::uuid, $2::uuid)`, id, resourceID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_targets (session_id, resource_id) VALUES ($1::text, $2::text)`, id, resourceID); err != nil {
 			return Session{}, mapStoreError(err)
 		}
 	}
@@ -108,11 +108,11 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 	if err != nil {
 		return Session{}, fmt.Errorf("encode diagnosis message metadata: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_messages (session_id, role, content, metadata) VALUES ($1::uuid, 'user', $2, $3::jsonb)`, id, input.Question, metadata); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_messages (session_id, role, content, metadata) VALUES ($1::text, 'user', $2, $3::jsonb)`, id, input.Question, metadata); err != nil {
 		return Session{}, mapStoreError(err)
 	}
 	payload, _ := json.Marshal(map[string]any{"status": StatusQueued, "target_count": len(input.TargetResourceIDs)})
-	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::uuid, 'session.created', $2)`, id, payload); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::text, 'session.created', $2)`, id, payload); err != nil {
 		return Session{}, mapStoreError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -122,11 +122,11 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 }
 
 func (s *store) Get(ctx context.Context, id string) (Session, error) {
-	return scanSession(s.pool.QueryRow(ctx, sessionSelect+` WHERE id = $1::uuid`, id))
+	return scanSession(s.pool.QueryRow(ctx, sessionSelect+` WHERE id = $1::text`, id))
 }
 
 func (s *store) List(ctx context.Context, scopeID, actorUserID string, limit int) ([]Session, error) {
-	rows, err := s.pool.Query(ctx, sessionSelect+` WHERE scope_id = $1::uuid AND (actor_user_id = NULLIF($2, '')::uuid OR scope_shared) ORDER BY created_at DESC LIMIT $3`, scopeID, actorUserID, limit)
+	rows, err := s.pool.Query(ctx, sessionSelect+` WHERE scope_id = $1::text AND (actor_user_id = NULLIF($2, '')::text OR scope_shared) ORDER BY created_at DESC LIMIT $3`, scopeID, actorUserID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis sessions: %w", err)
 	}
@@ -143,11 +143,11 @@ func (s *store) List(ctx context.Context, scopeID, actorUserID string, limit int
 }
 
 func (s *store) SetScopeShared(ctx context.Context, sessionID string, shared bool) (Session, error) {
-	return scanSession(s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions SET scope_shared = $2, updated_at = now() WHERE id = $1::uuid RETURNING `+sessionFields, sessionID, shared))
+	return scanSession(s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions SET scope_shared = $2, updated_at = now() WHERE id = $1::text RETURNING `+sessionFields, sessionID, shared))
 }
 
 func (s *store) Delete(ctx context.Context, sessionID string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM diagnosis_sessions WHERE id = $1::uuid`, sessionID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM diagnosis_sessions WHERE id = $1::text`, sessionID)
 	if err != nil {
 		return mapStoreError(err)
 	}
@@ -158,7 +158,7 @@ func (s *store) Delete(ctx context.Context, sessionID string) error {
 }
 
 func (s *store) Targets(ctx context.Context, sessionID string) ([]Target, error) {
-	rows, err := s.pool.Query(ctx, `SELECT session_id::text, resource_id::text, created_at FROM diagnosis_targets WHERE session_id = $1::uuid ORDER BY created_at, resource_id`, sessionID)
+	rows, err := s.pool.Query(ctx, `SELECT session_id::text, resource_id::text, created_at FROM diagnosis_targets WHERE session_id = $1::text ORDER BY created_at, resource_id`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis targets: %w", err)
 	}
@@ -176,7 +176,7 @@ func (s *store) Targets(ctx context.Context, sessionID string) ([]Target, error)
 
 func (s *store) AddTarget(ctx context.Context, sessionID, resourceID string) (Target, error) {
 	var item Target
-	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_targets (session_id, resource_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING RETURNING session_id::text, resource_id::text, created_at`, sessionID, resourceID).Scan(&item.SessionID, &item.ResourceID, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_targets (session_id, resource_id) VALUES ($1::text, $2::text) ON CONFLICT DO NOTHING RETURNING session_id::text, resource_id::text, created_at`, sessionID, resourceID).Scan(&item.SessionID, &item.ResourceID, &item.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Target{SessionID: sessionID, ResourceID: resourceID}, nil
 	}
@@ -187,7 +187,7 @@ func (s *store) AddTarget(ctx context.Context, sessionID, resourceID string) (Ta
 }
 
 func (s *store) RemoveTarget(ctx context.Context, sessionID, resourceID string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM diagnosis_targets WHERE session_id=$1::uuid AND resource_id=$2::uuid`, sessionID, resourceID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM diagnosis_targets WHERE session_id=$1::text AND resource_id=$2::text`, sessionID, resourceID)
 	if err != nil {
 		return mapStoreError(err)
 	}
@@ -198,7 +198,7 @@ func (s *store) RemoveTarget(ctx context.Context, sessionID, resourceID string) 
 }
 
 func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Message, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, role, content, metadata, created_at FROM diagnosis_messages WHERE session_id = $1::uuid ORDER BY created_at DESC, id DESC LIMIT $2`, sessionID, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, role, content, metadata, created_at FROM diagnosis_messages WHERE session_id = $1::text ORDER BY created_at DESC, id DESC LIMIT $2`, sessionID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis messages: %w", err)
 	}
@@ -227,7 +227,7 @@ func (s *store) AppendMessage(ctx context.Context, sessionID string, input Appen
 	if err != nil {
 		return Message{}, fmt.Errorf("encode diagnosis message metadata: %w", err)
 	}
-	err = s.pool.QueryRow(ctx, `INSERT INTO diagnosis_messages (session_id, role, content, metadata) VALUES ($1::uuid, $2, $3, $4::jsonb) RETURNING id::text, session_id::text, role, content, metadata, created_at`, sessionID, input.Role, input.Content, metadata).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt)
+	err = s.pool.QueryRow(ctx, `INSERT INTO diagnosis_messages (session_id, role, content, metadata) VALUES ($1::text, $2, $3, $4::jsonb) RETURNING id::text, session_id::text, role, content, metadata, created_at`, sessionID, input.Role, input.Content, metadata).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt)
 	if err != nil {
 		return Message{}, mapStoreError(err)
 	}
@@ -264,7 +264,7 @@ SET metadata = jsonb_set(
     ),
     '{expert_group_version_id}', to_jsonb($8::text), true
 )
-WHERE id = $2::uuid AND session_id = $1::uuid AND role = 'user'
+WHERE id = $2::text AND session_id = $1::text AND role = 'user'
 RETURNING id::text, session_id::text, role, content, metadata, created_at`, sessionID, messageID, input.SkillID, input.SkillVersionID, input.ExpertID, input.ExpertVersionID, input.ExpertGroupID, input.ExpertGroupVersionID).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt)
 	if err != nil {
 		return Message{}, mapStoreError(err)
@@ -280,7 +280,7 @@ func (s *store) PinSessionSkillSnapshot(ctx context.Context, sessionID string, v
 	if err != nil {
 		return Session{}, fmt.Errorf("encode diagnosis skill snapshot: %w", err)
 	}
-	return scanSession(s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions SET skill_snapshot=$2::jsonb,updated_at=now() WHERE id=$1::uuid RETURNING `+sessionFields, sessionID, encoded))
+	return scanSession(s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions SET skill_snapshot=$2::jsonb,updated_at=now() WHERE id=$1::text RETURNING `+sessionFields, sessionID, encoded))
 }
 
 func marshalMessageMetadata(input AppendMessageInput) ([]byte, error) {
@@ -297,14 +297,14 @@ func (s *store) CreatePlan(ctx context.Context, sessionID, summary string, steps
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	if err := tx.QueryRow(ctx, `INSERT INTO diagnosis_plans (session_id, summary) VALUES ($1::uuid, $2) ON CONFLICT (session_id) DO UPDATE SET summary = EXCLUDED.summary, updated_at = now() RETURNING id::text`, sessionID, summary).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO diagnosis_plans (session_id, summary) VALUES ($1::text, $2) ON CONFLICT (session_id) DO UPDATE SET summary = EXCLUDED.summary, updated_at = now() RETURNING id::text`, sessionID, summary).Scan(&id); err != nil {
 		return Plan{}, mapStoreError(err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM diagnosis_plan_steps WHERE plan_id = $1::uuid`, id); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM diagnosis_plan_steps WHERE plan_id = $1::text`, id); err != nil {
 		return Plan{}, mapStoreError(err)
 	}
 	for index, step := range steps {
-		if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_plan_steps (plan_id, sequence, phase, status, title, detail) VALUES ($1::uuid, $2, $3, $4, $5, $6)`, id, index+1, step.Phase, step.Status, step.Title, step.Detail); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_plan_steps (plan_id, sequence, phase, status, title, detail) VALUES ($1::text, $2, $3, $4, $5, $6)`, id, index+1, step.Phase, step.Status, step.Title, step.Detail); err != nil {
 			return Plan{}, mapStoreError(err)
 		}
 	}
@@ -316,7 +316,7 @@ func (s *store) CreatePlan(ctx context.Context, sessionID, summary string, steps
 
 func (s *store) UpdateStep(ctx context.Context, stepID, status, detail string) (PlanStep, error) {
 	var item PlanStep
-	err := s.pool.QueryRow(ctx, `UPDATE diagnosis_plan_steps SET status = $2, detail = $3, updated_at = now() WHERE id = $1::uuid RETURNING id::text, plan_id::text, sequence, phase, status, title, detail, created_at, updated_at`, stepID, status, detail).Scan(&item.ID, &item.PlanID, &item.Sequence, &item.Phase, &item.Status, &item.Title, &item.Detail, &item.CreatedAt, &item.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `UPDATE diagnosis_plan_steps SET status = $2, detail = $3, updated_at = now() WHERE id = $1::text RETURNING id::text, plan_id::text, sequence, phase, status, title, detail, created_at, updated_at`, stepID, status, detail).Scan(&item.ID, &item.PlanID, &item.Sequence, &item.Phase, &item.Status, &item.Title, &item.Detail, &item.CreatedAt, &item.UpdatedAt)
 	if err != nil {
 		return PlanStep{}, mapStoreError(err)
 	}
@@ -329,7 +329,7 @@ func (s *store) AppendEvent(ctx context.Context, sessionID string, input CreateE
 		return Event{}, fmt.Errorf("encode diagnosis event: %w", err)
 	}
 	var item Event
-	err = s.pool.QueryRow(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::uuid, $2, $3) RETURNING id, session_id::text, event_type, payload, created_at`, sessionID, input.Type, payload).Scan(&item.ID, &item.SessionID, &item.Type, &item.Payload, &item.CreatedAt)
+	err = s.pool.QueryRow(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::text, $2, $3) RETURNING id, session_id::text, event_type, payload, created_at`, sessionID, input.Type, payload).Scan(&item.ID, &item.SessionID, &item.Type, &item.Payload, &item.CreatedAt)
 	if err != nil {
 		return Event{}, mapStoreError(err)
 	}
@@ -337,7 +337,7 @@ func (s *store) AppendEvent(ctx context.Context, sessionID string, input CreateE
 }
 
 func (s *store) EventsAfter(ctx context.Context, sessionID string, after int64, limit int) ([]Event, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, session_id::text, event_type, payload, created_at FROM diagnosis_events WHERE session_id = $1::uuid AND id > $2 ORDER BY id LIMIT $3`, sessionID, after, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id, session_id::text, event_type, payload, created_at FROM diagnosis_events WHERE session_id = $1::text AND id > $2 ORDER BY id LIMIT $3`, sessionID, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis events: %w", err)
 	}
@@ -364,7 +364,7 @@ func (s *store) SaveEvidence(ctx context.Context, sessionID string, input Create
 	}
 	digest := sha256.Sum256(content)
 	var item Evidence
-	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_evidence (session_id, run_id, target_resource_id, source_resource_id, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted) VALUES ($1::uuid, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted, created_at`, sessionID, input.RunID, input.TargetResourceID, input.SourceResourceID, input.Capability, input.CollectedAt, input.WindowStart, input.WindowEnd, hex.EncodeToString(digest[:]), summary, content, input.Partial, input.Untrusted).Scan(&item.ID, &item.SessionID, &item.RunID, &item.TargetResourceID, &item.SourceResourceID, &item.Capability, &item.CollectedAt, &item.WindowStart, &item.WindowEnd, &item.ContentHash, &item.Summary, &item.Content, &item.Partial, &item.Untrusted, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_evidence (session_id, run_id, target_resource_id, source_resource_id, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted) VALUES ($1::text, NULLIF($2, '')::text, NULLIF($3, '')::text, NULLIF($4, '')::text, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted, created_at`, sessionID, input.RunID, input.TargetResourceID, input.SourceResourceID, input.Capability, input.CollectedAt, input.WindowStart, input.WindowEnd, hex.EncodeToString(digest[:]), summary, content, input.Partial, input.Untrusted).Scan(&item.ID, &item.SessionID, &item.RunID, &item.TargetResourceID, &item.SourceResourceID, &item.Capability, &item.CollectedAt, &item.WindowStart, &item.WindowEnd, &item.ContentHash, &item.Summary, &item.Content, &item.Partial, &item.Untrusted, &item.CreatedAt)
 	if err != nil {
 		return Evidence{}, mapStoreError(err)
 	}
@@ -372,14 +372,14 @@ func (s *store) SaveEvidence(ctx context.Context, sessionID string, input Create
 }
 
 func (s *store) Evidence(ctx context.Context, sessionID string) ([]Evidence, error) {
-	return s.listEvidence(ctx, `session_id = $1::uuid`, sessionID)
+	return s.listEvidence(ctx, `session_id = $1::text`, sessionID)
 }
 
 func (s *store) RecentEvidence(ctx context.Context, sessionID string, limit int) ([]Evidence, error) {
 	if limit <= 0 || limit > 8 {
 		limit = 8
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted, created_at FROM diagnosis_evidence WHERE session_id = $1::uuid ORDER BY collected_at DESC, id DESC LIMIT $2`, sessionID, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted, created_at FROM diagnosis_evidence WHERE session_id = $1::text ORDER BY collected_at DESC, id DESC LIMIT $2`, sessionID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list recent diagnosis evidence: %w", err)
 	}
@@ -399,7 +399,7 @@ func (s *store) RecentEvidence(ctx context.Context, sessionID string, limit int)
 }
 
 func (s *store) EvidenceForRun(ctx context.Context, sessionID, runID string) ([]Evidence, error) {
-	return s.listEvidence(ctx, `session_id = $1::uuid AND run_id = $2::uuid`, sessionID, runID)
+	return s.listEvidence(ctx, `session_id = $1::text AND run_id = $2::text`, sessionID, runID)
 }
 
 func (s *store) listEvidence(ctx context.Context, filter string, args ...any) ([]Evidence, error) {
@@ -420,12 +420,12 @@ func (s *store) listEvidence(ctx context.Context, filter string, args ...any) ([
 }
 
 func (s *store) SetCollaboration(ctx context.Context, sessionID string, value int) (Session, error) {
-	return scanSession(s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions SET collaboration = $2, updated_at = now() WHERE id = $1::uuid RETURNING `+sessionFields, sessionID, value))
+	return scanSession(s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions SET collaboration = $2, updated_at = now() WHERE id = $1::text RETURNING `+sessionFields, sessionID, value))
 }
 
 func (s *store) CreateRun(ctx context.Context, sessionID, questionMessageID string, collaboration int) (Run, error) {
 	var item Run
-	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_runs (session_id, sequence, question_message_id, collaboration) SELECT $1::uuid, COALESCE(MAX(sequence), 0) + 1, NULLIF($2, '')::uuid, $3 FROM diagnosis_runs WHERE session_id = $1::uuid RETURNING id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration`, sessionID, questionMessageID, collaborationOrDefault(collaboration)).Scan(&item.ID, &item.SessionID, &item.Sequence, &item.QuestionMessageID, &item.Status, &item.StartedAt, &item.CompletedAt, &item.Collaboration)
+	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_runs (session_id, sequence, question_message_id, collaboration) SELECT $1::text, COALESCE(MAX(sequence), 0) + 1, NULLIF($2, '')::text, $3 FROM diagnosis_runs WHERE session_id = $1::text RETURNING id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration`, sessionID, questionMessageID, collaborationOrDefault(collaboration)).Scan(&item.ID, &item.SessionID, &item.Sequence, &item.QuestionMessageID, &item.Status, &item.StartedAt, &item.CompletedAt, &item.Collaboration)
 	if err != nil {
 		return Run{}, mapStoreError(err)
 	}
@@ -434,7 +434,7 @@ func (s *store) CreateRun(ctx context.Context, sessionID, questionMessageID stri
 
 func (s *store) FinishRun(ctx context.Context, runID, status string) (Run, error) {
 	var item Run
-	err := s.pool.QueryRow(ctx, `UPDATE diagnosis_runs SET status = $2, completed_at = now() WHERE id = $1::uuid RETURNING id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration`, runID, status).Scan(&item.ID, &item.SessionID, &item.Sequence, &item.QuestionMessageID, &item.Status, &item.StartedAt, &item.CompletedAt, &item.Collaboration)
+	err := s.pool.QueryRow(ctx, `UPDATE diagnosis_runs SET status = $2, completed_at = now() WHERE id = $1::text RETURNING id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration`, runID, status).Scan(&item.ID, &item.SessionID, &item.Sequence, &item.QuestionMessageID, &item.Status, &item.StartedAt, &item.CompletedAt, &item.Collaboration)
 	if err != nil {
 		return Run{}, mapStoreError(err)
 	}
@@ -442,7 +442,7 @@ func (s *store) FinishRun(ctx context.Context, runID, status string) (Run, error
 }
 
 func (s *store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration FROM diagnosis_runs WHERE session_id = $1::uuid ORDER BY sequence`, sessionID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration FROM diagnosis_runs WHERE session_id = $1::text ORDER BY sequence`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis runs: %w", err)
 	}
@@ -465,7 +465,7 @@ func (s *store) SaveCausalChain(ctx context.Context, input CausalChain) (CausalC
 	nodes, _ := json.Marshal(input.Nodes)
 	links, _ := json.Marshal(input.Links)
 	var item CausalChain
-	err := s.pool.QueryRow(ctx, `WITH retired AS (UPDATE diagnosis_causal_chains SET status = 'superseded' WHERE session_id = $1::uuid AND status = 'active') INSERT INTO diagnosis_causal_chains (session_id, run_id, version, status, summary, nodes, links) SELECT $1::uuid, $2::uuid, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6 FROM diagnosis_causal_chains WHERE session_id = $1::uuid RETURNING id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at`, input.SessionID, input.RunID, input.Status, input.Summary, nodes, links).Scan(&item.ID, &item.SessionID, &item.RunID, &item.Version, &item.Status, &item.Summary, &item.Nodes, &item.Links, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, `WITH retired AS (UPDATE diagnosis_causal_chains SET status = 'superseded' WHERE session_id = $1::text AND status = 'active') INSERT INTO diagnosis_causal_chains (session_id, run_id, version, status, summary, nodes, links) SELECT $1::text, $2::text, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6 FROM diagnosis_causal_chains WHERE session_id = $1::text RETURNING id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at`, input.SessionID, input.RunID, input.Status, input.Summary, nodes, links).Scan(&item.ID, &item.SessionID, &item.RunID, &item.Version, &item.Status, &item.Summary, &item.Nodes, &item.Links, &item.CreatedAt)
 	if err != nil {
 		return CausalChain{}, mapStoreError(err)
 	}
@@ -473,7 +473,7 @@ func (s *store) SaveCausalChain(ctx context.Context, input CausalChain) (CausalC
 }
 
 func (s *store) CausalChains(ctx context.Context, sessionID string) ([]CausalChain, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at FROM diagnosis_causal_chains WHERE session_id = $1::uuid ORDER BY version DESC`, sessionID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at FROM diagnosis_causal_chains WHERE session_id = $1::text ORDER BY version DESC`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis causal chains: %w", err)
 	}
@@ -494,7 +494,7 @@ func (s *store) validateCausalChain(ctx context.Context, chain CausalChain) erro
 		return invalid("causal chain is invalid")
 	}
 	var count int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM diagnosis_runs WHERE id = $1::uuid AND session_id = $2::uuid`, chain.RunID, chain.SessionID).Scan(&count); err != nil || count != 1 {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM diagnosis_runs WHERE id = $1::text AND session_id = $2::text`, chain.RunID, chain.SessionID).Scan(&count); err != nil || count != 1 {
 		return invalid("causal chain run must belong to the diagnosis session")
 	}
 	evidence := map[string]struct{}{}
@@ -520,7 +520,7 @@ func (s *store) SaveHypothesis(ctx context.Context, input Hypothesis) (Hypothesi
 		return Hypothesis{}, err
 	}
 	var item Hypothesis
-	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_hypotheses (session_id, statement, status, confidence, evidence_ids) VALUES ($1::uuid, $2, $3, $4, $5::uuid[]) RETURNING id::text, session_id::text, statement, status, confidence::float8, evidence_ids::text[], created_at, updated_at`, input.SessionID, input.Statement, input.Status, input.Confidence, input.EvidenceIDs).Scan(&item.ID, &item.SessionID, &item.Statement, &item.Status, &item.Confidence, &item.EvidenceIDs, &item.CreatedAt, &item.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_hypotheses (session_id, statement, status, confidence, evidence_ids) VALUES ($1::text, $2, $3, $4, $5::text[]) RETURNING id::text, session_id::text, statement, status, confidence::float8, evidence_ids::text[], created_at, updated_at`, input.SessionID, input.Statement, input.Status, input.Confidence, input.EvidenceIDs).Scan(&item.ID, &item.SessionID, &item.Statement, &item.Status, &item.Confidence, &item.EvidenceIDs, &item.CreatedAt, &item.UpdatedAt)
 	if err != nil {
 		return Hypothesis{}, mapStoreError(err)
 	}
@@ -528,7 +528,7 @@ func (s *store) SaveHypothesis(ctx context.Context, input Hypothesis) (Hypothesi
 }
 
 func (s *store) Hypotheses(ctx context.Context, sessionID string) ([]Hypothesis, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, statement, status, confidence::float8, evidence_ids::text[], created_at, updated_at FROM diagnosis_hypotheses WHERE session_id = $1::uuid ORDER BY created_at, id`, sessionID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, statement, status, confidence::float8, evidence_ids::text[], created_at, updated_at FROM diagnosis_hypotheses WHERE session_id = $1::text ORDER BY created_at, id`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis hypotheses: %w", err)
 	}
@@ -549,7 +549,7 @@ func (s *store) SaveReport(ctx context.Context, input Report) (Report, error) {
 		return Report{}, err
 	}
 	var item Report
-	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_reports (session_id, status, conclusion, recommendations, evidence_ids) VALUES ($1::uuid, $2, $3, $4, $5::uuid[]) ON CONFLICT (session_id) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, recommendations = EXCLUDED.recommendations, evidence_ids = EXCLUDED.evidence_ids RETURNING id::text, session_id::text, status, conclusion, recommendations, evidence_ids::text[], created_at`, input.SessionID, input.Status, input.Conclusion, input.Recommendations, input.EvidenceIDs).Scan(&item.ID, &item.SessionID, &item.Status, &item.Conclusion, &item.Recommendations, &item.EvidenceIDs, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_reports (session_id, status, conclusion, recommendations, evidence_ids) VALUES ($1::text, $2, $3, $4, $5::text[]) ON CONFLICT (session_id) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, recommendations = EXCLUDED.recommendations, evidence_ids = EXCLUDED.evidence_ids RETURNING id::text, session_id::text, status, conclusion, recommendations, evidence_ids::text[], created_at`, input.SessionID, input.Status, input.Conclusion, input.Recommendations, input.EvidenceIDs).Scan(&item.ID, &item.SessionID, &item.Status, &item.Conclusion, &item.Recommendations, &item.EvidenceIDs, &item.CreatedAt)
 	if err != nil {
 		return Report{}, mapStoreError(err)
 	}
@@ -561,7 +561,7 @@ func (s *store) validateEvidenceReferences(ctx context.Context, sessionID string
 		return nil
 	}
 	var count int
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM diagnosis_evidence WHERE session_id = $1::uuid AND id = ANY($2::uuid[])`, sessionID, evidenceIDs).Scan(&count)
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM diagnosis_evidence WHERE session_id = $1::text AND id = ANY($2::text[])`, sessionID, evidenceIDs).Scan(&count)
 	if err != nil {
 		return mapStoreError(err)
 	}
@@ -573,7 +573,7 @@ func (s *store) validateEvidenceReferences(ctx context.Context, sessionID string
 
 func (s *store) Report(ctx context.Context, sessionID string) (Report, error) {
 	var item Report
-	err := s.pool.QueryRow(ctx, `SELECT id::text, session_id::text, status, conclusion, recommendations, evidence_ids::text[], created_at FROM diagnosis_reports WHERE session_id = $1::uuid`, sessionID).Scan(&item.ID, &item.SessionID, &item.Status, &item.Conclusion, &item.Recommendations, &item.EvidenceIDs, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, session_id::text, status, conclusion, recommendations, evidence_ids::text[], created_at FROM diagnosis_reports WHERE session_id = $1::text`, sessionID).Scan(&item.ID, &item.SessionID, &item.Status, &item.Conclusion, &item.Recommendations, &item.EvidenceIDs, &item.CreatedAt)
 	if err != nil {
 		return Report{}, mapStoreError(err)
 	}
@@ -584,7 +584,7 @@ func (s *store) ClaimRun(ctx context.Context, sessionID string) (Session, bool, 
 	var item Session
 	err := s.pool.QueryRow(ctx, `UPDATE diagnosis_sessions
 		SET status = 'planning', updated_at = now()
-		WHERE id = $1::uuid AND status = 'queued'
+		WHERE id = $1::text AND status = 'queued'
 		RETURNING id::text, scope_id::text, COALESCE(provider_id::text, ''), COALESCE(model_name, ''),
 			actor_user_id::text, status, title, error_code, error_message,
 			started_at, completed_at, created_at, updated_at`, sessionID).
@@ -605,7 +605,7 @@ func (s *store) ClaimRunLease(ctx context.Context, sessionID, owner string, leas
 	var item Session
 	err := s.pool.QueryRow(ctx, `WITH candidate AS MATERIALIZED (
 			SELECT id FROM diagnosis_sessions
-			WHERE id=$1::uuid AND (status='queued' OR (status IN ('planning','collecting','analyzing') AND (lease_expires_at IS NULL OR lease_expires_at < now())))
+			WHERE id=$1::text AND (status='queued' OR (status IN ('planning','collecting','analyzing') AND (lease_expires_at IS NULL OR lease_expires_at < now())))
 			FOR UPDATE
 		), abandoned_runs AS (
 			UPDATE diagnosis_runs SET status='failed',completed_at=now()
@@ -630,7 +630,7 @@ func (s *store) ClaimRunLease(ctx context.Context, sessionID, owner string, leas
 
 func (s *store) HeartbeatRun(ctx context.Context, sessionID, owner string, lease time.Duration) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_expires_at=now()+$3::interval,updated_at=now()
-		WHERE id=$1::uuid AND lease_owner=$2 AND status IN ('planning','collecting','analyzing') AND lease_expires_at>now()`, sessionID, owner, lease.String())
+		WHERE id=$1::text AND lease_owner=$2 AND status IN ('planning','collecting','analyzing') AND lease_expires_at>now()`, sessionID, owner, lease.String())
 	if err != nil {
 		return false, mapStoreError(err)
 	}
@@ -639,7 +639,7 @@ func (s *store) HeartbeatRun(ctx context.Context, sessionID, owner string, lease
 
 func (s *store) ReleaseRunLease(ctx context.Context, sessionID, owner string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_expires_at=now(),updated_at=now()
-		WHERE id=$1::uuid AND lease_owner=$2 AND status IN ('planning','collecting','analyzing')`, sessionID, owner)
+		WHERE id=$1::text AND lease_owner=$2 AND status IN ('planning','collecting','analyzing')`, sessionID, owner)
 	return mapStoreError(err)
 }
 
@@ -670,7 +670,7 @@ func (s *store) Finish(ctx context.Context, sessionID string, status Status, cod
 		return Session{}, invalid("a diagnosis can only finish as succeeded, failed, or cancelled")
 	}
 	owner := runLeaseOwner(ctx)
-	query := `UPDATE diagnosis_sessions SET status=$2,error_code=$3,error_message=$4,completed_at=now(),updated_at=now(),lease_owner='',lease_expires_at=NULL WHERE id=$1::uuid AND status NOT IN ('succeeded','failed','cancelled')`
+	query := `UPDATE diagnosis_sessions SET status=$2,error_code=$3,error_message=$4,completed_at=now(),updated_at=now(),lease_owner='',lease_expires_at=NULL WHERE id=$1::text AND status NOT IN ('succeeded','failed','cancelled')`
 	args := []any{sessionID, status, code, message}
 	if owner != "" {
 		query += ` AND lease_owner=$5 AND lease_expires_at>now()`
@@ -691,7 +691,7 @@ func (s *store) SetStatus(ctx context.Context, sessionID string, status Status) 
 		return Session{}, invalid("diagnosis status must be an active state")
 	}
 	owner := runLeaseOwner(ctx)
-	query := `UPDATE diagnosis_sessions SET status=$2,updated_at=now() WHERE id=$1::uuid AND status NOT IN ('succeeded','failed','cancelled')`
+	query := `UPDATE diagnosis_sessions SET status=$2,updated_at=now() WHERE id=$1::text AND status NOT IN ('succeeded','failed','cancelled')`
 	args := []any{sessionID, status}
 	if owner != "" {
 		query += ` AND lease_owner=$3 AND lease_expires_at>now()`
@@ -708,7 +708,7 @@ func (s *store) SetStatus(ctx context.Context, sessionID string, status Status) 
 }
 
 func (s *store) Reopen(ctx context.Context, sessionID string) (Session, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,lease_owner='',lease_expires_at=NULL,updated_at=now() WHERE id=$1::uuid AND status IN ('succeeded','failed','cancelled')`, sessionID)
+	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,lease_owner='',lease_expires_at=NULL,updated_at=now() WHERE id=$1::text AND status IN ('succeeded','failed','cancelled')`, sessionID)
 	if err != nil {
 		return Session{}, mapStoreError(err)
 	}
@@ -720,11 +720,11 @@ func (s *store) Reopen(ctx context.Context, sessionID string) (Session, error) {
 
 func (s *store) plan(ctx context.Context, sessionID string) (Plan, error) {
 	var item Plan
-	err := s.pool.QueryRow(ctx, `SELECT id::text, session_id::text, summary, created_at, updated_at FROM diagnosis_plans WHERE session_id = $1::uuid`, sessionID).Scan(&item.ID, &item.SessionID, &item.Summary, &item.CreatedAt, &item.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, session_id::text, summary, created_at, updated_at FROM diagnosis_plans WHERE session_id = $1::text`, sessionID).Scan(&item.ID, &item.SessionID, &item.Summary, &item.CreatedAt, &item.UpdatedAt)
 	if err != nil {
 		return Plan{}, mapStoreError(err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text, plan_id::text, sequence, phase, status, title, detail, created_at, updated_at FROM diagnosis_plan_steps WHERE plan_id = $1::uuid ORDER BY sequence`, item.ID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, plan_id::text, sequence, phase, status, title, detail, created_at, updated_at FROM diagnosis_plan_steps WHERE plan_id = $1::text ORDER BY sequence`, item.ID)
 	if err != nil {
 		return Plan{}, fmt.Errorf("list diagnosis plan steps: %w", err)
 	}

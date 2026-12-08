@@ -54,7 +54,6 @@ type taskRequest struct {
 	Name                 string            `json:"name"`
 	Description          string            `json:"description"`
 	Cron                 string            `json:"cron"`
-	Timezone             string            `json:"timezone"`
 	TargetScopeIDs       []string          `json:"target_scope_ids"`
 	TargetResourceIDs    []string          `json:"target_resource_ids"`
 	TargetApplicationIDs []string          `json:"target_application_ids"`
@@ -89,7 +88,6 @@ type notificationRuleRequest struct {
 	ConditionMatch  string                     `json:"condition_match"`
 	ActiveStart     string                     `json:"active_start"`
 	ActiveEnd       string                     `json:"active_end"`
-	Timezone        string                     `json:"timezone"`
 	Priority        int                        `json:"priority"`
 	SubjectTemplate string                     `json:"subject_template"`
 	BodyTemplate    string                     `json:"body_template"`
@@ -160,7 +158,7 @@ func (h inspectionHandler) createTask(w http.ResponseWriter, r *http.Request) {
 		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
 		return
 	}
-	input := inspection.Task{ID: chi.URLParam(r, "taskID"), ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Timezone: body.Timezone, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, Labels: body.Labels, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
+	input := inspection.Task{ID: chi.URLParam(r, "taskID"), ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, Labels: body.Labels, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
 	if r.URL.Path == "/api/v1/inspection-tasks/debug" || strings.HasSuffix(r.URL.Path, "/inspection-tasks/debug") {
 		service, ok := h.service.(interface {
 			DebugTask(context.Context, inspection.Task, string, time.Time) (string, error)
@@ -352,7 +350,7 @@ func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.(notificationAdminService).CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Timezone: body.Timezone, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
+	item, err := h.service.(notificationAdminService).CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -366,7 +364,7 @@ func (h inspectionHandler) updateNotificationRule(w http.ResponseWriter, r *http
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.(notificationAdminService).UpdateNotificationRule(r.Context(), inspection.NotificationRule{ID: chi.URLParam(r, "ruleID"), ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Timezone: body.Timezone, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
+	item, err := h.service.(notificationAdminService).UpdateNotificationRule(r.Context(), inspection.NotificationRule{ID: chi.URLParam(r, "ruleID"), ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

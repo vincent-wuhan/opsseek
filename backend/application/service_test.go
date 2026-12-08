@@ -145,10 +145,10 @@ func (*testStore) DeleteTopologyEdge(context.Context, string, string) error { re
 func TestCreateValidatesProjectAndCode(t *testing.T) {
 	s := NewService(&testStore{})
 	s.SetBindingValidator(testBindingValidator{})
-	if _, err := s.Create(context.Background(), CreateInput{ProjectID: "p", Name: "Orders", Code: "Bad Code"}); err == nil {
-		t.Fatal("invalid code accepted")
+	if _, err := s.Create(context.Background(), CreateInput{ProjectID: "p", Name: "Orders", ID: "Bad ID"}); err == nil {
+		t.Fatal("invalid id accepted")
 	}
-	if _, err := s.Create(context.Background(), CreateInput{ProjectID: "p", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeHost, Instances: []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}}}); err != nil {
+	if _, err := s.Create(context.Background(), CreateInput{ProjectID: "p", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeHost, Instances: []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}}}); err != nil {
 		t.Fatalf("valid application rejected: %v", err)
 	}
 }
@@ -315,7 +315,7 @@ func TestCreateSchedulesListenerResolutionAsynchronously(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		_, err := service.CreateMany(context.Background(), []CreateInput{{
-			ProjectID: "project-1", Name: "Orders", Code: "orders", RuntimeKind: RuntimeHost,
+			ProjectID: "project-1", Name: "Orders", ID: "orders", RuntimeKind: RuntimeHost,
 			Instances: []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}},
 		}})
 		result <- err
@@ -425,7 +425,7 @@ func TestDiagnosticResourcesUseResourceAliasInVisibilityFilter(t *testing.T) {
 		ScopeIDs: []string{"scope-1"},
 	})
 	query, _ := appendResourceScopeVisibility(
-		"SELECT r.id FROM resources r WHERE r.id=ANY($1::uuid[])",
+		"SELECT r.id FROM resources r WHERE r.id=ANY($1::text[])",
 		[]any{[]string{"resource-1"}}, ctx, "r",
 	)
 	if strings.Contains(query, "resources.") || !strings.Contains(query, "r.scope_id") {
@@ -467,7 +467,7 @@ func TestCreateAllowsApplicationWithoutInstances(t *testing.T) {
 	for _, runtimeKind := range []string{RuntimeHost, RuntimeDocker, RuntimeKubernetes} {
 		store := &testStore{}
 		s := NewService(store)
-		if _, err := s.Create(context.Background(), CreateInput{ProjectID: "p", Name: "Orders", Code: "orders-api", RuntimeKind: runtimeKind}); err != nil {
+		if _, err := s.Create(context.Background(), CreateInput{ProjectID: "p", Name: "Orders", ID: "orders-api", RuntimeKind: runtimeKind}); err != nil {
 			t.Fatalf("Create(%s) without instances error = %v", runtimeKind, err)
 		}
 		if len(store.input.Instances) != 0 {
@@ -478,7 +478,7 @@ func TestCreateAllowsApplicationWithoutInstances(t *testing.T) {
 
 func TestPrepareCreateInputNormalizesDependencies(t *testing.T) {
 	prepared, err := PrepareCreateInput(CreateInput{
-		ProjectID: "project-1", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeDocker,
+		ProjectID: "project-1", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeDocker,
 		Dependencies: []CreateDependencyInput{
 			{TargetResourceID: " redis-1 ", DependencyKind: " cache "},
 			{TargetResourceID: "redis-1", DependencyKind: "cache"},
@@ -494,7 +494,7 @@ func TestPrepareCreateInputNormalizesDependencies(t *testing.T) {
 
 func TestPrepareCreateInputRejectsUnknownDependencyKind(t *testing.T) {
 	_, err := PrepareCreateInput(CreateInput{
-		ProjectID: "project-1", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeDocker,
+		ProjectID: "project-1", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeDocker,
 		Dependencies: []CreateDependencyInput{{TargetResourceID: "resource-1", DependencyKind: "unknown-kind"}},
 	})
 	if !errors.Is(err, ErrInvalid) {
@@ -504,7 +504,7 @@ func TestPrepareCreateInputRejectsUnknownDependencyKind(t *testing.T) {
 
 func TestPrepareCreateInputRejectsUnknownBindingFields(t *testing.T) {
 	_, err := PrepareCreateInput(CreateInput{
-		ProjectID: "project-1", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeDocker,
+		ProjectID: "project-1", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeDocker,
 		Dependencies: []CreateDependencyInput{{
 			TargetResourceID: "resource-1", DependencyKind: "database",
 			Binding: map[string]any{"password": "must-not-be-stored-here"},
@@ -538,8 +538,8 @@ func TestCreateManyValidatesWholeBatchBeforeStore(t *testing.T) {
 	store := &testStore{}
 	s := NewService(store)
 	inputs := []CreateInput{
-		{ProjectID: "project-1", Name: "API", Code: "api", RuntimeKind: RuntimeKubernetes},
-		{ProjectID: "project-1", Name: "Worker", Code: "worker", RuntimeKind: RuntimeKubernetes},
+		{ProjectID: "project-1", Name: "API", ID: "api", RuntimeKind: RuntimeKubernetes},
+		{ProjectID: "project-1", Name: "Worker", ID: "worker", RuntimeKind: RuntimeKubernetes},
 	}
 	if _, err := s.CreateMany(context.Background(), inputs); err != nil {
 		t.Fatalf("CreateMany() error = %v", err)
@@ -548,9 +548,9 @@ func TestCreateManyValidatesWholeBatchBeforeStore(t *testing.T) {
 		t.Fatalf("stored applications = %d, want 2", len(store.inputs))
 	}
 	store.inputs = nil
-	inputs[1].Code = "api"
+	inputs[1].ID = "api"
 	if _, err := s.CreateMany(context.Background(), inputs); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("duplicate code error = %v, want invalid", err)
+		t.Fatalf("duplicate id error = %v, want invalid", err)
 	}
 	if len(store.inputs) != 0 {
 		t.Fatalf("invalid batch reached store: %#v", store.inputs)
@@ -566,7 +566,7 @@ func TestCreatePreservesResponsibleUserOrder(t *testing.T) {
 	_, err := s.Create(context.Background(), CreateInput{
 		ProjectID:          "p",
 		Name:               "Orders",
-		Code:               "orders-api",
+		ID:                 "orders-api",
 		RuntimeKind:        RuntimeHost,
 		TechnicalOwnerIDs:  []string{first, second},
 		OperationsOwnerIDs: []string{second, first},
@@ -584,7 +584,7 @@ func TestCreateRejectsInvalidRuntimeBinding(t *testing.T) {
 	s := NewService(&testStore{})
 	s.SetBindingValidator(testBindingValidator{err: fmt.Errorf("found 2 matches")})
 	_, err := s.Create(context.Background(), CreateInput{
-		ProjectID: "p", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeHost,
+		ProjectID: "p", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeHost,
 		Instances: []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}},
 	})
 	if err == nil || !errors.Is(err, ErrInvalid) {
@@ -602,22 +602,6 @@ func TestUpdateAllowsReplacingInstanceBindings(t *testing.T) {
 	}
 	if store.update.Instances == nil || len(*store.update.Instances) != 1 || (*store.update.Instances)[0].RuntimeKind != RuntimeHost {
 		t.Fatalf("updated instances = %#v, want normalized Host binding", store.update.Instances)
-	}
-}
-
-func TestUpdateValidatesAndTrimsApplicationCode(t *testing.T) {
-	store := &testStore{app: Application{ID: "application-1", RuntimeKind: RuntimeKubernetes}}
-	s := NewService(store)
-	code := " orders-api "
-	if _, err := s.UpdateInProject(context.Background(), "project-1", "application-1", UpdateInput{Code: &code}); err != nil {
-		t.Fatalf("UpdateInProject() error = %v", err)
-	}
-	if store.update.Code == nil || *store.update.Code != "orders-api" {
-		t.Fatalf("updated code = %#v, want trimmed value", store.update.Code)
-	}
-	invalid := "Bad Code"
-	if _, err := s.UpdateInProject(context.Background(), "project-1", "application-1", UpdateInput{Code: &invalid}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("UpdateInProject() error = %v, want invalid code", err)
 	}
 }
 
@@ -646,7 +630,7 @@ func TestUpdateRejectsChangingRuntimeWhileInstancesRemain(t *testing.T) {
 
 func TestPrepareCreateInputNormalizesRepositoryDirectory(t *testing.T) {
 	prepared, err := PrepareCreateInput(CreateInput{
-		ProjectID: "project-1", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeHost,
+		ProjectID: "project-1", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeHost,
 		Instances:    []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}},
 		Dependencies: []CreateDependencyInput{{TargetResourceID: "repo-1", DependencyKind: "repository", Binding: map[string]any{"path": "services\\orders\\"}}},
 	})
@@ -661,7 +645,7 @@ func TestPrepareCreateInputNormalizesRepositoryDirectory(t *testing.T) {
 	}
 	for _, directory := range []string{"/services/orders", "../orders", "services/../../orders", "services\x00orders"} {
 		_, err := PrepareCreateInput(CreateInput{
-			ProjectID: "project-1", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeHost,
+			ProjectID: "project-1", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeHost,
 			Instances:    []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}},
 			Dependencies: []CreateDependencyInput{{TargetResourceID: "repo-1", DependencyKind: "repository", Binding: map[string]any{"directory": directory}}},
 		})
@@ -673,7 +657,7 @@ func TestPrepareCreateInputNormalizesRepositoryDirectory(t *testing.T) {
 
 func TestPrepareCreateInputAcceptsRepositoryCommitID(t *testing.T) {
 	prepared, err := PrepareCreateInput(CreateInput{
-		ProjectID: "project-1", Name: "Orders", Code: "orders-api", RuntimeKind: RuntimeHost,
+		ProjectID: "project-1", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeHost,
 		Instances:    []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}},
 		Dependencies: []CreateDependencyInput{{TargetResourceID: "repo-1", DependencyKind: "repository", Binding: map[string]any{"branch": " release ", "commit_id": " a1b2c3d4 "}}},
 	})

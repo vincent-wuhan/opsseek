@@ -66,9 +66,9 @@ type authRequest struct {
 }
 
 type updateProfileRequest struct {
-	DisplayName *string `json:"display_name"`
-	Email       *string `json:"email"`
-	Phone       *string `json:"phone"`
+	Name  *string `json:"name"`
+	Email *string `json:"email"`
+	Phone *string `json:"phone"`
 }
 
 type changePasswordRequest struct {
@@ -151,7 +151,7 @@ func (h authHandler) bootstrap(writer http.ResponseWriter, request *http.Request
 	if !decodeRequest(writer, request, &body) {
 		return
 	}
-	_, err = service.BootstrapAdmin(request.Context(), identity.BootstrapInput{Username: "admin", DisplayName: "admin", Password: body.Password})
+	_, err = service.BootstrapAdmin(request.Context(), identity.BootstrapInput{ID: "admin", Name: "admin", Password: body.Password})
 	if err != nil {
 		writeIdentityError(writer, request, err)
 		return
@@ -246,9 +246,9 @@ func (h authHandler) updateProfile(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	updated, err := updater.UpdateProfile(request.Context(), user.ID, identity.UpdateUserInput{
-		DisplayName: body.DisplayName,
-		Email:       body.Email,
-		Phone:       body.Phone,
+		Name:  body.Name,
+		Email: body.Email,
+		Phone: body.Phone,
 	})
 	if err != nil {
 		writeIdentityError(writer, request, err)

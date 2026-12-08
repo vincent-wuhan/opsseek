@@ -13,7 +13,7 @@ Provider（厂商）、Skill（技能）和 Expert（专家）是独立于通用
 - Expert 保存可版本化的专家指令和输出契约。
 - Engine 统一负责模型调用、上下文、工具调用、预算、取消、流式事件和审计。
 
-Provider、Skill、Expert 都使用 `scope_id` 归属平台、团队或项目，并沿用 Scope RBAC 的继承和可见性规则；不增加专用 `resource_level` 字段，也不把级别或归属编码进 identifier。维护人使用具体用户标识字段。
+Provider、Skill、Expert 都使用 `scope_id` 归属平台、团队或项目，并沿用 Scope RBAC 的继承和可见性规则；不增加专用 `resource_level` 字段，也不把级别或归属编码进 `id`。对象身份统一规则见[资源与对象模型](resource-model.md#对象身份字段)。
 
 通用资源页面不包含 Provider、Skill 或 Expert。历史资源行由 0067 硬切迁移清理；新的管理入口分别位于“大模型”（渠道、引擎）、“技能”和“专家”页面。
 

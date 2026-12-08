@@ -33,11 +33,11 @@ func TestRoleInheritanceAndOrganizationFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam(B) error = %v", err)
 	}
-	projectA, err := organizationService.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamA.ID, Name: "Project A", Code: "project-a", ImportanceLevel: "ITP4"})
+	projectA, err := organizationService.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamA.ID, Name: "Project A", ID: "project-a", ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject(A) error = %v", err)
 	}
-	projectB, err := organizationService.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamB.ID, Name: "Project B", Code: "project-b", ImportanceLevel: "ITP4"})
+	projectB, err := organizationService.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamB.ID, Name: "Project B", ID: "project-b", ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject(B) error = %v", err)
 	}
@@ -74,7 +74,7 @@ func TestRoleInheritanceAndOrganizationFiltering(t *testing.T) {
 		t.Fatalf("GetProject(out of scope) error = %v", err)
 	}
 
-	if _, err := pool.Exec(ctx, "UPDATE scopes SET status = 'disabled' WHERE id = $1::uuid", platform.Scope.ID); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE scopes SET status = 'disabled' WHERE id = $1::text", platform.Scope.ID); err != nil {
 		t.Fatalf("disable platform scope: %v", err)
 	}
 	filter, err = service.ScopeFilter(ctx, authorization.Subject{UserID: teamUser}, authorization.OrganizationRead)
@@ -84,10 +84,10 @@ func TestRoleInheritanceAndOrganizationFiltering(t *testing.T) {
 	if len(filter.ScopeIDs) != 0 {
 		t.Fatalf("disabled ancestor filter = %#v, want empty", filter.ScopeIDs)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE scopes SET status = 'active' WHERE id = $1::uuid", platform.Scope.ID); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE scopes SET status = 'active' WHERE id = $1::text", platform.Scope.ID); err != nil {
 		t.Fatalf("restore platform scope: %v", err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE scopes SET status = 'disabled' WHERE id = $1::uuid", teamA.Scope.ID); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE scopes SET status = 'disabled' WHERE id = $1::text", teamA.Scope.ID); err != nil {
 		t.Fatalf("disable bound team scope: %v", err)
 	}
 	filter, err = service.ScopeFilter(ctx, authorization.Subject{UserID: teamUser}, authorization.OrganizationRead)
@@ -103,7 +103,7 @@ func TestBootstrapAdminReceivesPlatformAdminBinding(t *testing.T) {
 	pool := authorizationIntegrationPool(t)
 	ctx := context.Background()
 	identityService := identity.NewService(identity.NewStore(pool), 15*time.Minute, 7*24*time.Hour)
-	admin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{Username: "bootstrap", Email: "bootstrap@example.com", Password: "T04 integration password"})
+	admin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{ID: "bootstrap", Email: "bootstrap@example.com", Password: "T04 integration password"})
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
@@ -138,13 +138,13 @@ func TestRoleSeedAndBindingScopeConstraint(t *testing.T) {
 		t.Fatalf("role permissions = %d, want at least 20", permissionCount)
 	}
 	var platformScopeID string
-	if err := pool.QueryRow(ctx, "SELECT scope_id::text FROM platforms WHERE code = 'default'").Scan(&platformScopeID); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT scope_id::text FROM platforms WHERE id = 'default'").Scan(&platformScopeID); err != nil {
 		t.Fatalf("find platform scope: %v", err)
 	}
 	userID := insertUser(t, pool, "scope-constraint@example.com")
 	_, err := pool.Exec(ctx, `
 		INSERT INTO role_bindings (subject_type, subject_id, role_id, scope_id)
-		SELECT 'user', $1::uuid, role.id, $2::uuid FROM roles role WHERE role.name = 'ProjectViewer'`, userID, platformScopeID)
+		SELECT 'user', $1::text, role.id, $2::text FROM roles role WHERE role.name = 'ProjectViewer'`, userID, platformScopeID)
 	if err == nil {
 		t.Fatal("ProjectViewer binding accepted at platform scope")
 	}
@@ -153,7 +153,7 @@ func TestRoleSeedAndBindingScopeConstraint(t *testing.T) {
 func insertUser(t *testing.T, pool *pgxpool.Pool, email string) string {
 	t.Helper()
 	var userID string
-	if err := pool.QueryRow(context.Background(), "INSERT INTO users (email, display_name, password_hash, password_changed_at) VALUES ($1, $2, 'unused', now()) RETURNING id::text", email, email).Scan(&userID); err != nil {
+	if err := pool.QueryRow(context.Background(), "INSERT INTO users (id, email, name, password_hash, password_changed_at) VALUES (gen_random_uuid()::text, $1, $2, 'unused', now()) RETURNING id::text", email, email).Scan(&userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 	return userID
@@ -163,7 +163,7 @@ func bindRole(t *testing.T, pool *pgxpool.Pool, userID, roleName, scopeID string
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO role_bindings (subject_type, subject_id, role_id, scope_id)
-		SELECT 'user', $1::uuid, role.id, $3::uuid FROM roles role WHERE role.name = $2`, userID, roleName, scopeID); err != nil {
+		SELECT 'user', $1::text, role.id, $3::text FROM roles role WHERE role.name = $2`, userID, roleName, scopeID); err != nil {
 		t.Fatalf("bind role: %v", err)
 	}
 }

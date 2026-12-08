@@ -43,7 +43,7 @@ type applicationHandler struct {
 }
 type createApplicationRequest struct {
 	Name               string                              `json:"name"`
-	Code               string                              `json:"code"`
+	ID                 string                              `json:"id"`
 	Description        string                              `json:"description"`
 	Icon               string                              `json:"icon"`
 	ExternalUID        string                              `json:"external_uid"`
@@ -78,7 +78,6 @@ type topologyEdgeRequest struct {
 }
 type updateApplicationRequest struct {
 	Name               *string                              `json:"name"`
-	Code               *string                              `json:"code"`
 	Description        *string                              `json:"description"`
 	Icon               *string                              `json:"icon"`
 	Status             *string                              `json:"status"`
@@ -280,7 +279,7 @@ func (h applicationHandler) create(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &b) {
 		return
 	}
-	v, e := h.service.Create(r.Context(), application.CreateInput{ProjectID: chi.URLParam(r, "projectID"), Name: b.Name, Code: b.Code, Description: b.Description, Icon: b.Icon, RuntimeKind: b.RuntimeKind, ExternalUID: b.ExternalUID, Labels: b.Labels, Critical: b.Critical, TechnicalOwnerIDs: b.TechnicalOwnerIDs, OperationsOwnerIDs: b.OperationsOwnerIDs, Instances: b.Instances, Dependencies: b.Dependencies, Relations: b.Relations})
+	v, e := h.service.Create(r.Context(), application.CreateInput{ProjectID: chi.URLParam(r, "projectID"), Name: b.Name, ID: b.ID, Description: b.Description, Icon: b.Icon, RuntimeKind: b.RuntimeKind, ExternalUID: b.ExternalUID, Labels: b.Labels, Critical: b.Critical, TechnicalOwnerIDs: b.TechnicalOwnerIDs, OperationsOwnerIDs: b.OperationsOwnerIDs, Instances: b.Instances, Dependencies: b.Dependencies, Relations: b.Relations})
 	if e != nil {
 		writeApplicationError(w, r, e)
 		return
@@ -301,7 +300,7 @@ func (h applicationHandler) createBatch(w http.ResponseWriter, r *http.Request) 
 	inputs := make([]application.CreateInput, 0, len(body.Items))
 	for _, item := range body.Items {
 		inputs = append(inputs, application.CreateInput{
-			ProjectID: chi.URLParam(r, "projectID"), Name: item.Name, Code: item.Code,
+			ProjectID: chi.URLParam(r, "projectID"), Name: item.Name, ID: item.ID,
 			Description: item.Description, Icon: item.Icon, RuntimeKind: item.RuntimeKind,
 			ExternalUID: item.ExternalUID, Labels: item.Labels, Critical: item.Critical,
 			TechnicalOwnerIDs: item.TechnicalOwnerIDs, OperationsOwnerIDs: item.OperationsOwnerIDs,
@@ -329,7 +328,7 @@ func (h applicationHandler) update(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &b) {
 		return
 	}
-	v, e := h.service.UpdateInProject(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "applicationID"), application.UpdateInput{Name: b.Name, Code: b.Code, Description: b.Description, Icon: b.Icon, Status: b.Status, RuntimeKind: b.RuntimeKind, ExternalUID: b.ExternalUID, Labels: b.Labels, Critical: b.Critical, TechnicalOwnerIDs: b.TechnicalOwnerIDs, OperationsOwnerIDs: b.OperationsOwnerIDs, Instances: b.Instances, Dependencies: b.Dependencies, Relations: b.Relations})
+	v, e := h.service.UpdateInProject(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "applicationID"), application.UpdateInput{Name: b.Name, Description: b.Description, Icon: b.Icon, Status: b.Status, RuntimeKind: b.RuntimeKind, ExternalUID: b.ExternalUID, Labels: b.Labels, Critical: b.Critical, TechnicalOwnerIDs: b.TechnicalOwnerIDs, OperationsOwnerIDs: b.OperationsOwnerIDs, Instances: b.Instances, Dependencies: b.Dependencies, Relations: b.Relations})
 	if e != nil {
 		writeApplicationError(w, r, e)
 		return

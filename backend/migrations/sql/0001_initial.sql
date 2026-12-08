@@ -66,8 +66,8 @@ CREATE FUNCTION validate_expert_group_member() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    version_id uuid;
-    owner_id uuid;
+    version_id text;
+    owner_id text;
 BEGIN
     version_id := CASE WHEN TG_OP='DELETE' THEN OLD.group_version_id ELSE NEW.group_version_id END;
     SELECT group_id INTO owner_id FROM expert_group_versions WHERE id=version_id;
@@ -117,7 +117,7 @@ $$;
 
 COMMENT ON FUNCTION prune_audit_events(p_cutoff timestamp with time zone, p_export_reference text, p_requested_by text) IS 'Delete exported audit events older than the retention cutoff and append an immutable retention record.';
 
-CREATE FUNCTION resource_scope_contains(ancestor_id uuid, descendant_id uuid) RETURNS boolean
+CREATE FUNCTION resource_scope_contains(ancestor_id text, descendant_id text) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
     WITH RECURSIVE chain(id) AS (
@@ -163,7 +163,7 @@ $$;
 CREATE FUNCTION validate_application_target() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE project_scope uuid; target_scope uuid;
+DECLARE project_scope text; target_scope text;
 BEGIN
   SELECT p.scope_id INTO project_scope FROM applications a JOIN projects p ON p.id=a.project_id WHERE a.id=NEW.application_id AND a.deleted_at IS NULL;
   SELECT scope_id INTO target_scope FROM resources WHERE id=NEW.target_resource_id AND deleted_at IS NULL;
@@ -176,7 +176,7 @@ END; $$;
 CREATE FUNCTION validate_engine_scope_binding() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE engine_scope uuid; engine_status text;
+DECLARE engine_scope text; engine_status text;
 BEGIN
     SELECT scope_id, status INTO engine_scope, engine_status
       FROM engines WHERE id = NEW.engine_id AND deleted_at IS NULL;
@@ -189,7 +189,7 @@ END $$;
 CREATE FUNCTION validate_llm_scope_default() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE endpoint_scope uuid; endpoint_kind text; endpoint_status text;
+DECLARE endpoint_scope text; endpoint_kind text; endpoint_status text;
 BEGIN
   SELECT scope_id, kind, status INTO endpoint_scope, endpoint_kind, endpoint_status
     FROM resources WHERE id = NEW.ai_endpoint_resource_id AND deleted_at IS NULL;
@@ -205,8 +205,8 @@ CREATE FUNCTION validate_organization_scope() RETURNS trigger
     AS $$
 DECLARE
     actual_scope_type text;
-    actual_parent uuid;
-    expected_parent uuid;
+    actual_parent text;
+    expected_parent text;
 BEGIN
     SELECT scope_type, parent_scope_id
       INTO actual_scope_type, actual_parent
@@ -237,7 +237,7 @@ $$;
 CREATE FUNCTION validate_provider_scope_binding() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE provider_scope uuid; provider_status text;
+DECLARE provider_scope text; provider_status text;
 BEGIN
     SELECT scope_id, status INTO provider_scope, provider_status
       FROM providers WHERE id = NEW.provider_id AND deleted_at IS NULL;
@@ -251,8 +251,8 @@ CREATE FUNCTION validate_resource_relation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    source_scope uuid;
-    target_scope uuid;
+    source_scope text;
+    target_scope text;
     cycle_found boolean;
 BEGIN
     IF NEW.source_resource_id = NEW.target_resource_id THEN
@@ -270,7 +270,7 @@ BEGIN
         SELECT relation.target_resource_id
           FROM resource_relations relation
           JOIN reachable ON reachable.id = relation.source_resource_id
-         WHERE relation.id <> COALESCE(NEW.id, '00000000-0000-0000-0000-000000000000')::uuid
+         WHERE relation.id <> COALESCE(NEW.id, '00000000-0000-0000-0000-000000000000')::text
     )
     SELECT EXISTS (SELECT 1 FROM reachable WHERE id = NEW.source_resource_id) INTO cycle_found;
     IF cycle_found THEN
@@ -303,7 +303,7 @@ CREATE FUNCTION validate_resource_scope_move() RETURNS trigger
     AS $$
 DECLARE
     relation record;
-    other_scope uuid;
+    other_scope text;
 BEGIN
     IF NEW.scope_id = OLD.scope_id THEN
         RETURN NEW;
@@ -362,8 +362,8 @@ CREATE FUNCTION validate_scope_default() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    default_scope uuid;
-    resource_scope uuid;
+    default_scope text;
+    resource_scope text;
     scope_status text;
 BEGIN
     SELECT scope_id INTO resource_scope FROM resources WHERE id = NEW.resource_id AND deleted_at IS NULL;
@@ -416,9 +416,9 @@ CREATE FUNCTION validate_skill_scope_default() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    skill_scope uuid;
+    skill_scope text;
     skill_status text;
-    version_skill uuid;
+    version_skill text;
     version_status text;
 BEGIN
     SELECT scope_id, status INTO skill_scope, skill_status
@@ -457,7 +457,7 @@ $$;
 CREATE FUNCTION validate_skill_builtin_default() RETURNS trigger
     LANGUAGE plpgsql AS $$
 DECLARE
-    version_skill uuid;
+    version_skill text;
     version_status text;
 BEGIN
     IF NEW.builtin_default_version_id IS NULL THEN
@@ -477,8 +477,8 @@ $$;
 CREATE FUNCTION validate_skill_file() RETURNS trigger
     LANGUAGE plpgsql AS $$
 DECLARE
-    version_id uuid;
-    owner_id uuid;
+    version_id text;
+    owner_id text;
 BEGIN
     version_id := CASE WHEN TG_OP='DELETE' THEN OLD.version_id ELSE NEW.version_id END;
     SELECT skill_id INTO owner_id FROM skill_versions WHERE id=version_id;
@@ -495,11 +495,11 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 CREATE TABLE ai_workflow_runs (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    workflow_resource_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    workflow_resource_id text NOT NULL,
     workflow_version integer NOT NULL,
     execution_id text NOT NULL,
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     status text DEFAULT 'pending'::text NOT NULL,
     current_node_id text DEFAULT ''::text NOT NULL,
     attempt integer DEFAULT 0 NOT NULL,
@@ -507,7 +507,7 @@ CREATE TABLE ai_workflow_runs (
     state jsonb DEFAULT '{}'::jsonb NOT NULL,
     error_code text DEFAULT ''::text NOT NULL,
     error_message text DEFAULT ''::text NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
@@ -517,9 +517,9 @@ CREATE TABLE ai_workflow_runs (
 );
 
 CREATE TABLE application_dependencies (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    application_id uuid NOT NULL,
-    target_resource_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    application_id text NOT NULL,
+    target_resource_id text NOT NULL,
     dependency_kind text NOT NULL,
     binding jsonb DEFAULT '{}'::jsonb NOT NULL,
     required boolean DEFAULT true NOT NULL,
@@ -532,11 +532,11 @@ CREATE TABLE application_dependencies (
 );
 
 CREATE TABLE application_instances (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    application_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    application_id text NOT NULL,
     name text NOT NULL,
     runtime_kind text NOT NULL,
-    target_resource_id uuid NOT NULL,
+    target_resource_id text NOT NULL,
     selector jsonb DEFAULT '{}'::jsonb NOT NULL,
     log_binding jsonb DEFAULT '{}'::jsonb NOT NULL,
     status text DEFAULT 'unknown'::text NOT NULL,
@@ -552,9 +552,9 @@ CREATE TABLE application_instances (
 );
 
 CREATE TABLE application_relations (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    application_id uuid NOT NULL,
-    target_application_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    application_id text NOT NULL,
+    target_application_id text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -563,10 +563,9 @@ CREATE TABLE application_relations (
 );
 
 CREATE TABLE applications (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    project_id uuid NOT NULL,
+    id text NOT NULL,
+    project_id text NOT NULL,
     name text NOT NULL,
-    code text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     icon text DEFAULT 'AppWindow'::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
@@ -577,9 +576,9 @@ CREATE TABLE applications (
     deleted_at timestamp with time zone,
     runtime_kind text DEFAULT 'virtual_machine'::text NOT NULL,
     critical boolean DEFAULT false NOT NULL,
-    technical_owner_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
-    operations_owner_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
-    CONSTRAINT applications_code_check CHECK ((code ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
+    technical_owner_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    operations_owner_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT applications_id_check CHECK ((id ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
     CONSTRAINT applications_icon_length CHECK (((length(icon) >= 1) AND (length(icon) <= 262144))),
     CONSTRAINT applications_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT applications_runtime_kind_check CHECK ((runtime_kind = ANY (ARRAY['virtual_machine'::text, 'containerized'::text, 'cloud_native'::text]))),
@@ -587,12 +586,12 @@ CREATE TABLE applications (
 );
 
 CREATE TABLE audit_events (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    actor_user_id uuid,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    actor_user_id text,
     action text NOT NULL,
     target_type text DEFAULT ''::text NOT NULL,
     target_id text DEFAULT ''::text NOT NULL,
-    scope_id uuid,
+    scope_id text,
     result text NOT NULL,
     request_id text DEFAULT ''::text NOT NULL,
     client_ip text DEFAULT ''::text NOT NULL,
@@ -606,7 +605,7 @@ CREATE TABLE audit_events (
 );
 
 CREATE TABLE audit_retention_runs (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     cutoff timestamp with time zone NOT NULL,
     export_reference text NOT NULL,
     requested_by text NOT NULL,
@@ -631,9 +630,9 @@ CREATE UNLOGGED TABLE cache_entries (
 );
 
 CREATE TABLE diagnosis_causal_chains (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
-    run_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    session_id text NOT NULL,
+    run_id text NOT NULL,
     version integer NOT NULL,
     status text NOT NULL,
     summary text DEFAULT ''::text NOT NULL,
@@ -649,7 +648,7 @@ CREATE TABLE diagnosis_causal_chains (
 
 CREATE TABLE diagnosis_events (
     id bigint NOT NULL,
-    session_id uuid NOT NULL,
+    session_id text NOT NULL,
     event_type text NOT NULL,
     payload jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -667,10 +666,10 @@ ALTER TABLE diagnosis_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 );
 
 CREATE TABLE diagnosis_evidence (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
-    target_resource_id uuid,
-    source_resource_id uuid,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    session_id text NOT NULL,
+    target_resource_id text,
+    source_resource_id text,
     capability text DEFAULT ''::text NOT NULL,
     collected_at timestamp with time zone NOT NULL,
     window_start timestamp with time zone,
@@ -681,7 +680,7 @@ CREATE TABLE diagnosis_evidence (
     partial boolean DEFAULT false NOT NULL,
     untrusted boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    run_id uuid,
+    run_id text,
     CONSTRAINT diagnosis_evidence_capability_check CHECK ((length(capability) <= 120)),
     CONSTRAINT diagnosis_evidence_check CHECK ((((window_start IS NULL) AND (window_end IS NULL)) OR ((window_start IS NOT NULL) AND (window_end IS NOT NULL) AND (window_start <= window_end)))),
     CONSTRAINT diagnosis_evidence_content_check CHECK ((jsonb_typeof(content) = ANY (ARRAY['object'::text, 'array'::text]))),
@@ -690,12 +689,12 @@ CREATE TABLE diagnosis_evidence (
 );
 
 CREATE TABLE diagnosis_hypotheses (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    session_id text NOT NULL,
     statement text NOT NULL,
     status text NOT NULL,
     confidence numeric(4,3) DEFAULT 0 NOT NULL,
-    evidence_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    evidence_ids text[] DEFAULT '{}'::text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT diagnosis_hypotheses_confidence_check CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric))),
@@ -704,8 +703,8 @@ CREATE TABLE diagnosis_hypotheses (
 );
 
 CREATE TABLE diagnosis_messages (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    session_id text NOT NULL,
     role text NOT NULL,
     content text NOT NULL,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -715,8 +714,8 @@ CREATE TABLE diagnosis_messages (
 );
 
 CREATE TABLE diagnosis_plan_steps (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    plan_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    plan_id text NOT NULL,
     sequence integer NOT NULL,
     phase text NOT NULL,
     status text NOT NULL,
@@ -732,8 +731,8 @@ CREATE TABLE diagnosis_plan_steps (
 );
 
 CREATE TABLE diagnosis_plans (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    session_id text NOT NULL,
     summary text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -741,12 +740,12 @@ CREATE TABLE diagnosis_plans (
 );
 
 CREATE TABLE diagnosis_reports (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    session_id text NOT NULL,
     status text NOT NULL,
     conclusion text DEFAULT ''::text NOT NULL,
     recommendations jsonb DEFAULT '[]'::jsonb NOT NULL,
-    evidence_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    evidence_ids text[] DEFAULT '{}'::text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT diagnosis_reports_conclusion_check CHECK ((length(conclusion) <= 8000)),
     CONSTRAINT diagnosis_reports_recommendations_check CHECK ((jsonb_typeof(recommendations) = 'array'::text)),
@@ -754,10 +753,10 @@ CREATE TABLE diagnosis_reports (
 );
 
 CREATE TABLE diagnosis_runs (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    session_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    session_id text NOT NULL,
     sequence integer NOT NULL,
-    question_message_id uuid,
+    question_message_id text,
     status text DEFAULT 'running'::text NOT NULL,
     started_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
@@ -768,9 +767,9 @@ CREATE TABLE diagnosis_runs (
 );
 
 CREATE TABLE diagnosis_sessions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    actor_user_id uuid,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    scope_id text NOT NULL,
+    actor_user_id text,
     status text NOT NULL,
     title text DEFAULT ''::text NOT NULL,
     error_code text DEFAULT ''::text NOT NULL,
@@ -779,10 +778,10 @@ CREATE TABLE diagnosis_sessions (
     completed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    provider_id uuid,
+    provider_id text,
     model_name text,
-    application_id uuid,
-    application_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    application_id text,
+    application_ids text[] DEFAULT '{}'::text[] NOT NULL,
     application_context jsonb DEFAULT '{}'::jsonb NOT NULL,
     scope_shared boolean DEFAULT false NOT NULL,
     lease_owner text DEFAULT ''::text NOT NULL,
@@ -799,14 +798,14 @@ CREATE TABLE diagnosis_sessions (
 );
 
 CREATE TABLE diagnosis_targets (
-    session_id uuid NOT NULL,
-    resource_id uuid NOT NULL,
+    session_id text NOT NULL,
+    resource_id text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE engine_capability_terms (
     term text NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT engine_capability_terms_term_check CHECK (((length(btrim(term)) >= 1) AND (length(btrim(term)) <= 80)))
 );
@@ -825,8 +824,8 @@ CREATE TABLE engine_execution_events (
 -- never enter this ledger; only successful instruction activation does.
 CREATE TABLE capability_uses (
     kind text NOT NULL CHECK (kind IN ('skill','expert','expert_group')),
-    object_id uuid NOT NULL,
-    version_id uuid NOT NULL,
+    object_id text NOT NULL,
+    version_id text NOT NULL,
     execution_id text NOT NULL,
     PRIMARY KEY(kind,version_id,execution_id)
 );
@@ -834,7 +833,7 @@ CREATE TABLE capability_uses (
 CREATE TABLE engine_execution_tool_calls (
     execution_id text NOT NULL,
     sequence integer NOT NULL,
-    resource_id uuid,
+    resource_id text,
     tool_name text NOT NULL,
     arguments jsonb DEFAULT '{}'::jsonb NOT NULL,
     output jsonb,
@@ -852,19 +851,19 @@ CREATE TABLE engine_execution_tool_calls (
 );
 
 CREATE TABLE engine_scope_bindings (
-    scope_id uuid NOT NULL,
-    engine_id uuid NOT NULL,
+    scope_id text NOT NULL,
+    engine_id text NOT NULL,
     tag text NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT engine_scope_bindings_tag_check CHECK ((tag = ANY (ARRAY['general'::text, 'diagnosis'::text, 'inspection'::text, 'workflow'::text])))
 );
 
 CREATE TABLE engines (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     icon text DEFAULT 'Cpu'::text NOT NULL,
@@ -879,15 +878,15 @@ CREATE TABLE engines (
 );
 
 CREATE TABLE group_members (
-    group_id uuid NOT NULL,
-    user_id uuid NOT NULL,
+    group_id text NOT NULL,
+    user_id text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_by uuid
+    created_by text
 );
 
 CREATE TABLE groups (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
@@ -900,8 +899,8 @@ CREATE TABLE groups (
 );
 
 CREATE TABLE inspection_jobs (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    run_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    run_id text NOT NULL,
     idempotency_key text NOT NULL,
     status text DEFAULT 'queued'::text NOT NULL,
     attempt integer DEFAULT 0 NOT NULL,
@@ -922,12 +921,11 @@ CREATE TABLE inspection_jobs (
 );
 
 CREATE TABLE inspection_tasks (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     cron text NOT NULL,
-    timezone text DEFAULT 'UTC'::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     target_labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -935,16 +933,16 @@ CREATE TABLE inspection_tasks (
     retries integer DEFAULT 1 NOT NULL,
     max_tool_calls integer DEFAULT 12 NOT NULL,
     max_tokens bigint DEFAULT 20000 NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    expert_id uuid,
-    expert_group_id uuid,
-    expert_version_id uuid,
-    expert_group_version_id uuid,
-    skill_id uuid,
-    skill_version_id uuid,
+    expert_id text,
+    expert_group_id text,
+    expert_version_id text,
+    expert_group_version_id text,
+    skill_id text,
+    skill_version_id text,
     CONSTRAINT inspection_tasks_cron_check CHECK (((status = 'draft' OR length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
     CONSTRAINT inspection_tasks_max_tokens_check CHECK (((max_tokens >= 1) AND (max_tokens <= 200000))),
     CONSTRAINT inspection_tasks_max_tool_calls_check CHECK (((max_tool_calls >= 1) AND (max_tool_calls <= 100))),
@@ -954,24 +952,23 @@ CREATE TABLE inspection_tasks (
     CONSTRAINT inspection_tasks_labels_check CHECK ((jsonb_typeof(labels) = 'object'::text)),
     CONSTRAINT inspection_tasks_target_labels_check CHECK ((jsonb_typeof(target_labels) = 'object'::text)),
     CONSTRAINT inspection_tasks_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 3600))),
-    CONSTRAINT inspection_tasks_timezone_check CHECK (((length(btrim(timezone)) >= 1) AND (length(btrim(timezone)) <= 100))),
     CONSTRAINT inspection_tasks_expert_choice_check CHECK (NOT (expert_id IS NOT NULL AND expert_group_id IS NOT NULL)),
     CONSTRAINT inspection_tasks_expert_version_check CHECK ((expert_version_id IS NULL OR expert_id IS NOT NULL) AND (expert_group_version_id IS NULL OR expert_group_id IS NOT NULL)),
     CONSTRAINT inspection_tasks_skill_version_check CHECK (skill_version_id IS NULL OR skill_id IS NOT NULL)
 );
 
 CREATE TABLE inspection_task_targets (
-    task_id uuid NOT NULL,
-    resource_id uuid,
-    application_id uuid,
-    scope_id uuid,
+    task_id text NOT NULL,
+    resource_id text,
+    application_id text,
+    scope_id text,
     CONSTRAINT inspection_task_targets_exactly_one_target CHECK ((num_nonnulls(resource_id, application_id, scope_id) = 1))
 );
 
 CREATE TABLE inspection_runs (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    task_id uuid,
-    scope_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    task_id text,
+    scope_id text NOT NULL,
     window_start timestamp with time zone NOT NULL,
     window_end timestamp with time zone NOT NULL,
     trigger text NOT NULL,
@@ -999,10 +996,10 @@ CREATE TABLE inspection_runs (
 );
 
 CREATE TABLE inspection_alerts (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    run_id uuid NOT NULL,
-    task_id uuid,
-    scope_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    run_id text NOT NULL,
+    task_id text,
+    scope_id text NOT NULL,
     severity text NOT NULL,
     title text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1011,9 +1008,9 @@ CREATE TABLE inspection_alerts (
 );
 
 CREATE TABLE mcp_server_snapshots (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    server_resource_id uuid NOT NULL,
-    scope_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    server_resource_id text NOT NULL,
+    scope_id text NOT NULL,
     protocol_version text DEFAULT ''::text NOT NULL,
     server_name text DEFAULT ''::text NOT NULL,
     server_version text DEFAULT ''::text NOT NULL,
@@ -1028,17 +1025,17 @@ CREATE TABLE mcp_server_snapshots (
 );
 
 CREATE TABLE notification_channel_test_limits (
-    channel_id uuid NOT NULL,
-    scope_id uuid NOT NULL,
+    channel_id text NOT NULL,
+    scope_id text NOT NULL,
     window_started_at timestamp with time zone NOT NULL,
     attempts integer NOT NULL,
     CONSTRAINT notification_channel_test_limits_attempts_check CHECK ((attempts > 0))
 );
 
 CREATE TABLE notification_channel_versions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    channel_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    scope_id text NOT NULL,
+    channel_id text NOT NULL,
     version integer NOT NULL,
     provider_config_ciphertext bytea DEFAULT '\x'::bytea NOT NULL,
     provider_config_hash text NOT NULL,
@@ -1049,8 +1046,8 @@ CREATE TABLE notification_channel_versions (
 );
 
 CREATE TABLE notification_channels (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
     kind text NOT NULL,
     webhook_url text NOT NULL,
@@ -1070,22 +1067,21 @@ CREATE TABLE notification_channels (
 );
 
 CREATE TABLE inspection_notification_rules (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     conditions jsonb DEFAULT '[]'::jsonb NOT NULL,
     condition_match text DEFAULT 'all'::text NOT NULL,
     active_start text DEFAULT ''::text NOT NULL,
     active_end text DEFAULT ''::text NOT NULL,
-    timezone text DEFAULT ''::text NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
     subject_template text NOT NULL,
     body_template text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    CONSTRAINT inspection_notification_rules_active_window_check CHECK (((active_start = ''::text AND active_end = ''::text AND timezone = ''::text) OR (active_start ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text AND active_end ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text AND length(btrim(timezone)) >= 1))),
+    CONSTRAINT inspection_notification_rules_active_window_check CHECK ((active_start = ''::text AND active_end = ''::text) OR (active_start ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text AND active_end ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text)),
     CONSTRAINT inspection_notification_rules_conditions_check CHECK ((jsonb_typeof(conditions) = 'array'::text)),
     CONSTRAINT inspection_notification_rules_condition_match_check CHECK ((condition_match = ANY (ARRAY['all'::text, 'any'::text]))),
     CONSTRAINT inspection_notification_rules_name_check CHECK (((length(btrim(name)) >= 1) AND (length(name) <= 120))),
@@ -1096,16 +1092,16 @@ CREATE TABLE inspection_notification_rules (
 );
 
 CREATE TABLE inspection_notification_rule_channels (
-    rule_id uuid NOT NULL,
-    channel_id uuid NOT NULL
+    rule_id text NOT NULL,
+    channel_id text NOT NULL
 );
 
 CREATE TABLE inspection_run_notifications (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    run_id uuid NOT NULL,
-    scope_id uuid NOT NULL,
-    rule_id uuid,
-    channel_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    run_id text NOT NULL,
+    scope_id text NOT NULL,
+    rule_id text,
+    channel_id text NOT NULL,
     subject text DEFAULT ''::text NOT NULL,
     message text DEFAULT ''::text NOT NULL,
     status text DEFAULT 'queued'::text NOT NULL,
@@ -1124,12 +1120,12 @@ CREATE TABLE inspection_run_notifications (
 );
 
 CREATE TABLE expert_versions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    expert_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    expert_id text NOT NULL,
     version integer NOT NULL,
     config jsonb NOT NULL,
     status text DEFAULT 'draft'::text NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
     deleted_at timestamp with time zone,
@@ -1139,12 +1135,11 @@ CREATE TABLE expert_versions (
 );
 
 CREATE TABLE experts (
-    id uuid NOT NULL,
+    id text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     source text DEFAULT 'user'::text NOT NULL,
     name text NOT NULL,
-    identifier text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     config jsonb DEFAULT '{}'::jsonb NOT NULL,
     tags jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -1153,8 +1148,8 @@ CREATE TABLE experts (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     CONSTRAINT experts_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
-    CONSTRAINT experts_identifier_check CHECK (((length(btrim(identifier)) >= 1) AND (length(btrim(identifier)) <= 200))),
-    CONSTRAINT experts_identifier_no_whitespace CHECK ((identifier !~ '[[:space:]]'::text)),
+    CONSTRAINT experts_id_check CHECK (((length(btrim(id)) >= 1) AND (length(btrim(id)) <= 200))),
+    CONSTRAINT experts_id_no_whitespace CHECK ((id !~ '[[:space:]]'::text)),
     CONSTRAINT experts_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT experts_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
     CONSTRAINT experts_source_check CHECK ((source = ANY (ARRAY['user'::text, 'built-in'::text]))),
@@ -1163,12 +1158,11 @@ CREATE TABLE experts (
 );
 
 CREATE TABLE expert_groups (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     source text DEFAULT 'user'::text NOT NULL,
     name text NOT NULL,
-    identifier text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     config jsonb DEFAULT '{}'::jsonb NOT NULL,
     tags jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -1177,8 +1171,8 @@ CREATE TABLE expert_groups (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     CONSTRAINT expert_groups_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
-    CONSTRAINT expert_groups_identifier_check CHECK (((length(btrim(identifier)) >= 1) AND (length(btrim(identifier)) <= 200))),
-    CONSTRAINT expert_groups_identifier_no_whitespace CHECK ((identifier !~ '[[:space:]]'::text)),
+    CONSTRAINT expert_groups_id_check CHECK (((length(btrim(id)) >= 1) AND (length(btrim(id)) <= 200))),
+    CONSTRAINT expert_groups_id_no_whitespace CHECK ((id !~ '[[:space:]]'::text)),
     CONSTRAINT expert_groups_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT expert_groups_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
     CONSTRAINT expert_groups_source_check CHECK ((source = ANY (ARRAY['user'::text, 'built-in'::text]))),
@@ -1187,12 +1181,12 @@ CREATE TABLE expert_groups (
 );
 
 CREATE TABLE expert_group_versions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    group_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    group_id text NOT NULL,
     version integer NOT NULL,
     config jsonb NOT NULL,
     status text DEFAULT 'draft'::text NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
     deleted_at timestamp with time zone,
@@ -1203,32 +1197,31 @@ CREATE TABLE expert_group_versions (
 );
 
 CREATE TABLE expert_group_members (
-    group_version_id uuid NOT NULL,
+    group_version_id text NOT NULL,
     position integer NOT NULL,
-    expert_id uuid NOT NULL,
-    expert_version_id uuid NOT NULL,
+    expert_id text NOT NULL,
+    expert_version_id text NOT NULL,
     responsibility text DEFAULT ''::text NOT NULL,
     CONSTRAINT expert_group_members_position_check CHECK ((position >= 0)),
     CONSTRAINT expert_group_members_responsibility_check CHECK ((length(responsibility) <= 1000))
 );
 
 CREATE TABLE platforms (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
+    id text NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
-    code text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     icon text DEFAULT 'platform'::text NOT NULL,
-    CONSTRAINT platforms_code_check CHECK ((code ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
+    CONSTRAINT platforms_id_check CHECK ((id ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
     CONSTRAINT platforms_icon_length CHECK (((length(icon) >= 1) AND (length(icon) <= 262144))),
     CONSTRAINT platforms_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120)))
 );
 
 CREATE TABLE project_topology_annotations (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    project_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    project_id text NOT NULL,
     name text NOT NULL,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1238,10 +1231,10 @@ CREATE TABLE project_topology_annotations (
 );
 
 CREATE TABLE project_topology_edges (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    project_id uuid NOT NULL,
-    source_node_id uuid NOT NULL,
-    target_node_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    project_id text NOT NULL,
+    source_node_id text NOT NULL,
+    target_node_id text NOT NULL,
     relation text NOT NULL,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1251,8 +1244,8 @@ CREATE TABLE project_topology_edges (
 );
 
 CREATE TABLE project_topology_positions (
-    project_id uuid NOT NULL,
-    node_id uuid NOT NULL,
+    project_id text NOT NULL,
+    node_id text NOT NULL,
     position_x integer NOT NULL,
     position_y integer NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1261,18 +1254,17 @@ CREATE TABLE project_topology_positions (
 );
 
 CREATE TABLE project_topology_resources (
-    project_id uuid NOT NULL,
-    resource_id uuid NOT NULL,
+    project_id text NOT NULL,
+    resource_id text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE projects (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    platform_id uuid NOT NULL,
-    team_id uuid NOT NULL,
+    id text NOT NULL,
+    scope_id text NOT NULL,
+    platform_id text NOT NULL,
+    team_id text NOT NULL,
     name text NOT NULL,
-    code text NOT NULL,
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1280,9 +1272,9 @@ CREATE TABLE projects (
     icon text DEFAULT 'project'::text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     importance_level text NOT NULL,
-    technical_owner_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
-    operations_owner_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
-    CONSTRAINT projects_code_check CHECK ((code ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
+    technical_owner_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    operations_owner_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT projects_id_check CHECK ((id ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
     CONSTRAINT projects_icon_length CHECK (((length(icon) >= 1) AND (length(icon) <= 262144))),
     CONSTRAINT projects_importance_level_check CHECK ((importance_level = ANY (ARRAY['ITP1'::text, 'ITP2'::text, 'ITP3'::text, 'ITP4'::text]))),
     CONSTRAINT projects_labels_check CHECK ((jsonb_typeof(labels) = 'object'::text)),
@@ -1290,19 +1282,19 @@ CREATE TABLE projects (
 );
 
 CREATE TABLE provider_scope_bindings (
-    scope_id uuid NOT NULL,
-    provider_id uuid NOT NULL,
+    scope_id text NOT NULL,
+    provider_id text NOT NULL,
     tag text NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT provider_scope_bindings_tag_check CHECK ((tag = ANY (ARRAY['general'::text, 'diagnosis'::text, 'inspection'::text, 'workflow'::text])))
 );
 
 CREATE TABLE providers (
-    id uuid NOT NULL,
+    id text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
     config jsonb DEFAULT '{}'::jsonb NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
@@ -1323,20 +1315,20 @@ CREATE TABLE providers (
 );
 
 CREATE TABLE repository_bundles (
-    resource_id uuid NOT NULL,
+    resource_id text NOT NULL,
     bundle bytea NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE resource_connection_checks (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    resource_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    resource_id text NOT NULL,
     status text NOT NULL,
     error_category text DEFAULT ''::text NOT NULL,
     message text DEFAULT ''::text NOT NULL,
     latency_ms bigint DEFAULT 0 NOT NULL,
     capabilities text[] DEFAULT '{}'::text[] NOT NULL,
-    checked_by uuid,
+    checked_by text,
     checked_at timestamp with time zone DEFAULT now() NOT NULL,
     endpoint text DEFAULT ''::text NOT NULL,
     CONSTRAINT resource_connection_checks_error_category_check CHECK ((error_category = ANY (ARRAY[''::text, 'configuration'::text, 'authentication'::text, 'timeout'::text, 'rate_limited'::text, 'response_too_large'::text, 'upstream'::text, 'unsupported'::text, 'internal'::text]))),
@@ -1346,15 +1338,15 @@ CREATE TABLE resource_connection_checks (
 );
 
 CREATE TABLE resource_relations (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    source_resource_id uuid NOT NULL,
-    target_resource_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    source_resource_id text NOT NULL,
+    target_resource_id text NOT NULL,
     relation_type text NOT NULL,
     attributes jsonb DEFAULT '{}'::jsonb NOT NULL,
     discovery_source text DEFAULT 'manual'::text NOT NULL,
     confidence numeric(5,4) DEFAULT 1 NOT NULL,
     confirmed boolean DEFAULT true NOT NULL,
-    created_by uuid,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT resource_relations_attributes_check CHECK ((jsonb_typeof(attributes) = 'object'::text)),
     CONSTRAINT resource_relations_confidence_check CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric))),
@@ -1363,36 +1355,36 @@ CREATE TABLE resource_relations (
 );
 
 CREATE TABLE resource_role_bindings (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     subject_type text NOT NULL,
-    subject_id uuid NOT NULL,
-    role_id uuid NOT NULL,
-    resource_id uuid NOT NULL,
-    created_by uuid,
+    subject_id text NOT NULL,
+    role_id text NOT NULL,
+    resource_id text NOT NULL,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT resource_role_bindings_subject_type_check CHECK ((subject_type = ANY (ARRAY['user'::text, 'group'::text])))
 );
 
 CREATE TABLE resource_role_permissions (
-    role_id uuid NOT NULL,
+    role_id text NOT NULL,
     permission text NOT NULL
 );
 
 CREATE TABLE resource_roles (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     name text NOT NULL,
     builtin boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE resource_schemas (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     kind text NOT NULL,
     version integer NOT NULL,
     schema jsonb NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    display_name text DEFAULT ''::text NOT NULL,
+    name text DEFAULT ''::text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
     icon text DEFAULT 'resource'::text NOT NULL,
     CONSTRAINT resource_schemas_kind_check CHECK (((length(btrim(kind)) >= 1) AND (length(btrim(kind)) <= 120))),
@@ -1402,9 +1394,9 @@ CREATE TABLE resource_schemas (
 );
 
 CREATE TABLE resources (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     kind text NOT NULL,
     schema_version integer DEFAULT 1 NOT NULL,
     name text NOT NULL,
@@ -1416,11 +1408,11 @@ CREATE TABLE resources (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     subtype text DEFAULT ''::text NOT NULL,
-    agent_ref uuid,
+    agent_ref text,
     credential_ciphertext bytea,
     credential_key_version text DEFAULT ''::text NOT NULL,
     credential_purpose text DEFAULT ''::text NOT NULL,
-    updated_by uuid,
+    updated_by text,
     updated_by_name text NOT NULL DEFAULT '系统',
     CONSTRAINT resources_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
     CONSTRAINT resources_credential_purpose_check CHECK ((length(credential_purpose) <= 500)),
@@ -1434,22 +1426,22 @@ CREATE TABLE resources (
 );
 
 CREATE TABLE role_bindings (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     subject_type text NOT NULL,
-    subject_id uuid NOT NULL,
-    role_id uuid NOT NULL,
-    scope_id uuid NOT NULL,
+    subject_id text NOT NULL,
+    role_id text NOT NULL,
+    scope_id text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT role_bindings_subject_type_check CHECK ((subject_type = ANY (ARRAY['user'::text, 'group'::text])))
 );
 
 CREATE TABLE role_permissions (
-    role_id uuid NOT NULL,
+    role_id text NOT NULL,
     permission text NOT NULL
 );
 
 CREATE TABLE roles (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     name text NOT NULL,
     scope_type text NOT NULL,
     builtin boolean DEFAULT true NOT NULL,
@@ -1458,19 +1450,19 @@ CREATE TABLE roles (
 );
 
 CREATE TABLE scope_defaults (
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     default_key text NOT NULL,
-    resource_id uuid NOT NULL,
+    resource_id text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT scope_defaults_default_key_check CHECK (((length(btrim(default_key)) >= 1) AND (length(btrim(default_key)) <= 120)))
 );
 
 CREATE TABLE scopes (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_type text NOT NULL,
-    parent_scope_id uuid,
+    parent_scope_id text,
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1481,8 +1473,8 @@ CREATE TABLE scopes (
 );
 
 CREATE TABLE sessions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    user_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    user_id text NOT NULL,
     access_token_hash bytea NOT NULL,
     refresh_token_hash bytea NOT NULL,
     access_expires_at timestamp with time zone NOT NULL,
@@ -1497,18 +1489,18 @@ CREATE TABLE sessions (
 );
 
 CREATE TABLE skill_scope_defaults (
-    scope_id uuid NOT NULL,
-    skill_id uuid NOT NULL,
-    skill_version_id uuid NOT NULL,
-    created_by uuid,
+    scope_id text NOT NULL,
+    skill_id text NOT NULL,
+    skill_version_id text NOT NULL,
+    created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE skill_versions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    skill_id uuid NOT NULL,
-    source_version_id uuid,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    skill_id text NOT NULL,
+    source_version_id text,
     version integer NOT NULL CHECK (version > 0),
     document jsonb NOT NULL CHECK (jsonb_typeof(document)='object'),
     content_sha256 text NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
@@ -1516,8 +1508,8 @@ CREATE TABLE skill_versions (
     release_note text NOT NULL DEFAULT '' CHECK (length(release_note) <= 2000),
     issues jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(issues)='array'),
     status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','disabled')),
-    created_by uuid,
-    published_by uuid,
+    created_by text,
+    published_by text,
     published_by_name text NOT NULL DEFAULT '',
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     published_at timestamp with time zone,
@@ -1526,7 +1518,7 @@ CREATE TABLE skill_versions (
 );
 
 CREATE TABLE skill_files (
-    version_id uuid NOT NULL,
+    version_id text NOT NULL,
     path text NOT NULL,
     size integer NOT NULL CHECK (size BETWEEN 0 AND 8388608),
     sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
@@ -1539,10 +1531,10 @@ CREATE TABLE skill_files (
 CREATE TABLE skills (
     description text NOT NULL DEFAULT '',
     source text NOT NULL DEFAULT 'user' CHECK (source IN ('user','imported','built-in')),
-    builtin_default_version_id uuid,
-    id uuid NOT NULL,
+    builtin_default_version_id text,
+    id text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
-    scope_id uuid NOT NULL,
+    scope_id text NOT NULL,
     name text NOT NULL,
     tags jsonb DEFAULT '[]'::jsonb NOT NULL,
     maintainer text DEFAULT ''::text NOT NULL,
@@ -1550,16 +1542,17 @@ CREATE TABLE skills (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
+    CONSTRAINT skills_id_check CHECK (((length(btrim(id)) >= 1) AND (length(btrim(id)) <= 200))),
+    CONSTRAINT skills_id_no_whitespace CHECK ((id !~ '[[:space:]]'::text)),
     CONSTRAINT skills_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
-    CONSTRAINT skills_name_no_whitespace CHECK ((name !~ '[[:space:]]'::text)),
     CONSTRAINT skills_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text]))),
     CONSTRAINT skills_tags_check CHECK ((jsonb_typeof(tags) = 'array'::text))
 );
 
 CREATE TABLE teams (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    scope_id uuid NOT NULL,
-    platform_id uuid NOT NULL,
+    id text DEFAULT gen_random_uuid()::text NOT NULL,
+    scope_id text NOT NULL,
+    platform_id text NOT NULL,
     name text NOT NULL,
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1567,7 +1560,7 @@ CREATE TABLE teams (
     deleted_at timestamp with time zone,
     icon text DEFAULT 'team'::text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
-    owner_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    owner_ids text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT teams_description_check CHECK ((length(description) <= 1000)),
     CONSTRAINT teams_icon_length CHECK (((length(icon) >= 1) AND (length(icon) <= 262144))),
     CONSTRAINT teams_labels_check CHECK ((jsonb_typeof(labels) = 'object'::text)),
@@ -1575,14 +1568,13 @@ CREATE TABLE teams (
 );
 
 CREATE TABLE users (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id text NOT NULL,
     email text,
-    display_name text NOT NULL,
+    name text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    username text DEFAULT ('user-'::text || "left"(replace((gen_random_uuid())::text, '-'::text, ''::text), 16)) NOT NULL,
     phone text,
     theme text DEFAULT 'auto'::text NOT NULL,
     sidebar_mode text DEFAULT 'fixed'::text NOT NULL,
@@ -1595,13 +1587,13 @@ CREATE TABLE users (
     must_change_password boolean DEFAULT false NOT NULL,
     CONSTRAINT users_avatar_content_type_check CHECK ((avatar_content_type = ANY (ARRAY['image/jpeg'::text, 'image/png'::text]))),
     CONSTRAINT users_avatar_data_check CHECK ((((avatar_data IS NULL) AND (avatar_content_type IS NULL) AND (avatar_updated_at IS NULL)) OR ((avatar_data IS NOT NULL) AND (avatar_content_type IS NOT NULL) AND (avatar_updated_at IS NOT NULL)))),
-    CONSTRAINT users_display_name_check CHECK (((length(btrim(display_name)) >= 1) AND (length(btrim(display_name)) <= 120))),
+    CONSTRAINT users_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT users_email_nonempty CHECK (((email IS NULL) OR (length(btrim(email)) > 0))),
     CONSTRAINT users_phone_format CHECK (((phone IS NULL) OR (phone ~ '^\+?[0-9]{3,32}$'::text))),
     CONSTRAINT users_sidebar_mode_check CHECK ((sidebar_mode = ANY (ARRAY['fixed'::text, 'hover'::text]))),
     CONSTRAINT users_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'locked'::text]))),
     CONSTRAINT users_theme_check CHECK ((theme = ANY (ARRAY['auto'::text, 'light'::text, 'dark'::text]))),
-    CONSTRAINT users_username_format CHECK ((username ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'::text))
+    CONSTRAINT users_id_format CHECK ((id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'::text))
 );
 
 INSERT INTO authorization_revision VALUES (true, 234);
@@ -1621,7 +1613,7 @@ INSERT INTO engine_scope_bindings VALUES ('2817fc61-c924-4760-84a7-06a0d3f8995f'
 
 INSERT INTO engines VALUES ('a6689eb4-6fad-415f-87b4-d436d54d4cdc', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'OpsSeek Engine', '统一承载诊断、巡检、技能和工作流的智能执行引擎。', 'lucide:Cpu', '{"capabilities": ["智能体循环", "上下文编排", "工具调用", "工具网关", "技能编排", "专家路由", "结构化输出", "检索增强", "工作流编排", "流式事件"]}', 'active', '2026-10-22 01:22:40.306365+00', '2026-10-22 01:22:40.306365+00', NULL);
 
-INSERT INTO platforms VALUES ('0e2355e0-eda3-4810-a9f3-4d78f9ecccd5', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'OpsSeek', 'default', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL, 'lucide:Building2');
+INSERT INTO platforms (id, scope_id, name, created_at, updated_at, deleted_at, icon) VALUES ('default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'OpsSeek', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL, 'lucide:Building2');
 
 INSERT INTO resource_role_permissions VALUES ('9cc6ce00-5f1e-4cca-be06-bceb4ece9806', 'inspection:execute');
 INSERT INTO resource_role_permissions VALUES ('9cc6ce00-5f1e-4cca-be06-bceb4ece9806', 'inspection:manage');
@@ -1905,9 +1897,6 @@ ALTER TABLE ONLY application_relations
 ALTER TABLE ONLY applications
     ADD CONSTRAINT applications_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY applications
-    ADD CONSTRAINT applications_project_id_code_key UNIQUE (project_id, code);
-
 ALTER TABLE ONLY audit_events
     ADD CONSTRAINT audit_events_pkey PRIMARY KEY (id);
 
@@ -2083,9 +2072,6 @@ ALTER TABLE ONLY expert_group_members
     ADD CONSTRAINT expert_group_members_version_expert_key UNIQUE (group_version_id, expert_id);
 
 ALTER TABLE ONLY platforms
-    ADD CONSTRAINT platforms_code_key UNIQUE (code);
-
-ALTER TABLE ONLY platforms
     ADD CONSTRAINT platforms_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY platforms
@@ -2108,9 +2094,6 @@ ALTER TABLE ONLY projects
 
 ALTER TABLE ONLY projects
     ADD CONSTRAINT projects_scope_id_key UNIQUE (scope_id);
-
-ALTER TABLE ONLY projects
-    ADD CONSTRAINT projects_team_id_code_key UNIQUE (team_id, code);
 
 ALTER TABLE ONLY provider_scope_bindings
     ADD CONSTRAINT provider_scope_bindings_pkey PRIMARY KEY (scope_id, tag);
@@ -2331,8 +2314,6 @@ CREATE INDEX expert_versions_expert_idx ON expert_versions USING btree (expert_i
 
 CREATE INDEX expert_versions_published_idx ON expert_versions USING btree (expert_id, version DESC) WHERE (status = 'published'::text);
 
-CREATE UNIQUE INDEX experts_scope_identifier_unique ON experts USING btree (scope_id, lower(identifier)) WHERE (deleted_at IS NULL);
-
 CREATE INDEX experts_scope_idx ON experts USING btree (scope_id) WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX experts_scope_name_unique ON experts USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
@@ -2342,8 +2323,6 @@ CREATE INDEX expert_group_members_expert_idx ON expert_group_members USING btree
 CREATE INDEX expert_group_versions_group_idx ON expert_group_versions USING btree (group_id, version DESC);
 
 CREATE INDEX expert_group_versions_published_idx ON expert_group_versions USING btree (group_id, version DESC) WHERE (status = 'published'::text);
-
-CREATE UNIQUE INDEX expert_groups_scope_identifier_unique ON expert_groups USING btree (scope_id, lower(identifier)) WHERE (deleted_at IS NULL);
 
 CREATE INDEX expert_groups_scope_idx ON expert_groups USING btree (scope_id) WHERE (deleted_at IS NULL);
 
@@ -2407,8 +2386,6 @@ CREATE INDEX sessions_user_id_idx ON sessions USING btree (user_id, created_at D
 
 CREATE INDEX skill_versions_skill_idx ON skill_versions USING btree (skill_id, version DESC);
 
-CREATE UNIQUE INDEX skills_name_unique ON skills USING btree (lower(name)) WHERE (deleted_at IS NULL);
-
 CREATE INDEX skills_scope_idx ON skills USING btree (scope_id) WHERE (deleted_at IS NULL);
 
 
@@ -2417,8 +2394,6 @@ CREATE INDEX teams_platform_id_idx ON teams USING btree (platform_id) WHERE (del
 CREATE UNIQUE INDEX users_email_unique ON users USING btree (lower(email)) WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX users_phone_unique ON users USING btree (phone) WHERE ((deleted_at IS NULL) AND (phone IS NOT NULL) AND (phone <> ''::text));
-
-CREATE UNIQUE INDEX users_username_unique ON users USING btree (lower(username)) WHERE (deleted_at IS NULL);
 
 CREATE TRIGGER ai_workflow_runs_updated_at BEFORE UPDATE ON ai_workflow_runs FOR EACH ROW EXECUTE FUNCTION ai_workflow_runs_touch();
 
@@ -2932,14 +2907,14 @@ CREATE VIEW capability_reference_sources AS
       CROSS JOIN LATERAL capability_bindings(r.config) b WHERE r.kind='Workflow' AND r.deleted_at IS NULL
     UNION ALL SELECT u.kind,u.object_id::text,u.version_id::text,'execution',u.execution_id,'历史执行',NULL::text,NULL::text FROM capability_uses u;
 
-CREATE FUNCTION capability_references(p_kind text,p_id uuid,p_version uuid DEFAULT NULL)
+CREATE FUNCTION capability_references(p_kind text,p_id text,p_version text DEFAULT NULL)
 RETURNS TABLE(kind text,id text,name text) LANGUAGE sql STABLE AS $$
     SELECT DISTINCT r.kind,r.id,r.name FROM capability_reference_sources r
      WHERE r.target_kind=p_kind AND r.object_id=p_id::text
        AND (p_version IS NULL OR r.version_id IS NULL OR r.version_id=p_version::text);
 $$;
 
-CREATE FUNCTION assert_capability_mutable(p_kind text,p_id uuid,p_version uuid DEFAULT NULL)
+CREATE FUNCTION assert_capability_mutable(p_kind text,p_id text,p_version text DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
     builtin boolean;
@@ -2956,13 +2931,13 @@ $$;
 CREATE FUNCTION guard_capability_delete() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     kind text := TG_ARGV[0];
-    owner_id uuid;
-    version_id uuid;
+    owner_id text;
+    version_id text;
 BEGIN
     IF OLD.deleted_at IS NOT NULL THEN RAISE EXCEPTION 'deleted capability cannot be changed' USING ERRCODE='23514'; END IF;
     IF NEW.deleted_at IS DISTINCT FROM OLD.deleted_at THEN
         IF TG_NARGS=2 THEN
-            owner_id := (to_jsonb(OLD)->>TG_ARGV[1])::uuid;
+            owner_id := (to_jsonb(OLD)->>TG_ARGV[1])::text;
             version_id := OLD.id;
         ELSE owner_id:=OLD.id; END IF;
         PERFORM assert_capability_mutable(kind,owner_id,version_id);
@@ -2973,23 +2948,23 @@ $$;
 
 -- Resolves unversioned configuration references to an exact published version.
 CREATE FUNCTION resolve_capability_version(p_kind text,p_id text,p_version text)
-RETURNS uuid LANGUAGE plpgsql AS $$
+RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
-    chosen uuid;
+    chosen text;
 BEGIN
     IF p_kind='skill' THEN
         SELECT v.id INTO chosen FROM skills s JOIN skill_versions v ON v.skill_id=s.id
-        WHERE s.id=p_id::uuid AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
-          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::uuid)
+        WHERE s.id=p_id::text AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
+          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::text)
         ORDER BY (v.id=s.builtin_default_version_id) DESC NULLS LAST,v.version DESC LIMIT 1;
     ELSIF p_kind='expert' THEN
         SELECT v.id INTO chosen FROM experts s JOIN expert_versions v ON v.expert_id=s.id
-        WHERE s.id=p_id::uuid AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
-          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::uuid) ORDER BY v.version DESC LIMIT 1;
+        WHERE s.id=p_id::text AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
+          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::text) ORDER BY v.version DESC LIMIT 1;
     ELSE
         SELECT v.id INTO chosen FROM expert_groups s JOIN expert_group_versions v ON v.group_id=s.id
-        WHERE s.id=p_id::uuid AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
-          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::uuid) ORDER BY v.version DESC LIMIT 1;
+        WHERE s.id=p_id::text AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
+          AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::text) ORDER BY v.version DESC LIMIT 1;
     END IF;
     IF chosen IS NULL THEN RAISE EXCEPTION 'capability version is unavailable' USING ERRCODE='23514'; END IF;
     RETURN chosen;
@@ -3042,9 +3017,9 @@ BEGIN
     ELSIF TG_TABLE_NAME='inspection_tasks' THEN
         IF NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
         data:=pin_capability_bindings(to_jsonb(NEW));
-        NEW.skill_version_id:=(data->>'skill_version_id')::uuid;
-        NEW.expert_version_id:=(data->>'expert_version_id')::uuid;
-        NEW.expert_group_version_id:=(data->>'expert_group_version_id')::uuid;
+        NEW.skill_version_id:=(data->>'skill_version_id')::text;
+        NEW.expert_version_id:=(data->>'expert_version_id')::text;
+        NEW.expert_group_version_id:=(data->>'expert_group_version_id')::text;
     ELSIF TG_TABLE_NAME='inspection_runs' THEN
         NEW.task_snapshot:=pin_capability_bindings(NEW.task_snapshot);
     ELSIF TG_TABLE_NAME='skill_scope_defaults' THEN

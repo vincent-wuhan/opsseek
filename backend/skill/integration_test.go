@@ -70,7 +70,7 @@ func TestSkillPublisherSnapshot(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT id::text FROM scopes WHERE scope_type='platform'").Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO users (display_name,password_hash) VALUES ('发布者甲','unused') RETURNING id::text`).Scan(&publisher); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO users (id,name,password_hash) VALUES (gen_random_uuid()::text,'发布者甲','unused') RETURNING id::text`).Scan(&publisher); err != nil {
 		t.Fatal(err)
 	}
 	ctx = authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope}})
@@ -91,7 +91,7 @@ func TestSkillPublisherSnapshot(t *testing.T) {
 	if err != nil || published.PublishedBy == nil || *published.PublishedBy != publisher || published.PublishedByName != "发布者甲" {
 		t.Fatalf("publisher: %+v %v", published, err)
 	}
-	if _, err = pool.Exec(ctx, `UPDATE users SET display_name='新名称' WHERE id=$1::uuid`, publisher); err != nil {
+	if _, err = pool.Exec(ctx, `UPDATE users SET name='新名称' WHERE id=$1::text`, publisher); err != nil {
 		t.Fatal(err)
 	}
 	history, err := service.ListVersions(ctx, v.SkillID)
@@ -101,7 +101,7 @@ func TestSkillPublisherSnapshot(t *testing.T) {
 	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `DELETE FROM users WHERE id=$1::uuid`, publisher); err != nil {
+	if _, err = pool.Exec(ctx, `DELETE FROM users WHERE id=$1::text`, publisher); err != nil {
 		t.Fatal(err)
 	}
 	retained, err := service.GetVersion(ctx, v.ID)
@@ -197,10 +197,10 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		t.Fatalf("resolve explicit skill: %+v %v", resolved, err)
 	}
 	for _, statement := range []string{
-		"UPDATE skill_versions SET document='{}' WHERE id=$1::uuid",
-		"UPDATE skill_files SET content='' WHERE version_id=$1::uuid",
-		"DELETE FROM skill_files WHERE version_id=$1::uuid",
-		"INSERT INTO skill_files SELECT version_id,'extra',size,sha256,content FROM skill_files WHERE version_id=$1::uuid LIMIT 1",
+		"UPDATE skill_versions SET document='{}' WHERE id=$1::text",
+		"UPDATE skill_files SET content='' WHERE version_id=$1::text",
+		"DELETE FROM skill_files WHERE version_id=$1::text",
+		"INSERT INTO skill_files SELECT version_id,'extra',size,sha256,content FROM skill_files WHERE version_id=$1::text LIMIT 1",
 	} {
 		if _, err = pool.Exec(ctx, statement, v.ID); err == nil {
 			t.Fatalf("immutable version accepted: %s", statement)
@@ -289,7 +289,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		t.Fatalf("missing file: %v", err)
 	}
 
-	if _, err = pool.Exec(ctx, "UPDATE skills SET source='built-in' WHERE id=$1::uuid", v.SkillID); err != nil {
+	if _, err = pool.Exec(ctx, "UPDATE skills SET source='built-in' WHERE id=$1::text", v.SkillID); err != nil {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func() error{
@@ -346,18 +346,15 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 1 {
 		t.Fatalf("first install: %d %v", installed, err)
 	}
-	legacy := builtinTestPackage(t, "builtin-layered-builtin", "legacy")
+	displayNamePackage := builtinTestPackage(t, "display-name-check-builtin", "display name without suffix")
+	displayNamePackage.Document.FrontMatter.Metadata = map[string]string{"display": "Kafka诊断"}
+	if installed, err := store.InstallBuiltins(ctx, []Package{displayNamePackage}); err != nil || installed != 1 {
+		t.Fatalf("built-in display name without suffix: %d %v", installed, err)
+	}
 	diagnosis := builtinTestPackage(t, "builtin-layered-diagnosis-builtin", "diagnosis")
 	inspection := builtinTestPackage(t, "builtin-layered-inspection-builtin", "inspection")
-	if installed, err := store.InstallBuiltins(ctx, []Package{legacy}); err != nil || installed != 1 {
-		t.Fatalf("legacy install: %d %v", installed, err)
-	}
 	if installed, err := store.InstallBuiltins(ctx, []Package{diagnosis, inspection}); err != nil || installed != 2 {
 		t.Fatalf("layered install: %d %v", installed, err)
-	}
-	var legacyStatus string
-	if err = pool.QueryRow(ctx, `SELECT status FROM skills WHERE name='builtin-layered-builtin'`).Scan(&legacyStatus); err != nil || legacyStatus != "inactive" {
-		t.Fatalf("legacy built-in status=%q err=%v", legacyStatus, err)
 	}
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 0 {
 		t.Fatalf("same install: %d %v", installed, err)
@@ -394,10 +391,10 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	var copySource string
-	if err = pool.QueryRow(ctx, `SELECT source FROM skills WHERE id=$1::uuid`, copy.SkillID).Scan(&copySource); err != nil || copySource != "user" {
+	if err = pool.QueryRow(ctx, `SELECT source FROM skills WHERE id=$1::text`, copy.SkillID).Scan(&copySource); err != nil || copySource != "user" {
 		t.Fatalf("built-in copy: source=%q err=%v", copySource, err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO skills(id,scope_id,name,description,source,maintainer) VALUES(gen_random_uuid(),$1::uuid,'builtin-collision-builtin','test','user','')`, scopeID); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO skills(id,scope_id,name,description,source,maintainer) VALUES(gen_random_uuid(),$1::text,'builtin-collision-builtin','test','user','')`, scopeID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.InstallBuiltins(ctx, []Package{builtinTestPackage(t, "builtin-collision-builtin", "body")}); err == nil || !strings.Contains(err.Error(), "conflicts") {

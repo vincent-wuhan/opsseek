@@ -16,7 +16,7 @@ import (
 
 const platformSelect = `
 	SELECT p.id::text, p.scope_id::text, s.scope_type, s.parent_scope_id::text,
-	       s.status, p.name, p.code, p.icon, p.created_at, p.updated_at
+	       s.status, p.name, p.id, p.icon, p.created_at, p.updated_at
 	  FROM platforms p
 	  JOIN scopes s ON s.id = p.scope_id
 	 WHERE p.deleted_at IS NULL AND s.deleted_at IS NULL`
@@ -32,7 +32,7 @@ const teamSelect = `
 
 const projectSelect = `
 	SELECT p.id::text, p.platform_id::text, p.team_id::text, p.scope_id::text,
-	       s.scope_type, s.parent_scope_id::text, s.status, p.name, p.code,
+	       s.scope_type, s.parent_scope_id::text, s.status, p.name, p.id,
 	       p.description, p.icon, p.labels, p.importance_level, p.technical_owner_ids, p.operations_owner_ids, p.created_at, p.updated_at,
        (SELECT count(*)::int
           FROM applications a
@@ -106,7 +106,7 @@ func NewStore(pool *pgxpool.Pool) Store {
 }
 
 func (s *store) GetPlatform(ctx context.Context) (Platform, error) {
-	query, args := scopedQuery(platformSelect+" AND p.code = 'default'", "p", ctx)
+	query, args := scopedQuery(platformSelect+" AND p.id = 'default'", "p", ctx)
 	platform, err := scanPlatform(s.pool.QueryRow(ctx, query, args...))
 	if err != nil {
 		return Platform{}, mapStoreError(err)
@@ -120,7 +120,7 @@ func (s *store) CreateTeam(ctx context.Context, input CreateTeamInput) (Team, er
 		return Team{}, fmt.Errorf("begin create team: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	query, args := scopedQuery(platformSelect+" AND p.code = 'default'", "p", ctx)
+	query, args := scopedQuery(platformSelect+" AND p.id = 'default'", "p", ctx)
 	platform, err := scanPlatform(tx.QueryRow(ctx, query+" FOR UPDATE", args...))
 	if err != nil {
 		return Team{}, mapStoreError(err)
@@ -137,7 +137,7 @@ func (s *store) CreateTeam(ctx context.Context, input CreateTeamInput) (Team, er
 		INSERT INTO scopes (tenant_id, scope_type, parent_scope_id, status)
 		SELECT tenant_id, 'team', id, 'active'
 		  FROM scopes
-		 WHERE id = $1::uuid AND status = 'active' AND deleted_at IS NULL
+		 WHERE id = $1::text AND status = 'active' AND deleted_at IS NULL
 		RETURNING id::text`, platform.Scope.ID).Scan(&scopeID); err != nil {
 		return Team{}, mapStoreError(err)
 	}
@@ -149,12 +149,12 @@ func (s *store) CreateTeam(ctx context.Context, input CreateTeamInput) (Team, er
 	var teamID string
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO teams (scope_id, platform_id, name, description, icon, labels, owner_ids)
-		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::uuid[])
+		VALUES ($1::text, $2::text, $3, $4, $5, $6, $7::text[])
 		RETURNING id::text`, scopeID, platform.ID, input.Name, input.Description, input.Icon, labels, input.OwnerIDs).Scan(&teamID); err != nil {
 		return Team{}, mapStoreError(err)
 	}
 
-	team, err := scanTeam(tx.QueryRow(ctx, teamSelect+" AND t.id = $1::uuid", teamID))
+	team, err := scanTeam(tx.QueryRow(ctx, teamSelect+" AND t.id = $1::text", teamID))
 	if err != nil {
 		return Team{}, mapStoreError(err)
 	}
@@ -195,7 +195,7 @@ func (s *store) ListTeams(ctx context.Context, pagination Pagination) (Page[Team
 }
 
 func (s *store) GetTeam(ctx context.Context, teamID string) (Team, error) {
-	query, args := scopedQuery(teamSelect+" AND t.id = $1::uuid", "t", ctx, teamID)
+	query, args := scopedQuery(teamSelect+" AND t.id = $1::text", "t", ctx, teamID)
 	team, err := scanTeam(s.pool.QueryRow(ctx, query, args...))
 	if err != nil {
 		return Team{}, mapStoreError(err)
@@ -210,7 +210,7 @@ func (s *store) UpdateTeam(ctx context.Context, teamID string, input UpdateTeamI
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	query, args := scopedQuery(teamSelect+" AND t.id = $1::uuid", "t", ctx, teamID)
+	query, args := scopedQuery(teamSelect+" AND t.id = $1::text", "t", ctx, teamID)
 	current, err := scanTeam(tx.QueryRow(ctx, query+" FOR UPDATE", args...))
 	if err != nil {
 		return Team{}, mapStoreError(err)
@@ -245,18 +245,18 @@ func (s *store) UpdateTeam(ctx context.Context, teamID string, input UpdateTeamI
 	if input.Status != nil {
 		if _, err := tx.Exec(ctx, `
 			UPDATE scopes SET status = $2, updated_at = now()
-			 WHERE id = $1::uuid AND deleted_at IS NULL`, current.Scope.ID, current.Scope.Status); err != nil {
+			 WHERE id = $1::text AND deleted_at IS NULL`, current.Scope.ID, current.Scope.Status); err != nil {
 			return Team{}, mapStoreError(err)
 		}
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE teams
-		   SET name = $2, description = $3, icon = $4, labels = $5, owner_ids = $6::uuid[], updated_at = now()
-		 WHERE id = $1::uuid AND deleted_at IS NULL`, teamID, current.Name, current.Description, current.Icon, labels, current.OwnerIDs); err != nil {
+		   SET name = $2, description = $3, icon = $4, labels = $5, owner_ids = $6::text[], updated_at = now()
+		 WHERE id = $1::text AND deleted_at IS NULL`, teamID, current.Name, current.Description, current.Icon, labels, current.OwnerIDs); err != nil {
 		return Team{}, mapStoreError(err)
 	}
 
-	updated, err := scanTeam(tx.QueryRow(ctx, teamSelect+" AND t.id = $1::uuid", teamID))
+	updated, err := scanTeam(tx.QueryRow(ctx, teamSelect+" AND t.id = $1::text", teamID))
 	if err != nil {
 		return Team{}, mapStoreError(err)
 	}
@@ -272,7 +272,7 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 		return Project{}, fmt.Errorf("begin create project: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	query, args := scopedQuery(teamSelect+" AND t.id = $1::uuid", "t", ctx, input.TeamID)
+	query, args := scopedQuery(teamSelect+" AND t.id = $1::text", "t", ctx, input.TeamID)
 	team, err := scanTeam(tx.QueryRow(ctx, query+" FOR UPDATE", args...))
 	if err != nil {
 		return Project{}, mapStoreError(err)
@@ -294,7 +294,7 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 		INSERT INTO scopes (tenant_id, scope_type, parent_scope_id, status)
 		SELECT tenant_id, 'project', id, 'active'
 		  FROM scopes
-		 WHERE id = $1::uuid AND status = 'active' AND deleted_at IS NULL
+		 WHERE id = $1::text AND status = 'active' AND deleted_at IS NULL
 		RETURNING id::text`, team.Scope.ID).Scan(&scopeID); err != nil {
 		return Project{}, mapStoreError(err)
 	}
@@ -305,9 +305,9 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 	}
 	var projectID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO projects (scope_id, platform_id, team_id, name, code, description, icon, labels, importance_level, technical_owner_ids, operations_owner_ids)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10::uuid[], $11::uuid[])
-		RETURNING id::text`, scopeID, team.PlatformID, team.ID, input.Name, input.Code, input.Description, input.Icon, labels, input.ImportanceLevel, input.TechnicalOwnerIDs, input.OperationsOwnerIDs).Scan(&projectID); err != nil {
+		INSERT INTO projects (scope_id, platform_id, team_id, name, id, description, icon, labels, importance_level, technical_owner_ids, operations_owner_ids)
+		VALUES ($1::text, $2::text, $3::text, $4, $5, $6, $7, $8, $9, $10::text[], $11::text[])
+		RETURNING id::text`, scopeID, team.PlatformID, team.ID, input.Name, input.ID, input.Description, input.Icon, labels, input.ImportanceLevel, input.TechnicalOwnerIDs, input.OperationsOwnerIDs).Scan(&projectID); err != nil {
 		return Project{}, mapStoreError(err)
 	}
 	for _, app := range input.Applications {
@@ -316,8 +316,8 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 			return Project{}, fmt.Errorf("encode application labels: %w", err)
 		}
 		var appID string
-		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,code,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids)
-			VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10::uuid[],$11::uuid[]) RETURNING id::text`, projectID, app.Name, app.Code, app.Description, app.Icon, app.RuntimeKind, app.ExternalUID, appLabels, app.Critical, app.TechnicalOwnerIDs, app.OperationsOwnerIDs).Scan(&appID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids)
+			VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11::text[]) RETURNING id::text`, projectID, app.Name, app.ID, app.Description, app.Icon, app.RuntimeKind, app.ExternalUID, appLabels, app.Critical, app.TechnicalOwnerIDs, app.OperationsOwnerIDs).Scan(&appID); err != nil {
 			return Project{}, mapStoreError(err)
 		}
 		for _, instance := range app.Instances {
@@ -330,7 +330,7 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 				return Project{}, fmt.Errorf("encode instance log binding: %w", err)
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO application_instances(application_id,name,runtime_kind,target_resource_id,selector,log_binding,status)
-				VALUES($1::uuid,$2,$3,$4::uuid,$5::jsonb,$6::jsonb,'active')`, appID, instance.Name, app.RuntimeKind, instance.TargetResourceID, selector, logs); err != nil {
+				VALUES($1::text,$2,$3,$4::text,$5::jsonb,$6::jsonb,'active')`, appID, instance.Name, app.RuntimeKind, instance.TargetResourceID, selector, logs); err != nil {
 				return Project{}, mapStoreError(err)
 			}
 		}
@@ -348,13 +348,13 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 				status = "unknown"
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO application_dependencies(application_id,target_resource_id,dependency_kind,binding,required,status)
-				VALUES($1::uuid,$2::uuid,$3,$4::jsonb,$5,$6)`, appID, dependency.TargetResourceID, dependency.DependencyKind, binding, required, status); err != nil {
+				VALUES($1::text,$2::text,$3,$4::jsonb,$5,$6)`, appID, dependency.TargetResourceID, dependency.DependencyKind, binding, required, status); err != nil {
 				return Project{}, mapStoreError(err)
 			}
 		}
 	}
 
-	project, err := scanProject(tx.QueryRow(ctx, projectSelect+" AND p.id = $1::uuid", projectID))
+	project, err := scanProject(tx.QueryRow(ctx, projectSelect+" AND p.id = $1::text", projectID))
 	if err != nil {
 		return Project{}, mapStoreError(err)
 	}
@@ -370,12 +370,12 @@ func (s *store) ListProjects(ctx context.Context, teamID string, pagination Pagi
 	}
 
 	var total int64
-	countQuery, countArgs := scopedQuery("SELECT count(*) FROM projects p WHERE p.team_id = $1::uuid AND p.deleted_at IS NULL", "p", ctx, teamID)
+	countQuery, countArgs := scopedQuery("SELECT count(*) FROM projects p WHERE p.team_id = $1::text AND p.deleted_at IS NULL", "p", ctx, teamID)
 	if err := s.pool.QueryRow(ctx, countQuery, countArgs...).Scan(&total); err != nil {
 		return Page[Project]{}, fmt.Errorf("count projects: %w", err)
 	}
 
-	listQuery, listArgs := scopedQuery(projectSelect+" AND p.team_id = $1::uuid", "p", ctx, teamID)
+	listQuery, listArgs := scopedQuery(projectSelect+" AND p.team_id = $1::text", "p", ctx, teamID)
 	listQuery += " ORDER BY p.created_at DESC, p.id LIMIT $" + strconv.Itoa(len(listArgs)+1) + " OFFSET $" + strconv.Itoa(len(listArgs)+2)
 	listArgs = append(listArgs, pagination.PageSize, pagination.Offset())
 	rows, err := s.pool.Query(ctx, listQuery, listArgs...)
@@ -399,7 +399,7 @@ func (s *store) ListProjects(ctx context.Context, teamID string, pagination Pagi
 }
 
 func (s *store) GetProject(ctx context.Context, projectID string) (Project, error) {
-	query, args := scopedQuery(projectSelect+" AND p.id = $1::uuid", "p", ctx, projectID)
+	query, args := scopedQuery(projectSelect+" AND p.id = $1::text", "p", ctx, projectID)
 	project, err := scanProject(s.pool.QueryRow(ctx, query, args...))
 	if err != nil {
 		return Project{}, mapStoreError(err)
@@ -414,7 +414,7 @@ func (s *store) UpdateProject(ctx context.Context, projectID string, input Updat
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	query, args := scopedQuery(projectSelect+" AND p.id = $1::uuid", "p", ctx, projectID)
+	query, args := scopedQuery(projectSelect+" AND p.id = $1::text", "p", ctx, projectID)
 	current, err := scanProject(tx.QueryRow(ctx, query+" FOR UPDATE", args...))
 	if err != nil {
 		return Project{}, mapStoreError(err)
@@ -455,18 +455,18 @@ func (s *store) UpdateProject(ctx context.Context, projectID string, input Updat
 	if input.Status != nil {
 		if _, err := tx.Exec(ctx, `
 			UPDATE scopes SET status = $2, updated_at = now()
-			 WHERE id = $1::uuid AND deleted_at IS NULL`, current.Scope.ID, current.Scope.Status); err != nil {
+			 WHERE id = $1::text AND deleted_at IS NULL`, current.Scope.ID, current.Scope.Status); err != nil {
 			return Project{}, mapStoreError(err)
 		}
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE projects
-		   SET name = $2, description = $3, icon = $4, labels = $5, importance_level = $6, technical_owner_ids = $7::uuid[], operations_owner_ids = $8::uuid[], updated_at = now()
-		 WHERE id = $1::uuid AND deleted_at IS NULL`, projectID, current.Name, current.Description, current.Icon, labels, current.ImportanceLevel, current.TechnicalOwnerIDs, current.OperationsOwnerIDs); err != nil {
+		   SET name = $2, description = $3, icon = $4, labels = $5, importance_level = $6, technical_owner_ids = $7::text[], operations_owner_ids = $8::text[], updated_at = now()
+		 WHERE id = $1::text AND deleted_at IS NULL`, projectID, current.Name, current.Description, current.Icon, labels, current.ImportanceLevel, current.TechnicalOwnerIDs, current.OperationsOwnerIDs); err != nil {
 		return Project{}, mapStoreError(err)
 	}
 
-	updated, err := scanProject(tx.QueryRow(ctx, projectSelect+" AND p.id = $1::uuid", projectID))
+	updated, err := scanProject(tx.QueryRow(ctx, projectSelect+" AND p.id = $1::text", projectID))
 	if err != nil {
 		return Project{}, mapStoreError(err)
 	}
@@ -482,7 +482,7 @@ func (s *store) DeleteProject(ctx context.Context, projectID string, input Delet
 		return DeleteSummary{}, fmt.Errorf("begin delete project: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	query, args := scopedQuery(projectSelect+" AND p.id = $1::uuid", "p", ctx, projectID)
+	query, args := scopedQuery(projectSelect+" AND p.id = $1::text", "p", ctx, projectID)
 	project, err := scanProject(tx.QueryRow(ctx, query+" FOR UPDATE", args...))
 	if err != nil {
 		return DeleteSummary{}, mapStoreError(err)
@@ -500,7 +500,7 @@ func (s *store) DeleteProject(ctx context.Context, projectID string, input Delet
 	if err := archiveScopes(ctx, tx, []string{project.Scope.ID}, project.Scope.ParentID); err != nil {
 		return DeleteSummary{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE projects SET deleted_at=now(), updated_at=now() WHERE id=$1::uuid AND deleted_at IS NULL`, project.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE projects SET deleted_at=now(), updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, project.ID); err != nil {
 		return DeleteSummary{}, fmt.Errorf("archive project: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -515,7 +515,7 @@ func (s *store) DeleteTeam(ctx context.Context, teamID string, input DeleteInput
 		return DeleteSummary{}, fmt.Errorf("begin delete team: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	query, args := scopedQuery(teamSelect+" AND t.id = $1::uuid", "t", ctx, teamID)
+	query, args := scopedQuery(teamSelect+" AND t.id = $1::text", "t", ctx, teamID)
 	team, err := scanTeam(tx.QueryRow(ctx, query+" FOR UPDATE", args...))
 	if err != nil {
 		return DeleteSummary{}, mapStoreError(err)
@@ -523,7 +523,7 @@ func (s *store) DeleteTeam(ctx context.Context, teamID string, input DeleteInput
 	if input.ConfirmationName != team.Name {
 		return DeleteSummary{}, invalid("team name confirmation does not match")
 	}
-	rows, err := tx.Query(ctx, `SELECT scope_id::text FROM projects WHERE team_id=$1::uuid AND deleted_at IS NULL`, team.ID)
+	rows, err := tx.Query(ctx, `SELECT scope_id::text FROM projects WHERE team_id=$1::text AND deleted_at IS NULL`, team.ID)
 	if err != nil {
 		return DeleteSummary{}, fmt.Errorf("list team project scopes: %w", err)
 	}
@@ -550,10 +550,10 @@ func (s *store) DeleteTeam(ctx context.Context, teamID string, input DeleteInput
 	if err := archiveScopes(ctx, tx, scopeIDs, team.Scope.ParentID); err != nil {
 		return DeleteSummary{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE projects SET deleted_at=now(),updated_at=now() WHERE team_id=$1::uuid AND deleted_at IS NULL`, team.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE projects SET deleted_at=now(),updated_at=now() WHERE team_id=$1::text AND deleted_at IS NULL`, team.ID); err != nil {
 		return DeleteSummary{}, fmt.Errorf("archive team projects: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE teams SET deleted_at=now(),updated_at=now() WHERE id=$1::uuid AND deleted_at IS NULL`, team.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE teams SET deleted_at=now(),updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, team.ID); err != nil {
 		return DeleteSummary{}, fmt.Errorf("archive team: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -568,10 +568,10 @@ func deleteSummary(ctx context.Context, tx pgx.Tx, scopeIDs []string, teamCount,
 		target *int
 		query  string
 	}{
-		{&result.Applications, `SELECT count(*)::int FROM applications a JOIN projects p ON p.id=a.project_id WHERE a.deleted_at IS NULL AND p.scope_id=ANY($1::uuid[])`},
-		{&result.Instances, `SELECT count(*)::int FROM application_instances i JOIN applications a ON a.id=i.application_id JOIN projects p ON p.id=a.project_id WHERE a.deleted_at IS NULL AND p.scope_id=ANY($1::uuid[])`},
-		{&result.RoleBindings, `SELECT count(*)::int FROM role_bindings WHERE scope_id=ANY($1::uuid[])`},
-		{&result.Resources, `SELECT count(*)::int FROM resources WHERE deleted_at IS NULL AND scope_id=ANY($1::uuid[])`},
+		{&result.Applications, `SELECT count(*)::int FROM applications a JOIN projects p ON p.id=a.project_id WHERE a.deleted_at IS NULL AND p.scope_id=ANY($1::text[])`},
+		{&result.Instances, `SELECT count(*)::int FROM application_instances i JOIN applications a ON a.id=i.application_id JOIN projects p ON p.id=a.project_id WHERE a.deleted_at IS NULL AND p.scope_id=ANY($1::text[])`},
+		{&result.RoleBindings, `SELECT count(*)::int FROM role_bindings WHERE scope_id=ANY($1::text[])`},
+		{&result.Resources, `SELECT count(*)::int FROM resources WHERE deleted_at IS NULL AND scope_id=ANY($1::text[])`},
 	}
 	for _, item := range queries {
 		if err := tx.QueryRow(ctx, item.query, scopeIDs).Scan(item.target); err != nil {
@@ -589,52 +589,52 @@ func archiveScopes(ctx context.Context, tx pgx.Tx, scopeIDs []string, parentScop
 		return invalid("organization has no parent scope for resource preservation")
 	}
 	actor, _ := authorization.ScopeFilterFromContext(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE resources SET scope_id=$2::uuid,updated_at=now(),updated_by=NULLIF($3,'')::uuid,updated_by_name=COALESCE((SELECT display_name FROM users WHERE id=NULLIF($3,'')::uuid),'系统') WHERE deleted_at IS NULL AND scope_id=ANY($1::uuid[])`, scopeIDs, *parentScopeID, actor.SubjectID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE resources SET scope_id=$2::text,updated_at=now(),updated_by=NULLIF($3,'')::text,updated_by_name=COALESCE((SELECT name FROM users WHERE id=NULLIF($3,'')::text),'系统') WHERE deleted_at IS NULL AND scope_id=ANY($1::text[])`, scopeIDs, *parentScopeID, actor.SubjectID); err != nil {
 		return fmt.Errorf("preserve scoped resources: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM role_bindings WHERE scope_id=ANY($1::uuid[])`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM role_bindings WHERE scope_id=ANY($1::text[])`, scopeIDs); err != nil {
 		return fmt.Errorf("delete scope role bindings: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM scope_defaults WHERE scope_id=ANY($1::uuid[])`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM scope_defaults WHERE scope_id=ANY($1::text[])`, scopeIDs); err != nil {
 		return fmt.Errorf("delete resource scope defaults: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM provider_scope_bindings WHERE scope_id=ANY($1::uuid[])`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM provider_scope_bindings WHERE scope_id=ANY($1::text[])`, scopeIDs); err != nil {
 		return fmt.Errorf("delete provider scope bindings: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM engine_scope_bindings WHERE scope_id=ANY($1::uuid[])`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM engine_scope_bindings WHERE scope_id=ANY($1::text[])`, scopeIDs); err != nil {
 		return fmt.Errorf("delete engine scope bindings: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE providers SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE providers SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::text[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive providers: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE engines SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE engines SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::text[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive engines: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE experts SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE experts SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::text[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive experts: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE skills SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE skills SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::text[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive skills: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE inspection_tasks SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE inspection_tasks SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::text[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive inspection tasks: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE notification_channels SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE notification_channels SET status='disabled',deleted_at=now(),updated_at=now() WHERE scope_id=ANY($1::text[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive notification channels: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM application_dependencies WHERE application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::uuid[]))`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM application_dependencies WHERE application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::text[]))`, scopeIDs); err != nil {
 		return fmt.Errorf("delete application dependencies: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM application_relations WHERE application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::uuid[])) OR target_application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::uuid[]))`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM application_relations WHERE application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::text[])) OR target_application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::text[]))`, scopeIDs); err != nil {
 		return fmt.Errorf("delete application relations: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM application_instances WHERE application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::uuid[]))`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM application_instances WHERE application_id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::text[]))`, scopeIDs); err != nil {
 		return fmt.Errorf("delete application instances: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE applications SET deleted_at=now(),status='disabled',updated_at=now() WHERE id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::uuid[])) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE applications SET deleted_at=now(),status='disabled',updated_at=now() WHERE id IN (SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id WHERE p.scope_id=ANY($1::text[])) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive applications: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE scopes SET status='disabled',deleted_at=now(),updated_at=now() WHERE id=ANY($1::uuid[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE scopes SET status='disabled',deleted_at=now(),updated_at=now() WHERE id=ANY($1::text[]) AND deleted_at IS NULL`, scopeIDs); err != nil {
 		return fmt.Errorf("archive scopes: %w", err)
 	}
 	return nil
@@ -674,7 +674,7 @@ func validateActiveUsers(ctx context.Context, tx pgx.Tx, ownerLists ...[]string)
 		return nil
 	}
 	var count int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE id = ANY($1::uuid[]) AND status = 'active' AND deleted_at IS NULL`, ids).Scan(&count); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE id = ANY($1::text[]) AND status = 'active' AND deleted_at IS NULL`, ids).Scan(&count); err != nil {
 		return fmt.Errorf("validate responsible users: %w", err)
 	}
 	if count != len(ids) {
@@ -693,7 +693,7 @@ func scanPlatform(row scanner) (Platform, error) {
 		&parentID,
 		&platform.Scope.Status,
 		&platform.Name,
-		&platform.Code,
+		&platform.ID,
 		&platform.Icon,
 		&platform.CreatedAt,
 		&platform.UpdatedAt,
@@ -747,7 +747,7 @@ func scanProject(row scanner) (Project, error) {
 		&parentID,
 		&project.Scope.Status,
 		&project.Name,
-		&project.Code,
+		&project.ID,
 		&project.Description,
 		&project.Icon,
 		&labels,

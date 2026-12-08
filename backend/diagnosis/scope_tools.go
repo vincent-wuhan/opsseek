@@ -93,8 +93,8 @@ func (s *Service) diagnosticScopeTools(authorizationContext context.Context, sco
 			}
 			return engine.ToolResult{Output: map[string]any{"projects": items}, Untrusted: true}, nil
 		}},
-		engine.ToolFunc{Def: scopeToolDefinition("diagnosis_scope_applications", "列出团队或项目中的应用摘要（不是单个应用详情）。用户问‘某团队/当前团队有哪些应用’时必须调用本工具并填写 team_name；问‘某项目/当前项目有哪些应用’时调用本工具并填写 project_name。team_name 只能是实际团队名称，project_name 只能是实际项目名称。不要用 diagnosis_application_context 查询团队或项目的应用清单。结果支持分页，limit 最大 100。", json.RawMessage(`{"type":"object","properties":{"team_name":{"type":"string","maxLength":200,"description":"团队名称。列出某团队有哪些应用时填写团队名；绝不能填写项目名。"},"project_name":{"type":"string","maxLength":200,"description":"项目名称。列出某项目有哪些应用时填写项目名；绝不能填写团队名。"},"project_code":{"type":"string","maxLength":100,"description":"项目编码，可与 project_name 组合过滤；不是数据库内部 ID。"},"offset":{"type":"integer","minimum":0,"maximum":1000000,"description":"从零开始的分页偏移量；使用上一页返回的 next_offset 继续。"},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"本页最多返回的应用数量，最大为 100。"}},"additionalProperties":false}`)), Fn: func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
-			page, err := reader.DiagnosticScopeApplications(withAuthorizationContext(ctx, authorizationContext), scopeID, scopeToolString(args, "team_name"), scopeToolString(args, "project_name"), scopeToolString(args, "project_code"), scopeToolInt(args, "offset", 0), scopeToolInt(args, "limit", 100))
+		engine.ToolFunc{Def: scopeToolDefinition("diagnosis_scope_applications", "列出团队或项目中的应用摘要（不是单个应用详情）。用户问‘某团队/当前团队有哪些应用’时必须调用本工具并填写 team_name；问‘某项目/当前项目有哪些应用’时调用本工具并填写 project_name。team_name 只能是实际团队名称，project_name 只能是实际项目名称。不要用 diagnosis_application_context 查询团队或项目的应用清单。结果支持分页，limit 最大 100。", json.RawMessage(`{"type":"object","properties":{"team_name":{"type":"string","maxLength":200,"description":"团队名称。列出某团队有哪些应用时填写团队名；绝不能填写项目名。"},"project_name":{"type":"string","maxLength":200,"description":"项目名称。列出某项目有哪些应用时填写项目名；绝不能填写团队名。"},"project_id":{"type":"string","maxLength":100,"description":"项目编码，可与 project_name 组合过滤；不是数据库内部 ID。"},"offset":{"type":"integer","minimum":0,"maximum":1000000,"description":"从零开始的分页偏移量；使用上一页返回的 next_offset 继续。"},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"本页最多返回的应用数量，最大为 100。"}},"additionalProperties":false}`)), Fn: func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
+			page, err := reader.DiagnosticScopeApplications(withAuthorizationContext(ctx, authorizationContext), scopeID, scopeToolString(args, "team_name"), scopeToolString(args, "project_name"), scopeToolString(args, "project_id"), scopeToolInt(args, "offset", 0), scopeToolInt(args, "limit", 100))
 			if err != nil {
 				return engine.ToolResult{}, err
 			}
@@ -104,18 +104,18 @@ func (s *Service) diagnosticScopeTools(authorizationContext context.Context, sco
 			}
 			return result, nil
 		}},
-		engine.ToolFunc{Def: scopeToolDefinition("diagnosis_application_context", "仅用于读取一个已知具体应用的配置和拓扑，且 application_context 尚未包含该应用时才调用。绝不能用于列出团队/项目中的应用、统计应用或查找应用清单；这些问题必须调用 diagnosis_scope_applications。参数只能是一个明确的应用名称或编码，绝不能把团队名、项目名或 selected_resources 中的资源名称作为应用名称查询。未找到应用只表示该应用候选不存在；应继续按用户问题使用其他匹配工具。", json.RawMessage(`{"type":"object","properties":{"application_name":{"type":"string","maxLength":200,"description":"应用名称；仅用于查应用，不能填资源名称"},"application_code":{"type":"string","maxLength":100,"description":"应用编码；仅用于查应用"}},"anyOf":[{"required":["application_name"]},{"required":["application_code"]}],"additionalProperties":false}`)), Fn: func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
-			name, code := scopeToolString(args, "application_name"), scopeToolString(args, "application_code")
-			if name == "" && code == "" {
-				return engine.ToolResult{}, fmt.Errorf("application_name or application_code is required")
+		engine.ToolFunc{Def: scopeToolDefinition("diagnosis_application_context", "仅用于读取一个已知具体应用的配置和拓扑，且 application_context 尚未包含该应用时才调用。绝不能用于列出团队/项目中的应用、统计应用或查找应用清单；这些问题必须调用 diagnosis_scope_applications。参数只能是一个明确的应用名称或编码，绝不能把团队名、项目名或 selected_resources 中的资源名称作为应用名称查询。未找到应用只表示该应用候选不存在；应继续按用户问题使用其他匹配工具。", json.RawMessage(`{"type":"object","properties":{"application_name":{"type":"string","maxLength":200,"description":"应用名称；仅用于查应用，不能填资源名称"},"application_id":{"type":"string","maxLength":100,"description":"应用编码；仅用于查应用"}},"anyOf":[{"required":["application_name"]},{"required":["application_id"]}],"additionalProperties":false}`)), Fn: func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
+			name, id := scopeToolString(args, "application_name"), scopeToolString(args, "application_id")
+			if name == "" && id == "" {
+				return engine.ToolResult{}, fmt.Errorf("application_name or application_id is required")
 			}
-			item, err := reader.DiagnosticApplicationContextByLocator(withAuthorizationContext(ctx, authorizationContext), scopeID, name, code)
+			item, err := reader.DiagnosticApplicationContextByLocator(withAuthorizationContext(ctx, authorizationContext), scopeID, name, id)
 			if err != nil {
 				if errors.Is(err, application.ErrNotFound) {
 					return engine.ToolResult{Output: map[string]any{
 						"found":       false,
 						"object_type": "application",
-						"lookup":      map[string]string{"application_name": name, "application_code": code},
+						"lookup":      map[string]string{"application_name": name, "application_id": id},
 						"next_step":   "This only rules out this application candidate. Check the user's selected_resources and continue with the matching resource-specific tools; do not conclude that a resource with the same name is missing.",
 					}, Untrusted: true}, nil
 				}

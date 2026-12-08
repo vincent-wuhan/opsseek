@@ -204,7 +204,7 @@
   ];
   const workspaceSearchOptions = [
     { key: 'name', label: '应用名称', placeholder: '输入应用名称' },
-    { key: 'code', label: '应用标识', placeholder: '输入应用标识' },
+    { key: 'id', label: '应用 ID', placeholder: '输入应用 ID' },
     { key: 'runtime', label: '运行时', placeholder: '输入运行时类型' },
     { key: 'status', label: '状态', placeholder: '输入应用状态' },
     { key: 'label', label: '标签', placeholder: '输入标签或 key=value' }
@@ -224,8 +224,8 @@
     .filter((user) => user.status === 'active')
     .map((user) => ({
       value: user.id,
-      label: user.display_name || user.username,
-      description: user.display_name ? user.username : user.email || user.phone
+      label: user.name,
+      description: user.id
     }));
 
   $: selectedProject =
@@ -282,7 +282,7 @@
     (application) => {
       const searchable = {
         name: application.name,
-        code: application.code,
+        id: application.id,
         runtime: `${application.runtime_kind} ${runtimeLabel(application.runtime_kind as ApplicationRuntimeKind)}`,
         status: projectNodeStatusLabel(
           application.status,
@@ -446,7 +446,7 @@
   $: normalizedProjectSearch = projectSearch.trim().toLocaleLowerCase();
   $: filteredProjects = normalizedProjectSearch
     ? visibleProjects.filter((project) =>
-        [project.name, project.code].some((value) =>
+        [project.name, project.id].some((value) =>
           value.toLocaleLowerCase().includes(normalizedProjectSearch)
         )
       )
@@ -981,7 +981,7 @@
   function applicationPayload(draft: ApplicationDraft) {
     return {
       name: draft.name,
-      code: draft.code,
+      id: draft.id,
       description: draft.description,
       icon: draft.icon,
       labels: draft.labels,
@@ -1005,7 +1005,7 @@
   async function saveProject(input: {
     teamId: string;
     name: string;
-    code: string;
+    id: string;
     icon: string;
     description: string;
     labels: Record<string, string>;
@@ -1031,7 +1031,7 @@
     }
     const project = await api.createProject(input.teamId, {
       name: input.name,
-      code: input.code,
+      id: input.id,
       description: input.description,
       icon: input.icon,
       labels: input.labels,
@@ -1112,7 +1112,7 @@
     try {
       await api.updateApplication(selectedProjectId, app.id, {
         name: draft.name,
-        code: draft.code,
+        id: draft.id,
         description: draft.description,
         icon: draft.icon,
         runtime_kind: draft.runtimeKind,
@@ -1216,7 +1216,7 @@
   ) {
     return {
       name: application.name,
-      code: application.code,
+      id: application.id,
       description: application.description,
       icon: application.icon,
       runtime_kind: application.runtime_kind,
@@ -1526,7 +1526,7 @@
                               >{project.importance_level}</span
                             >
                           </div>
-                          <small>{project.code}</small>
+                          <small>{project.id}</small>
                         </div>
                         <span class="project-card-arrow"
                           ><ArrowRight size={17} /></span
@@ -1637,7 +1637,7 @@
               >
             </h1>
             <p class="project-heading-context">
-              {teamName(selectedProject.team_id)} / {selectedProject.name} · {selectedProject.code}
+              {teamName(selectedProject.team_id)} / {selectedProject.name} · {selectedProject.id}
             </p>
           </div>
         </div>
@@ -1710,7 +1710,7 @@
               width="100%"
               height="34px"
               ariaLabel="搜索应用"
-              placeholder="搜索应用或输入 name:、code:"
+              placeholder="搜索应用或输入 name:、id:"
               on:fields={(event) => (workspaceSearchFields = event.detail)}
             />
           </div>
@@ -1784,7 +1784,7 @@
                         class="project-application-node-icon"
                         size={17}
                       /><span
-                        ><strong>{row.name}</strong><small>{row.code}</small
+                        ><strong>{row.name}</strong><small>{row.id}</small
                         ></span
                       ></span
                     >
@@ -1867,7 +1867,7 @@
                         <small>应用名称</small><strong>{row.name}</strong>
                       </div>
                       <div>
-                        <small>应用标识</small><strong>{row.code}</strong>
+                        <small>应用 ID</small><strong>{row.id}</strong>
                       </div>
                       <div>
                         <small>运行时</small><strong
@@ -2248,7 +2248,7 @@
                   <div>
                     <strong>{task.name}</strong>
                     <small class="inspection-map-frequency"
-                      >频率：{task.cron} · {task.timezone}</small
+                      >频率：{task.cron}（运行环境时区）</small
                     >
                     <small class="inspection-map-execution">
                       {#if latestRun}
@@ -2307,7 +2307,7 @@
                         ><option value="">选择应用</option
                         >{#each workspace?.applications ?? [] as application (application.id)}<option
                             value={application.id}
-                            >{application.name} · {application.code}</option
+                            >{application.name} · {application.id}</option
                           >{/each}</select
                       ></label
                     >

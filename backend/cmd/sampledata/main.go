@@ -25,7 +25,7 @@ const (
 	emailDomain = "yunops.test"
 )
 
-var sampleUsernames = []string{
+var sampleUserIDs = []string{
 	"zhangwei",
 	"lina",
 	"wangtao",
@@ -43,13 +43,13 @@ type team struct {
 
 type project struct {
 	name string
-	code string
+	id   string
 }
 
 type user struct {
-	username string
-	name     string
-	roles    []binding
+	id    string
+	name  string
+	roles []binding
 }
 
 type binding struct {
@@ -268,25 +268,25 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 	if err := tx.QueryRow(ctx, `
 		SELECT p.id::text, s.id::text, s.tenant_id
 		  FROM platforms p JOIN scopes s ON s.id = p.scope_id
-		 WHERE p.code = 'default' AND p.deleted_at IS NULL AND s.deleted_at IS NULL`).
+		 WHERE p.id = 'default' AND p.deleted_at IS NULL AND s.deleted_at IS NULL`).
 		Scan(&platformID, &platformScopeID, &tenantID); err != nil {
 		return fmt.Errorf("find default platform: %w", err)
 	}
 	var dockerID string
-	if err := tx.QueryRow(ctx, `SELECT id::text FROM resources WHERE scope_id = $1::uuid AND kind = 'Docker' AND deleted_at IS NULL AND labels->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&dockerID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM resources WHERE scope_id = $1::text AND kind = 'Docker' AND deleted_at IS NULL AND labels->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&dockerID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("check sample Docker resource: %w", err)
 	}
 	if dockerID == "" {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO resources (scope_id, kind, subtype, schema_version, name, labels, config)
-			VALUES ($1::uuid, 'Docker', 'Direct', 1, 'docker', jsonb_build_object($2::text, $3::text), $4::jsonb)`, platformScopeID, markerKey, markerValue, settings.dockerConfig); err != nil {
+			VALUES ($1::text, 'Docker', 'Direct', 1, 'docker', jsonb_build_object($2::text, $3::text), $4::jsonb)`, platformScopeID, markerKey, markerValue, settings.dockerConfig); err != nil {
 			return fmt.Errorf("create sample Docker resource: %w", err)
 		}
 	}
 
 	if settings.hostAddress != "" {
 		var hostID string
-		if err := tx.QueryRow(ctx, `SELECT id::text FROM resources WHERE scope_id = $1::uuid AND kind = 'Host' AND name = 'host' AND deleted_at IS NULL AND labels->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&hostID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM resources WHERE scope_id = $1::text AND kind = 'Host' AND name = 'host' AND deleted_at IS NULL AND labels->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&hostID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("check sample Host resource: %w", err)
 		}
 		if hostID == "" {
@@ -296,25 +296,25 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO resources (scope_id, kind, subtype, schema_version, name, labels, config, credential_ciphertext, credential_key_version, credential_purpose)
-				VALUES ($1::uuid, 'Host', 'Direct', 1, 'host', jsonb_build_object($2::text, $3::text), $4::jsonb, $5, $6, $7)`, platformScopeID, markerKey, markerValue, settings.hostConfig, hostCiphertext, hostKeyVersion, credentialPurpose("Host SSH credentials", hostCiphertext)); err != nil {
+				VALUES ($1::text, 'Host', 'Direct', 1, 'host', jsonb_build_object($2::text, $3::text), $4::jsonb, $5, $6, $7)`, platformScopeID, markerKey, markerValue, settings.hostConfig, hostCiphertext, hostKeyVersion, credentialPurpose("Host SSH credentials", hostCiphertext)); err != nil {
 				return fmt.Errorf("create sample Host resource: %w", err)
 			}
 		}
 	}
 	var localHostID string
-	if err := tx.QueryRow(ctx, `SELECT id::text FROM resources WHERE scope_id = $1::uuid AND kind = 'Host' AND name = 'local' AND deleted_at IS NULL AND labels->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&localHostID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM resources WHERE scope_id = $1::text AND kind = 'Host' AND name = 'local' AND deleted_at IS NULL AND labels->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&localHostID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("check sample local Host resource: %w", err)
 	}
 	if localHostID == "" {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO resources (scope_id, kind, subtype, schema_version, name, labels, config)
-			VALUES ($1::uuid, 'Host', 'Direct', 1, 'local', jsonb_build_object($2::text, $3::text), '{"host":""}'::jsonb)`, platformScopeID, markerKey, markerValue); err != nil {
+			VALUES ($1::text, 'Host', 'Direct', 1, 'local', jsonb_build_object($2::text, $3::text), '{"host":""}'::jsonb)`, platformScopeID, markerKey, markerValue); err != nil {
 			return fmt.Errorf("create sample local Host resource: %w", err)
 		}
 	}
 	if settings.llmBaseURL != "" {
 		var providerID string
-		if err := tx.QueryRow(ctx, `SELECT id::text FROM providers WHERE scope_id = $1::uuid AND deleted_at IS NULL AND config->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&providerID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM providers WHERE scope_id = $1::text AND deleted_at IS NULL AND config->>$2 = $3`, platformScopeID, markerKey, markerValue).Scan(&providerID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("check sample GLM AI channel: %w", err)
 		}
 		if providerID == "" {
@@ -354,12 +354,12 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 			}
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO providers (id, scope_id, name, config, status, credential_ciphertext, credential_key_version)
-				VALUES (gen_random_uuid(), $1::uuid, 'GLM', $2::jsonb, 'active', $3, $4)
+				VALUES (gen_random_uuid(), $1::text, 'GLM', $2::jsonb, 'active', $3, $4)
 				RETURNING id::text`, platformScopeID, providerConfig, providerCiphertext, providerKeyVersion).Scan(&providerID); err != nil {
 				return fmt.Errorf("create sample GLM AI channel: %w", err)
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO provider_scope_bindings (scope_id, provider_id, tag) VALUES ($1::uuid, $2::uuid, $3) ON CONFLICT (scope_id, tag) DO NOTHING`, platformScopeID, providerID, settings.llmScenario); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO provider_scope_bindings (scope_id, provider_id, tag) VALUES ($1::text, $2::text, $3) ON CONFLICT (scope_id, tag) DO NOTHING`, platformScopeID, providerID, settings.llmScenario); err != nil {
 			return fmt.Errorf("bind sample GLM channel to scenario %s: %w", settings.llmScenario, err)
 		}
 	}
@@ -373,14 +373,14 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 	projects := make(map[string]string)
 	for _, item := range teams {
 		var scopeID, teamID string
-		err := tx.QueryRow(ctx, `SELECT scope_id::text, id::text FROM teams WHERE platform_id = $1::uuid AND name = $2 AND labels->>$3 = $4 AND deleted_at IS NULL`, platformID, item.name, markerKey, markerValue).Scan(&scopeID, &teamID)
+		err := tx.QueryRow(ctx, `SELECT scope_id::text, id::text FROM teams WHERE platform_id = $1::text AND name = $2 AND labels->>$3 = $4 AND deleted_at IS NULL`, platformID, item.name, markerKey, markerValue).Scan(&scopeID, &teamID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			if err := tx.QueryRow(ctx, `INSERT INTO scopes (tenant_id, scope_type, parent_scope_id) VALUES ($1, 'team', $2::uuid) RETURNING id::text`, tenantID, platformScopeID).Scan(&scopeID); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO scopes (tenant_id, scope_type, parent_scope_id) VALUES ($1, 'team', $2::text) RETURNING id::text`, tenantID, platformScopeID).Scan(&scopeID); err != nil {
 				return fmt.Errorf("create team scope %s: %w", item.key, err)
 			}
 			if err := tx.QueryRow(ctx, `
 					INSERT INTO teams (scope_id, platform_id, name, description, icon, labels)
-					VALUES ($1::uuid, $2::uuid, $3, 'OpsSeek 权限演示数据', $4, jsonb_build_object($5::text, $6::text))
+					VALUES ($1::text, $2::text, $3, 'OpsSeek 权限演示数据', $4, jsonb_build_object($5::text, $6::text))
 					RETURNING id::text`, scopeID, platformID, item.name, item.icon, markerKey, markerValue).Scan(&teamID); err != nil {
 				return fmt.Errorf("create sample team %s: %w", item.key, err)
 			}
@@ -389,58 +389,58 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 		}
 		teamScopes[item.key] = scopeID
 		for index, projectItem := range item.projects {
-			code := projectItem.code
+			projectID := projectItem.id
 			var projectScopeID string
-			err := tx.QueryRow(ctx, `SELECT scope_id::text FROM projects WHERE team_id = $1::uuid AND code = $2 AND labels->>$3 = $4 AND deleted_at IS NULL`, teamID, code, markerKey, markerValue).Scan(&projectScopeID)
+			err := tx.QueryRow(ctx, `SELECT scope_id::text FROM projects WHERE team_id = $1::text AND id = $2 AND labels->>$3 = $4 AND deleted_at IS NULL`, teamID, projectID, markerKey, markerValue).Scan(&projectScopeID)
 			if errors.Is(err, pgx.ErrNoRows) {
-				if err := tx.QueryRow(ctx, `INSERT INTO scopes (tenant_id, scope_type, parent_scope_id) VALUES ($1, 'project', $2::uuid) RETURNING id::text`, tenantID, scopeID).Scan(&projectScopeID); err != nil {
-					return fmt.Errorf("create project scope %s: %w", code, err)
+				if err := tx.QueryRow(ctx, `INSERT INTO scopes (tenant_id, scope_type, parent_scope_id) VALUES ($1, 'project', $2::text) RETURNING id::text`, tenantID, scopeID).Scan(&projectScopeID); err != nil {
+					return fmt.Errorf("create project scope %s: %w", projectID, err)
 				}
 				if _, err := tx.Exec(ctx, `
-						INSERT INTO projects (scope_id, platform_id, team_id, name, code, icon, labels, importance_level)
-						VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'lucide:FolderKanban', jsonb_build_object($6::text, $7::text), 'ITP4')`, projectScopeID, platformID, teamID, projectItem.name, code, markerKey, markerValue); err != nil {
-					return fmt.Errorf("create sample project %s: %w", code, err)
+						INSERT INTO projects (id, scope_id, platform_id, team_id, name, icon, labels, importance_level)
+						VALUES ($5, $1::text, $2::text, $3::text, $4, 'lucide:FolderKanban', jsonb_build_object($6::text, $7::text), 'ITP4')`, projectScopeID, platformID, teamID, projectItem.name, projectID, markerKey, markerValue); err != nil {
+					return fmt.Errorf("create sample project %s: %w", projectID, err)
 				}
 			} else if err != nil {
-				return fmt.Errorf("find sample project %s: %w", code, err)
+				return fmt.Errorf("find sample project %s: %w", projectID, err)
 			}
 			projects[projectScopeKey(item.key, index)] = projectScopeID
 		}
 	}
 
 	users := []user{
-		{username: "zhangwei", name: "张伟", roles: []binding{{"PlatformViewer", "platform"}, {"TeamViewer", "alpha"}, {"ProjectViewer", "beta-01"}}},
-		{username: "lina", name: "李娜", roles: []binding{{"TeamAdmin", "alpha"}, {"ProjectViewer", "alpha-01"}}},
-		{username: "wangtao", name: "王涛", roles: []binding{{"TeamOperator", "beta"}, {"ProjectOperator", "beta-02"}}},
-		{username: "chenyu", name: "陈宇", roles: []binding{{"TeamViewer", "gamma"}, {"ProjectAdmin", "gamma-01"}}},
-		{username: "zhaolei", name: "赵磊", roles: []binding{{"TeamOperator", "alpha"}, {"TeamViewer", "gamma"}, {"ProjectViewer", "beta-01"}}},
-		{username: "sunmin", name: "孙敏", roles: []binding{{"ProjectAdmin", "alpha-01"}, {"ProjectViewer", "alpha-02"}, {"ProjectViewer", "gamma-02"}}},
+		{id: "zhangwei", name: "张伟", roles: []binding{{"PlatformViewer", "platform"}, {"TeamViewer", "alpha"}, {"ProjectViewer", "beta-01"}}},
+		{id: "lina", name: "李娜", roles: []binding{{"TeamAdmin", "alpha"}, {"ProjectViewer", "alpha-01"}}},
+		{id: "wangtao", name: "王涛", roles: []binding{{"TeamOperator", "beta"}, {"ProjectOperator", "beta-02"}}},
+		{id: "chenyu", name: "陈宇", roles: []binding{{"TeamViewer", "gamma"}, {"ProjectAdmin", "gamma-01"}}},
+		{id: "zhaolei", name: "赵磊", roles: []binding{{"TeamOperator", "alpha"}, {"TeamViewer", "gamma"}, {"ProjectViewer", "beta-01"}}},
+		{id: "sunmin", name: "孙敏", roles: []binding{{"ProjectAdmin", "alpha-01"}, {"ProjectViewer", "alpha-02"}, {"ProjectViewer", "gamma-02"}}},
 	}
 	userIDs := make(map[string]string, len(users))
 	createdUsers := make([]string, 0, len(users))
 	for _, item := range users {
 		var userID, email string
-		err := tx.QueryRow(ctx, `SELECT id::text, email FROM users WHERE username = $1 AND deleted_at IS NULL`, item.username).Scan(&userID, &email)
-		if err == nil && !strings.EqualFold(email, item.username+"@"+emailDomain) {
+		err := tx.QueryRow(ctx, `SELECT id::text, email FROM users WHERE id = $1 AND deleted_at IS NULL`, item.id).Scan(&userID, &email)
+		if err == nil && !strings.EqualFold(email, item.id+"@"+emailDomain) {
 			continue
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			if err := tx.QueryRow(ctx, `
-				INSERT INTO users (username, email, display_name, password_hash, must_change_password)
+				INSERT INTO users (id, email, name, password_hash, must_change_password)
 				VALUES ($1, $2, $3, $4, false)
-				RETURNING id::text`, item.username, item.username+"@"+emailDomain, item.name, hash).Scan(&userID); err != nil {
-				return fmt.Errorf("create sample user %s: %w", item.username, err)
+				RETURNING id::text`, item.id, item.id+"@"+emailDomain, item.name, hash).Scan(&userID); err != nil {
+				return fmt.Errorf("create sample user %s: %w", item.id, err)
 			}
-			createdUsers = append(createdUsers, item.username)
+			createdUsers = append(createdUsers, item.id)
 		} else if err != nil {
-			return fmt.Errorf("find sample user %s: %w", item.username, err)
+			return fmt.Errorf("find sample user %s: %w", item.id, err)
 		}
-		userIDs[item.username] = userID
+		userIDs[item.id] = userID
 	}
 
 	for _, item := range users {
 		for _, grant := range item.roles {
-			if userIDs[item.username] == "" {
+			if userIDs[item.id] == "" {
 				continue
 			}
 			scopeID := platformScopeID
@@ -456,12 +456,12 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 			}
 			command, err := tx.Exec(ctx, `
 				INSERT INTO role_bindings (subject_type, subject_id, role_id, scope_id)
-				SELECT 'user', $1::uuid, role.id, $2::uuid FROM roles role
+				SELECT 'user', $1::text, role.id, $2::text FROM roles role
 				 WHERE role.name = $3 AND role.scope_type = CASE WHEN $4 = 'platform' THEN 'platform' WHEN $4 IN ('alpha', 'beta', 'gamma') THEN 'team' ELSE 'project' END
 				ON CONFLICT (subject_type, subject_id, role_id, scope_id) DO NOTHING`,
-				userIDs[item.username], scopeID, grant.role, grant.scope)
+				userIDs[item.id], scopeID, grant.role, grant.scope)
 			if err != nil {
-				return fmt.Errorf("bind %s to %s at %s: %w", item.username, grant.role, grant.scope, err)
+				return fmt.Errorf("bind %s to %s at %s: %w", item.id, grant.role, grant.scope, err)
 			}
 			if command.RowsAffected() == 0 {
 				var roleExists bool
@@ -531,8 +531,8 @@ func clean(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := tx.QueryRow(ctx, `
 		SELECT COALESCE(array_agg(id::text), ARRAY[]::text[])
 		  FROM users
-		 WHERE username = ANY($1::text[]) AND email LIKE $2`,
-		sampleUsernames, "%@"+emailDomain).Scan(&userIDs); err != nil {
+		 WHERE id = ANY($1::text[]) AND email LIKE $2`,
+		sampleUserIDs, "%@"+emailDomain).Scan(&userIDs); err != nil {
 		return fmt.Errorf("find sample users: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(array_agg(id::text), ARRAY[]::text[]), COALESCE(array_agg(scope_id::text), ARRAY[]::text[]) FROM teams WHERE labels->>$1 = $2`, markerKey, markerValue).Scan(&teamIDs, &teamScopeIDs); err != nil {

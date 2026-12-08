@@ -42,10 +42,9 @@ it.each([
     vi.spyOn(api, 'inspectionTasks').mockResolvedValue([]);
     vi.spyOn(api, 'inspectionRuns').mockResolvedValue([]);
     const project = {
-      id: 'project',
+      id: 'trade',
       team_id: 'team',
       name: '交易',
-      code: 'trade',
       scope: { id: 'scope-project', type: 'project' },
       technical_owner_ids: [],
       operations_owner_ids: []
@@ -63,10 +62,9 @@ it.each([
       alerts: [],
       applications: [
         {
-          id: 'app',
+          id: 'orders',
           project_id: project.id,
           name: '订单服务',
-          code: 'orders',
           runtime_kind: 'virtual_machine',
           labels: {},
           status: 'active',

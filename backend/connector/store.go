@@ -23,7 +23,7 @@ func (s *store) Save(ctx context.Context, input Check) (Check, error) {
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO resource_connection_checks
 		       (resource_id, endpoint, status, error_category, message, latency_ms, capabilities, checked_by, checked_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8::uuid, $9)
+		VALUES ($1::text, $2, $3, $4, $5, $6, $7, $8::text, $9)
 		RETURNING id::text`, input.ResourceID, input.Endpoint, input.Status, input.ErrorCategory,
 		input.Message, input.LatencyMS, capabilitiesToStrings(input.Capabilities), input.CheckedBy,
 		input.CheckedAt).Scan(&id)
@@ -35,13 +35,13 @@ func (s *store) Save(ctx context.Context, input Check) (Check, error) {
 
 func (s *store) Latest(ctx context.Context, resourceID string) (Check, error) {
 	return s.scan(s.pool.QueryRow(ctx, checkSelect+`
-		WHERE check_record.resource_id = $1::uuid
+		WHERE check_record.resource_id = $1::text
 		ORDER BY check_record.checked_at DESC, check_record.id DESC
 		LIMIT 1`, resourceID))
 }
 
 func (s *store) get(ctx context.Context, id string) (Check, error) {
-	return s.scan(s.pool.QueryRow(ctx, checkSelect+" WHERE check_record.id = $1::uuid", id))
+	return s.scan(s.pool.QueryRow(ctx, checkSelect+" WHERE check_record.id = $1::text", id))
 }
 
 func (s *store) scan(row pgx.Row) (Check, error) {

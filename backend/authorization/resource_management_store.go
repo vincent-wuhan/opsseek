@@ -50,12 +50,12 @@ func (s *managementStore) GetResourceRole(ctx context.Context, id string) (Resou
 func (s *managementStore) CreateResourceRoleBinding(ctx context.Context, input GrantResourceRoleInput, actorID string) (ResourceRoleBinding, error) {
 	var subjectExists bool
 	if input.SubjectType == "user" {
-		err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1::uuid AND status = 'active' AND deleted_at IS NULL)`, input.SubjectID).Scan(&subjectExists)
+		err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1::text AND status = 'active' AND deleted_at IS NULL)`, input.SubjectID).Scan(&subjectExists)
 		if err != nil {
 			return ResourceRoleBinding{}, err
 		}
 	} else {
-		err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM groups WHERE id = $1::uuid AND status = 'active' AND deleted_at IS NULL)`, input.SubjectID).Scan(&subjectExists)
+		err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM groups WHERE id = $1::text AND status = 'active' AND deleted_at IS NULL)`, input.SubjectID).Scan(&subjectExists)
 		if err != nil {
 			return ResourceRoleBinding{}, err
 		}
@@ -66,7 +66,7 @@ func (s *managementStore) CreateResourceRoleBinding(ctx context.Context, input G
 	var id string
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO resource_role_bindings (subject_type, subject_id, role_id, resource_id, created_by)
-		VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5::uuid) RETURNING id::text`,
+		VALUES ($1, $2::text, $3::text, $4::text, $5::text) RETURNING id::text`,
 		input.SubjectType, input.SubjectID, input.RoleID, input.ResourceID, actorID).Scan(&id)
 	if err != nil {
 		return ResourceRoleBinding{}, mapManagementError(err)
@@ -76,7 +76,7 @@ func (s *managementStore) CreateResourceRoleBinding(ctx context.Context, input G
 
 func (s *managementStore) ListResourceRoleBindings(ctx context.Context, scopeIDs []string) ([]ResourceRoleBinding, error) {
 	rows, err := s.pool.Query(ctx, resourceRoleBindingSelect+`
-		 AND resource.scope_id = ANY($1::uuid[])
+		 AND resource.scope_id = ANY($1::text[])
 		 ORDER BY binding.created_at DESC, binding.id`, scopeIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list resource role bindings: %w", err)
@@ -86,7 +86,7 @@ func (s *managementStore) ListResourceRoleBindings(ctx context.Context, scopeIDs
 }
 
 func (s *managementStore) GetResourceRoleBinding(ctx context.Context, id string) (ResourceRoleBinding, error) {
-	rows, err := s.pool.Query(ctx, resourceRoleBindingSelect+" AND binding.id = $1::uuid", id)
+	rows, err := s.pool.Query(ctx, resourceRoleBindingSelect+" AND binding.id = $1::text", id)
 	if err != nil {
 		return ResourceRoleBinding{}, err
 	}
@@ -102,7 +102,7 @@ func (s *managementStore) GetResourceRoleBinding(ctx context.Context, id string)
 }
 
 func (s *managementStore) DeleteResourceRoleBinding(ctx context.Context, id string) error {
-	command, err := s.pool.Exec(ctx, `DELETE FROM resource_role_bindings WHERE id = $1::uuid`, id)
+	command, err := s.pool.Exec(ctx, `DELETE FROM resource_role_bindings WHERE id = $1::text`, id)
 	if err != nil {
 		return mapManagementError(err)
 	}
@@ -114,7 +114,7 @@ func (s *managementStore) DeleteResourceRoleBinding(ctx context.Context, id stri
 
 func (s *managementStore) ResourceScope(ctx context.Context, resourceID string) (string, error) {
 	var scopeID string
-	if err := s.pool.QueryRow(ctx, `SELECT scope_id::text FROM resources WHERE id = $1::uuid AND deleted_at IS NULL`, resourceID).Scan(&scopeID); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT scope_id::text FROM resources WHERE id = $1::text AND deleted_at IS NULL`, resourceID).Scan(&scopeID); err != nil {
 		return "", mapManagementError(err)
 	}
 	return scopeID, nil
@@ -134,19 +134,19 @@ func (s *managementStore) SubjectHasScopeViewerRole(ctx context.Context, subject
 				WHEN 'project' THEN 'ProjectViewer'
 				ELSE ''
 			 END
-			   AND (resource_scope_contains(binding.scope_id, $3::uuid)
-				OR resource_scope_contains($3::uuid, binding.scope_id))
+			   AND (resource_scope_contains(binding.scope_id, $3::text)
+				OR resource_scope_contains($3::text, binding.scope_id))
 			   AND (
 				($1 = 'user' AND (
-					(binding.subject_type = 'user' AND binding.subject_id = $2::uuid)
+					(binding.subject_type = 'user' AND binding.subject_id = $2::text)
 					OR (binding.subject_type = 'group' AND EXISTS (
 						SELECT 1 FROM group_members member
 						JOIN groups group_record ON group_record.id = member.group_id
-						WHERE member.group_id = binding.subject_id AND member.user_id = $2::uuid
+						WHERE member.group_id = binding.subject_id AND member.user_id = $2::text
 						  AND group_record.status = 'active' AND group_record.deleted_at IS NULL
 					))
 				))
-				OR ($1 = 'group' AND binding.subject_type = 'group' AND binding.subject_id = $2::uuid)
+				OR ($1 = 'group' AND binding.subject_type = 'group' AND binding.subject_id = $2::text)
 			   )
 		)`, subjectType, subjectID, scopeID).Scan(&allowed)
 	if err != nil {

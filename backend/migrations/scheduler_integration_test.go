@@ -23,7 +23,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' LIMIT 1`).Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1::uuid,'PostgreSQL','role-test') RETURNING id::text`, scope).Scan(&resource); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1::text,'PostgreSQL','role-test') RETURNING id::text`, scope).Scan(&resource); err != nil {
 		t.Fatal(err)
 	}
 	first, second := inspection.NewStore(pool), inspection.NewStore(pool)
@@ -82,7 +82,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		t.Fatal("no worker claimed the scheduled run")
 	}
 	job := jobs[winner]
-	if _, err := pool.Exec(ctx, `UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1::uuid`, job.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1::text`, job.ID); err != nil {
 		t.Fatal(err)
 	}
 	recovered, ok, err := second.ClaimJob(ctx, "replacement", time.Minute)
@@ -96,10 +96,10 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("run count: %d %v", len(runs), err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::uuid,'role-test','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::text,'role-test','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,channel_id) VALUES($1::uuid,$2::uuid,$3::uuid)`, job.RunID, scope, channel); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,channel_id) VALUES($1::text,$2::text,$3::text)`, job.RunID, scope, channel); err != nil {
 		t.Fatal(err)
 	}
 	start = make(chan struct{})

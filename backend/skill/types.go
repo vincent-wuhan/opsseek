@@ -10,7 +10,6 @@ type Skill struct {
 	ReferenceCount    int       `json:"reference_count"`
 	ID                string    `json:"id"`
 	ScopeID           string    `json:"scope_id"`
-	DisplayName       string    `json:"display"`
 	Name              string    `json:"name"`
 	Description       string    `json:"description"`
 	ApplicableObjects string    `json:"objects"`
@@ -84,7 +83,7 @@ type FileInput struct {
 type ImportSelection struct {
 	Root              string   `json:"root"`
 	SkillID           string   `json:"skill_id,omitempty"`
-	DisplayName       *string  `json:"display,omitempty"`
+	Name              *string  `json:"name,omitempty"`
 	Description       *string  `json:"description,omitempty"`
 	License           *string  `json:"license,omitempty"`
 	Compatibility     *string  `json:"compatibility,omitempty"`

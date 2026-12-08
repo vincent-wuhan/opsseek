@@ -46,7 +46,7 @@ type createTeamRequest struct {
 
 type createProjectRequest struct {
 	Name               string                    `json:"name"`
-	Code               string                    `json:"code"`
+	ID                 string                    `json:"id"`
 	Description        string                    `json:"description"`
 	Icon               string                    `json:"icon"`
 	Labels             map[string]string         `json:"labels"`
@@ -232,7 +232,7 @@ func (h organizationHandler) createProject(writer http.ResponseWriter, request *
 	project, err := h.service.CreateProject(request.Context(), organization.CreateProjectInput{
 		TeamID:             chi.URLParam(request, "teamID"),
 		Name:               body.Name,
-		Code:               body.Code,
+		ID:                 body.ID,
 		Description:        body.Description,
 		Icon:               body.Icon,
 		Labels:             body.Labels,

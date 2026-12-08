@@ -15,8 +15,8 @@ import (
 
 const (
 	minimumPasswordLength = 8
-	minimumUsernameLength = 1
-	maximumUsernameLength = 64
+	minimumUserIDLength   = 1
+	maximumUserIDLength   = 64
 	minimumEmailLength    = 3
 	maximumPhoneLength    = 32
 	tokenByteLength       = 32
@@ -78,13 +78,13 @@ func NewService(store Store, accessTTL, refreshTTL time.Duration, auditors ...au
 
 func (s *Service) BootstrapAdmin(ctx context.Context, input BootstrapInput) (User, error) {
 	input.Email = normalizeEmail(input.Email)
-	input.Username = normalizeUsername(input.Username)
-	if input.Username == "" {
-		return User{}, invalid("username is required")
+	input.ID = normalizeUserID(input.ID)
+	if input.ID == "" {
+		return User{}, invalid("id is required")
 	}
 	input.Phone = normalizePhone(input.Phone)
-	input.DisplayName = strings.TrimSpace(input.DisplayName)
-	if err := validateUsername(input.Username); err != nil {
+	input.Name = strings.TrimSpace(input.Name)
+	if err := validateUserID(input.ID); err != nil {
 		return User{}, err
 	}
 	if err := validateOptionalEmail(input.Email); err != nil {
@@ -93,11 +93,11 @@ func (s *Service) BootstrapAdmin(ctx context.Context, input BootstrapInput) (Use
 	if err := validateOptionalPhone(input.Phone); err != nil {
 		return User{}, err
 	}
-	if input.DisplayName == "" {
-		input.DisplayName = input.Username
+	if input.Name == "" {
+		input.Name = input.ID
 	}
-	if len([]rune(input.DisplayName)) > 120 {
-		return User{}, invalid("display_name must be at most 120 characters")
+	if len([]rune(input.Name)) > 120 {
+		return User{}, invalid("name must be at most 120 characters")
 	}
 	if len([]rune(input.Password)) < minimumPasswordLength {
 		return User{}, invalid(fmt.Sprintf("password must be at least %d characters", minimumPasswordLength))
@@ -106,7 +106,7 @@ func (s *Service) BootstrapAdmin(ctx context.Context, input BootstrapInput) (Use
 	if err != nil {
 		return User{}, err
 	}
-	return s.store.BootstrapAdmin(ctx, input.Username, input.Email, input.Phone, input.DisplayName, hash)
+	return s.store.BootstrapAdmin(ctx, input.ID, input.Email, input.Phone, input.Name, hash)
 }
 
 func (s *Service) BootstrapRequired(ctx context.Context) (bool, error) {
@@ -119,7 +119,7 @@ func (s *Service) Login(ctx context.Context, identifier, password string, metada
 		_ = s.recordAudit(ctx, audit.Event{Action: "auth.login", Result: "failure", RequestID: metadata.RequestID, ClientIP: metadata.ClientIP, Details: map[string]any{"reason": "invalid_credentials"}})
 		return User{}, SessionTokens{}, ErrInvalidCredentials
 	}
-	lookupIdentifier := normalizeUsername(identifier)
+	lookupIdentifier := normalizeUserID(identifier)
 	if strings.Contains(identifier, "@") {
 		lookupIdentifier = normalizeEmail(identifier)
 	}
@@ -158,7 +158,7 @@ func (s *Service) Login(ctx context.Context, identifier, password string, metada
 	return resultUser, tokens, nil
 }
 
-// AuthenticateBasic verifies username/password credentials without creating a
+// AuthenticateBasic verifies user ID/password credentials without creating a
 // session. It is used by stateless API clients that send HTTP Basic auth on
 // each request.
 func (s *Service) AuthenticateBasic(ctx context.Context, identifier, password string, metadata SessionMetadata) (User, error) {
@@ -167,7 +167,7 @@ func (s *Service) AuthenticateBasic(ctx context.Context, identifier, password st
 		_ = s.recordAudit(ctx, audit.Event{Action: "auth.basic", Result: "failure", RequestID: metadata.RequestID, ClientIP: metadata.ClientIP, Details: map[string]any{"reason": "invalid_credentials"}})
 		return User{}, ErrInvalidCredentials
 	}
-	lookupIdentifier := normalizeUsername(identifier)
+	lookupIdentifier := normalizeUserID(identifier)
 	if strings.Contains(identifier, "@") {
 		lookupIdentifier = normalizeEmail(identifier)
 	}
@@ -294,13 +294,13 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (User, 
 		return User{}, errors.New("user management is unavailable")
 	}
 	input.Email = normalizeEmail(input.Email)
-	input.Username = normalizeUsername(input.Username)
-	if input.Username == "" {
-		return User{}, invalid("username is required")
+	input.ID = normalizeUserID(input.ID)
+	if input.ID == "" {
+		return User{}, invalid("id is required")
 	}
 	input.Phone = normalizePhone(input.Phone)
-	input.DisplayName = strings.TrimSpace(input.DisplayName)
-	if err := validateUsername(input.Username); err != nil {
+	input.Name = strings.TrimSpace(input.Name)
+	if err := validateUserID(input.ID); err != nil {
 		return User{}, err
 	}
 	if err := validateOptionalEmail(input.Email); err != nil {
@@ -309,11 +309,11 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (User, 
 	if err := validateOptionalPhone(input.Phone); err != nil {
 		return User{}, err
 	}
-	if input.DisplayName == "" {
-		input.DisplayName = input.Username
+	if input.Name == "" {
+		input.Name = input.ID
 	}
-	if len([]rune(input.DisplayName)) > 120 {
-		return User{}, invalid("display_name must be at most 120 characters")
+	if len([]rune(input.Name)) > 120 {
+		return User{}, invalid("name must be at most 120 characters")
 	}
 	if len([]rune(input.Password)) < minimumPasswordLength {
 		return User{}, invalid(fmt.Sprintf("password must be at least %d characters", minimumPasswordLength))
@@ -322,7 +322,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (User, 
 	if err != nil {
 		return User{}, err
 	}
-	return store.CreateUser(ctx, input.Username, input.Email, input.Phone, input.DisplayName, hash)
+	return store.CreateUser(ctx, input.ID, input.Email, input.Phone, input.Name, hash)
 }
 
 func (s *Service) CreateUserWithOneTimePassword(ctx context.Context, input CreateUserInput) (CreateUserResult, error) {
@@ -411,12 +411,12 @@ func (s *Service) GetUser(ctx context.Context, userID string) (User, error) {
 }
 
 func (s *Service) UpdateUser(ctx context.Context, userID string, input UpdateUserInput) (User, error) {
-	if input.DisplayName != nil {
-		name := strings.TrimSpace(*input.DisplayName)
+	if input.Name != nil {
+		name := strings.TrimSpace(*input.Name)
 		if name == "" || len([]rune(name)) > 120 {
-			return User{}, invalid("display_name must contain 1 to 120 characters")
+			return User{}, invalid("name must contain 1 to 120 characters")
 		}
-		input.DisplayName = &name
+		input.Name = &name
 	}
 	if input.Email != nil {
 		email := normalizeEmail(*input.Email)
@@ -541,13 +541,13 @@ func normalizeEmail(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
-func normalizeUsername(value string) string {
+func normalizeUserID(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
-func validateUsername(value string) error {
-	if len(value) < minimumUsernameLength || len(value) > maximumUsernameLength {
-		return invalid(fmt.Sprintf("username must be between %d and %d characters", minimumUsernameLength, maximumUsernameLength))
+func validateUserID(value string) error {
+	if len(value) < minimumUserIDLength || len(value) > maximumUserIDLength {
+		return invalid(fmt.Sprintf("id must be between %d and %d characters", minimumUserIDLength, maximumUserIDLength))
 	}
 	for index, char := range value {
 		valid := char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '.' || char == '_' || char == '-'
@@ -555,7 +555,7 @@ func validateUsername(value string) error {
 			valid = char >= 'a' && char <= 'z' || char >= '0' && char <= '9'
 		}
 		if !valid {
-			return invalid("username must contain only letters, digits, dots, underscores, or hyphens and start with a letter or digit")
+			return invalid("id must contain only letters, digits, dots, underscores, or hyphens and start with a letter or digit")
 		}
 	}
 	return nil

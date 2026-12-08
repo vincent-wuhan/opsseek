@@ -19,13 +19,23 @@
 
 ```text
 scopes(id, tenant_id, scope_type, parent_scope_id, status)
-platforms(id, scope_id, name, code, icon)
+platforms(id, scope_id, name, icon)
 teams(id, scope_id, platform_id, name, description, icon, labels, owner_ids)
-projects(id, scope_id, platform_id, team_id, name, code, description, icon, labels, importance_level, technical_owner_ids, operations_owner_ids)
-applications(id, project_id, name, code, description, icon, runtime_kind, critical, technical_owner_ids, operations_owner_ids)
+projects(id, scope_id, platform_id, team_id, name, description, icon, labels, importance_level, technical_owner_ids, operations_owner_ids)
+applications(id, project_id, name, description, icon, runtime_kind, critical, technical_owner_ids, operations_owner_ids)
 ```
 
 `Scope` 是统一的权限和资源归属节点，平台、团队、项目是它的三种业务表现。资源、角色绑定、巡检策略、诊断会话和审计记录统一引用 `scope_id`，不再分别保存多态组织外键。
+
+### 对象身份字段
+
+业务对象只使用文本 `id` 作为该对象类型中的全局唯一标识，不因团队、项目、Scope、租户或可见范围而重复；UUID 也以文本形式存储。需要用户提供稳定标识的对象由调用方填写 `id`，不要求用户提供时由平台生成 UUID 文本。`name` 统一表示展示名称，不再为同一对象身份或名称另设 `identifier`、`code`、`username` 或 `display_name`。API 和外键关联都传递目标对象的 `id`；`scope_id`、`project_id`、`user_id` 等关系字段继续表达对应对象 ID。
+
+数据库中业务对象的 `id` 是文本主键；没有按 Scope 复用对象 ID 的主键或唯一键。部分 `(id, scope_id)` 复合唯一键仅供复合外键同时校验对象身份与范围归属，`UNIQUE(scope_id)` 则表达组织对象与 Scope 一对一的关系，都不构成 Scope 内 ID 唯一性模型。名称的 Scope 内唯一约束只约束展示名，不影响全局 ID。
+
+Skill 目录同样遵循此规则：目录 `id` 对应标准 `SKILL.md` frontmatter 的 `name`，目录 `name` 对应 `metadata.display`。导入表单的值在确认导入时写回技能包。发现同类型对象的 `id` 冲突时拒绝导入；存在预览确认步骤的，在最终确认时报告冲突。
+
+登录请求中的 `identifier` 是账号选择器，可接受用户 ID、邮箱或电话；它不是用户对象字段。资源类型 Schema 的 `display_name`、连接配置中的凭据 `username`、API 错误码 `code` 也各自是独立业务字段，不作对象身份使用。Provider 配置中的模型条目沿用上游模型名作为调用名，不是独立平台实体。
 
 ```text
 platform scope
@@ -38,7 +48,7 @@ platform scope
 - 平台 Scope 没有父节点，团队 Scope 的父节点必须是平台，项目 Scope 的父节点必须是团队。
 - 团队必须属于当前平台。
 - 项目必须属于一个团队，并冗余 `platform_id` 方便过滤和完整性校验。
-- 项目编码在团队内唯一。
+- 项目 `id` 在所有项目中全局唯一；团队和项目 Scope 用于归属与权限，不参与对象身份的唯一性判定。项目名称在各自 Scope 内唯一。
 - 团队负责人、项目技术负责人和项目运维负责人均保存为有序的活动用户 ID 列表；第一个为主岗，后续为副岗或备岗。
 - 项目重要级别固定为 `ITP1` 至 `ITP4`，数字越小表示重要性越高；Application 的 `critical` 标记用于标识关键应用。
 - `scopes.status` 是组织启用状态的唯一持久化事实来源；组织 API 返回的 `status` 从对应 Scope 派生，不在组织表重复保存。

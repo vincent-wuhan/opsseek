@@ -117,8 +117,8 @@ func applyImportSelection(pkg Package, selection ImportSelection) (Package, erro
 	if selection.Tags != nil {
 		metadata["tags"] = strings.Join(normalizeSkillValues(selection.Tags), ", ")
 	}
-	if selection.DisplayName != nil {
-		if displayName := strings.TrimSpace(*selection.DisplayName); displayName != "" {
+	if selection.Name != nil {
+		if displayName := strings.TrimSpace(*selection.Name); displayName != "" {
 			metadata["display"] = displayName
 		} else {
 			delete(metadata, "display")
@@ -244,7 +244,7 @@ func (s *Service) CreateVersion(ctx context.Context, actorID string, input Creat
 	if err != nil {
 		return Version{}, err
 	}
-	if p.Document.FrontMatter.Name != item.Name {
+	if p.Document.FrontMatter.Name != item.ID {
 		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
 	}
 	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
@@ -281,7 +281,7 @@ func (s *Service) UpdateVersion(ctx context.Context, actorID string, input Creat
 	if err != nil {
 		return Version{}, err
 	}
-	if p.Document.FrontMatter.Name != item.Name {
+	if p.Document.FrontMatter.Name != item.ID {
 		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
 	}
 	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {

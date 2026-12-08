@@ -32,7 +32,6 @@ type Task struct {
 	Name                 string            `json:"name"`
 	Description          string            `json:"description,omitempty"`
 	Cron                 string            `json:"cron"`
-	Timezone             string            `json:"timezone"`
 	Status               string            `json:"status"`
 	TargetScopeIDs       []string          `json:"target_scope_ids"`
 	TargetResourceIDs    []string          `json:"target_resource_ids"`
@@ -146,7 +145,6 @@ type NotificationRule struct {
 	ConditionMatch  string          `json:"condition_match"`
 	ActiveStart     string          `json:"active_start,omitempty"`
 	ActiveEnd       string          `json:"active_end,omitempty"`
-	Timezone        string          `json:"timezone,omitempty"`
 	Priority        int             `json:"priority"`
 	SubjectTemplate string          `json:"subject_template"`
 	BodyTemplate    string          `json:"body_template"`

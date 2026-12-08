@@ -20,10 +20,10 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' LIMIT 1`).Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1::uuid,'PostgreSQL','test-db') RETURNING id::text`, scope).Scan(&resource); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1::text,'PostgreSQL','test-db') RETURNING id::text`, scope).Scan(&resource); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::uuid,'test-channel','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::text,'test-channel','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)
@@ -83,7 +83,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err = store.StartRun(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `UPDATE inspection_jobs SET available_at=now() WHERE id=$1::uuid`, job.ID); err != nil {
+	if _, err = pool.Exec(ctx, `UPDATE inspection_jobs SET available_at=now() WHERE id=$1::text`, job.ID); err != nil {
 		t.Fatal(err)
 	}
 	job, ok, err = store.ClaimJob(ctx, "test-worker", time.Minute)

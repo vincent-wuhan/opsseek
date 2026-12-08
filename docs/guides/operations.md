@@ -22,7 +22,7 @@
 
 ## 3. 巡检和通知
 
-Server 管理巡检任务，Scheduler 按 Cron 和时区创建运行，Worker 使用租约领取并执行并独立投递通知。三者是同一程序的角色而非独立启动入口；默认 App 全部启用，不需再开两个进程。拆分部署需至少覆盖一个 Scheduler 和 Worker 角色，Worker 可扩展。角色由 `OPSK_SERVICE_ROLES` 选择；后台状态、最近调度时间和积压查询见[后台健康与退出](deployment.md#6-后台健康与退出)。
+Server 管理巡检任务，Scheduler 按运行环境时区解释 Cron 并创建运行，Worker 使用租约领取并执行并独立投递通知。应用容器使用 `Asia/Shanghai`（东八区）；本地部署以进程时区为准。三者是同一程序的角色而非独立启动入口；默认 App 全部启用，不需再开两个进程。拆分部署需至少覆盖一个 Scheduler 和 Worker 角色，Worker 可扩展。角色由 `OPSK_SERVICE_ROLES` 选择；后台状态、最近调度时间和积压查询见[后台健康与退出](deployment.md#6-后台健康与退出)。
 
 - 同一“任务 + 调度窗口”只生成一条运行记录。
 - Worker 异常退出后，租约到期，其他 Worker 可重新领取。

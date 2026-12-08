@@ -8,7 +8,7 @@ import (
 
 func normalizeTask(input Task) (Task, error) {
 	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
-	input.Cron, input.Timezone, input.Status = strings.TrimSpace(input.Cron), strings.TrimSpace(input.Timezone), strings.TrimSpace(input.Status)
+	input.Cron, input.Status = strings.TrimSpace(input.Cron), strings.TrimSpace(input.Status)
 	input.ExpertID, input.ExpertGroupID = strings.TrimSpace(input.ExpertID), strings.TrimSpace(input.ExpertGroupID)
 	if input.ExpertID != "" && input.ExpertGroupID != "" {
 		return Task{}, invalid("expert_id and expert_group_id are mutually exclusive")
@@ -19,19 +19,13 @@ func normalizeTask(input Task) (Task, error) {
 	if input.Status == "" {
 		input.Status = TaskActive
 	}
-	if input.Timezone == "" {
-		input.Timezone = "UTC"
-	}
 	if input.Status != TaskDraft && input.Cron == "" {
-		return Task{}, invalid("task cron and timezone are required")
+		return Task{}, invalid("task cron is required")
 	}
 	if input.Cron != "" {
 		if _, err := cron.ParseStandard(input.Cron); err != nil {
 			return Task{}, invalid("task cron is invalid")
 		}
-	}
-	if _, err := time.LoadLocation(input.Timezone); err != nil {
-		return Task{}, invalid("task timezone is invalid")
 	}
 	if input.Status != TaskActive && input.Status != TaskDisabled && input.Status != TaskDraft {
 		return Task{}, invalid("task status must be draft, active or disabled")
@@ -88,7 +82,7 @@ func normalizeLabels(values map[string]string) (map[string]string, error) {
 func normalizeNotificationRule(input NotificationRule) (NotificationRule, error) {
 	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
 	input.Status, input.ConditionMatch = strings.TrimSpace(input.Status), strings.TrimSpace(input.ConditionMatch)
-	input.ActiveStart, input.ActiveEnd, input.Timezone = strings.TrimSpace(input.ActiveStart), strings.TrimSpace(input.ActiveEnd), strings.TrimSpace(input.Timezone)
+	input.ActiveStart, input.ActiveEnd = strings.TrimSpace(input.ActiveStart), strings.TrimSpace(input.ActiveEnd)
 	input.SubjectTemplate, input.BodyTemplate = strings.TrimSpace(input.SubjectTemplate), strings.TrimSpace(input.BodyTemplate)
 	if input.ScopeID == "" || input.Name == "" || len([]rune(input.Name)) > 120 {
 		return NotificationRule{}, invalid("rule scope_id and name are required; name must not exceed 120 characters")
@@ -118,14 +112,6 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		if input.ActiveStart == input.ActiveEnd {
 			return NotificationRule{}, invalid("rule active_start and active_end must differ")
 		}
-		if input.Timezone == "" {
-			input.Timezone = "UTC"
-		}
-		if _, err := time.LoadLocation(input.Timezone); err != nil {
-			return NotificationRule{}, invalid("rule timezone is invalid")
-		}
-	} else {
-		input.Timezone = ""
 	}
 	if len(input.Conditions) > 16 {
 		return NotificationRule{}, invalid("rule must not exceed 16 conditions")

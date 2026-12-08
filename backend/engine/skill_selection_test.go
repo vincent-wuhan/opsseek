@@ -13,7 +13,7 @@ func TestAutomaticSkillsAreNotCutOffAfterTwo(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		id := fmt.Sprintf("skill-%d", i)
 		plans.builtinPlans[id] = ExecutionPlan{SourceSkillID: id, SourceVersionID: "v1", Name: id, Instruction: id}
-		request.AutomaticSkills = append(request.AutomaticSkills, AutomaticSkill{Identifier: id})
+		request.AutomaticSkills = append(request.AutomaticSkills, AutomaticSkill{ID: id})
 	}
 	runtime := New(fakeRunner{run: func(_ context.Context, r Request) (Result, error) {
 		for id := range plans.builtinPlans {
@@ -37,7 +37,7 @@ func TestExplicitSkillReservesBudgetAndInspectionKeepsTaskDescription(t *testing
 		}
 		return Result{Output: "ok"}, nil
 	}}).WithPlanResolver(plans)
-	_, err := runtime.Execute(context.Background(), Request{ScopeID: "scope", Purpose: PurposeInspection, Task: "inspect", Instruction: "任务描述", SkillID: "chosen", SkillVersionID: "v1", AutomaticSkills: []AutomaticSkill{{Identifier: "large"}}, EventSink: func(e Event) error {
+	_, err := runtime.Execute(context.Background(), Request{ScopeID: "scope", Purpose: PurposeInspection, Task: "inspect", Instruction: "任务描述", SkillID: "chosen", SkillVersionID: "v1", AutomaticSkills: []AutomaticSkill{{ID: "large"}}, EventSink: func(e Event) error {
 		if e.Type == "execution.skill.skipped" {
 			skipped = true
 		}
@@ -55,7 +55,7 @@ type selectingPlans struct {
 
 func (p *selectingPlans) SelectBuiltinSkills(context.Context, string, SkillSelectionContext) ([]AutomaticSkill, error) {
 	p.called = true
-	return []AutomaticSkill{{Identifier: "automatic"}}, nil
+	return []AutomaticSkill{{ID: "automatic"}}, nil
 }
 
 func TestExplicitSkillAndExpertDoNotDisableAutomaticSelection(t *testing.T) {

@@ -26,15 +26,15 @@ func TestLoadSingleInitialMigration(t *testing.T) {
 	}
 }
 
-func TestInitialSkillCatalogUsesStandardSkillName(t *testing.T) {
+func TestInitialSkillCatalogUsesStandardSkillID(t *testing.T) {
 	items, err := load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sql := items[0].sql
 	for _, expected := range []string{
-		"CREATE UNIQUE INDEX skills_name_unique",
-		"ON skills USING btree (lower(name))",
+		"ALTER TABLE ONLY skills",
+		"ADD CONSTRAINT skills_pkey PRIMARY KEY (id)",
 	} {
 		if !strings.Contains(sql, expected) {
 			t.Errorf("initial skill catalog missing %q", expected)

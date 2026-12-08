@@ -373,7 +373,7 @@ func materializePostgres(ctx context.Context, in ConnectionInput) (string, func(
 	source := "postgres\x00" + strings.TrimSpace(in.StorageKey)
 	if in.Cache != nil {
 		var updatedAt time.Time
-		if err := pool.QueryRow(ctx, `SELECT updated_at FROM repository_bundles WHERE resource_id=$1::uuid`, in.StorageKey).Scan(&updatedAt); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT updated_at FROM repository_bundles WHERE resource_id=$1::text`, in.StorageKey).Scan(&updatedAt); err != nil {
 			return "", func() {}, err
 		}
 		if repo, cleanup, ok := in.Cache.Open(source, updatedAt.UTC().Format(time.RFC3339Nano)); ok {
@@ -382,7 +382,7 @@ func materializePostgres(ctx context.Context, in ConnectionInput) (string, func(
 	}
 	var bundle []byte
 	var updatedAt time.Time
-	err := pool.QueryRow(ctx, `SELECT bundle, updated_at FROM repository_bundles WHERE resource_id=$1::uuid`, in.StorageKey).Scan(&bundle, &updatedAt)
+	err := pool.QueryRow(ctx, `SELECT bundle, updated_at FROM repository_bundles WHERE resource_id=$1::text`, in.StorageKey).Scan(&bundle, &updatedAt)
 	if err != nil {
 		return "", func() {}, err
 	}

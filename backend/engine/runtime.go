@@ -93,7 +93,7 @@ func (r *Runtime) Name() string { return "Engine" }
 type skillCandidate struct {
 	source         string
 	reason         string
-	identifier     string
+	id             string
 	skillID        string
 	skillVersionID string
 }
@@ -133,18 +133,18 @@ func (r *Runtime) activateSkills(ctx context.Context, request *Request, sink Eve
 		if catalog != nil && !item.Preload {
 			continue
 		}
-		identifier := strings.TrimSpace(item.Identifier)
+		id := strings.TrimSpace(item.ID)
 		versionID := strings.TrimSpace(item.VersionID)
-		identity := identifier
+		identity := id
 		if item.SkillID != "" {
 			identity = item.SkillID
 		}
 		if _, exists := seenAutomatic[identity]; exists {
-			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "identifier": identifier, "reason": "duplicate context skill"}})
+			_ = sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "id": id, "reason": "duplicate context skill"}})
 			continue
 		}
 		seenAutomatic[identity] = struct{}{}
-		candidates = append(candidates, skillCandidate{source: "context", skillID: item.SkillID, identifier: identifier, skillVersionID: versionID, reason: item.Reason})
+		candidates = append(candidates, skillCandidate{source: "context", skillID: item.SkillID, id: id, skillVersionID: versionID, reason: item.Reason})
 	}
 	if request.SkillID != "" || request.SkillVersionID != "" {
 		candidates = append(candidates, skillCandidate{source: "user", reason: "用户指定的技能", skillID: request.SkillID, skillVersionID: request.SkillVersionID})
@@ -193,9 +193,9 @@ func (r *Runtime) activateSkills(ctx context.Context, request *Request, sink Eve
 				return errors.New("built-in skill resolver is unavailable")
 			}
 			if candidate.skillVersionID == "" {
-				plan, err = resolver.ResolveBuiltinPlan(ctx, request.ScopeID, candidate.identifier)
+				plan, err = resolver.ResolveBuiltinPlan(ctx, request.ScopeID, candidate.id)
 			} else if versionResolver, ok := r.plans.(BuiltinPlanVersionResolver); ok {
-				plan, err = versionResolver.ResolveBuiltinPlanVersion(ctx, request.ScopeID, candidate.identifier, candidate.skillVersionID)
+				plan, err = versionResolver.ResolveBuiltinPlanVersion(ctx, request.ScopeID, candidate.id, candidate.skillVersionID)
 			} else {
 				return errors.New("built-in skill version resolver is unavailable")
 			}
@@ -228,8 +228,8 @@ func (r *Runtime) activateSkills(ctx context.Context, request *Request, sink Eve
 			request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
 		}
 		payload := map[string]any{"source": candidate.source, "skill_id": plan.SourceSkillID, "skill_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "reason": candidate.reason}
-		if candidate.identifier != "" {
-			payload["identifier"] = candidate.identifier
+		if candidate.id != "" {
+			payload["id"] = candidate.id
 		}
 		if err := sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: payload}); err != nil {
 			return err

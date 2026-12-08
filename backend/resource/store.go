@@ -24,7 +24,7 @@ func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
 // scope kind without making organization a hard dependency of this package.
 func (s *store) ScopeType(ctx context.Context, scopeID string) (string, error) {
 	var value string
-	err := s.pool.QueryRow(ctx, `SELECT scope_type FROM scopes WHERE id = $1::uuid AND deleted_at IS NULL`, scopeID).Scan(&value)
+	err := s.pool.QueryRow(ctx, `SELECT scope_type FROM scopes WHERE id = $1::text AND deleted_at IS NULL`, scopeID).Scan(&value)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
@@ -70,7 +70,7 @@ func (s *store) Create(ctx context.Context, input CreateInput) (Resource, error)
 	}
 	err = s.pool.QueryRow(ctx, `
 		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, external_uid, source_resource_id, labels, config, credential_ciphertext, credential_key_version, credential_purpose, updated_by, updated_by_name)
-		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14,'')::uuid, COALESCE((SELECT display_name FROM users WHERE id=NULLIF($14,'')::uuid),'系统'))
+		VALUES ($1::text, $2, $3, $4::text, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14,'')::text, COALESCE((SELECT name FROM users WHERE id=NULLIF($14,'')::text),'系统'))
 		RETURNING id::text`, input.ScopeID, input.Kind, input.Subtype, nullableString(input.AgentRef), input.SchemaVersion, input.Name, input.ExternalUID, input.SourceResourceID, labels, config, ciphertext, keyVersion, purpose, resourceActorID(ctx)).Scan(&id)
 	if err != nil {
 		return Resource{}, mapStoreError(err)
@@ -90,7 +90,7 @@ func (s *store) UpsertImported(ctx context.Context, input ImportedInput) (Resour
 	var id string
 	err = s.pool.QueryRow(ctx, `
 		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, external_uid, source_resource_id, labels, config, updated_by, updated_by_name)
-		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, NULLIF($11,'')::uuid, COALESCE((SELECT display_name FROM users WHERE id=NULLIF($11,'')::uuid),'系统'))
+		VALUES ($1::text, $2, $3, $4::text, $5, $6, $7, $8, $9, $10, NULLIF($11,'')::text, COALESCE((SELECT name FROM users WHERE id=NULLIF($11,'')::text),'系统'))
 		ON CONFLICT (scope_id, kind, external_uid, source_resource_id)
 		WHERE deleted_at IS NULL AND external_uid <> '' AND source_resource_id <> ''
 		DO UPDATE SET subtype = EXCLUDED.subtype, agent_ref = EXCLUDED.agent_ref, schema_version = EXCLUDED.schema_version, name = EXCLUDED.name,
@@ -149,7 +149,7 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 }
 
 func (s *store) Get(ctx context.Context, id string) (Resource, error) {
-	query, args := visibleQuery(resourceSelect+" AND resource.id = $1::uuid", "resource", ctx, id)
+	query, args := visibleQuery(resourceSelect+" AND resource.id = $1::text", "resource", ctx, id)
 	return scanResource(s.pool.QueryRow(ctx, query, args...))
 }
 
@@ -163,14 +163,14 @@ func (s *store) ListApplicationReferences(ctx context.Context, id string) ([]App
       JOIN applications application ON application.id = reference.application_id
       JOIN projects project ON project.id = application.project_id
       JOIN resources resource ON resource.id = reference.target_resource_id
-     WHERE resource.id = $1::uuid AND resource.deleted_at IS NULL
+     WHERE resource.id = $1::text AND resource.deleted_at IS NULL
        AND application.deleted_at IS NULL AND project.deleted_at IS NULL`
 	query, args := appendResourceVisibility(query, []any{id}, ctx, "resource")
 	if scopeIDs, _, restricted := accessFilter(ctx); restricted {
 		if len(scopeIDs) == 0 {
 			query += " AND FALSE"
 		} else {
-			query += " AND project.scope_id = ANY($" + strconv.Itoa(len(args)+1) + "::uuid[])"
+			query += " AND project.scope_id = ANY($" + strconv.Itoa(len(args)+1) + "::text[])"
 			args = append(args, scopeIDs)
 		}
 	}
@@ -209,19 +209,19 @@ func (s *store) Update(ctx context.Context, id string, input UpdateInput) (Resou
 func resourceUpdateStatement(ctx context.Context, id string, input UpdateInput) (string, []any, error) {
 	set := []string{"updated_at = now()"}
 	args := []any{id, resourceActorID(ctx)}
-	set = append(set, "updated_by = NULLIF($2,'')::uuid", "updated_by_name = COALESCE((SELECT display_name FROM users WHERE id=NULLIF($2,'')::uuid),'系统')")
+	set = append(set, "updated_by = NULLIF($2,'')::text", "updated_by_name = COALESCE((SELECT name FROM users WHERE id=NULLIF($2,'')::text),'系统')")
 	appendValue := func(column string, value any, cast string) {
 		args = append(args, value)
 		set = append(set, column+" = $"+strconv.Itoa(len(args))+cast)
 	}
 	if input.ScopeID != nil {
-		appendValue("scope_id", *input.ScopeID, "::uuid")
+		appendValue("scope_id", *input.ScopeID, "::text")
 	}
 	if input.Subtype != nil {
 		appendValue("subtype", strings.TrimSpace(*input.Subtype), "")
 	}
 	if input.AgentRef != nil {
-		appendValue("agent_ref", nullableString(*input.AgentRef), "::uuid")
+		appendValue("agent_ref", nullableString(*input.AgentRef), "::text")
 	}
 	if input.Name != nil {
 		appendValue("name", *input.Name, "")
@@ -258,7 +258,7 @@ func resourceUpdateStatement(ctx context.Context, id string, input UpdateInput) 
 			appendValue("credential_key_version", input.Credential.KeyVersion, "")
 		}
 	}
-	query, queryArgs := exactResourceQuery("UPDATE resources resource SET "+strings.Join(set, ", ")+" WHERE resource.id = $1::uuid AND resource.deleted_at IS NULL", ctx, args...)
+	query, queryArgs := exactResourceQuery("UPDATE resources resource SET "+strings.Join(set, ", ")+" WHERE resource.id = $1::text AND resource.deleted_at IS NULL", ctx, args...)
 	return query, queryArgs, nil
 }
 
@@ -280,7 +280,7 @@ func (s *store) deleteResources(ctx context.Context, ids []string) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	lockQuery, lockArgs := exactResourceQuery("SELECT resource.id::text FROM resources resource WHERE resource.id = ANY($1::uuid[]) AND resource.deleted_at IS NULL", ctx, ids)
+	lockQuery, lockArgs := exactResourceQuery("SELECT resource.id::text FROM resources resource WHERE resource.id = ANY($1::text[]) AND resource.deleted_at IS NULL", ctx, ids)
 	lockQuery += " FOR UPDATE"
 	rows, err := tx.Query(ctx, lockQuery, lockArgs...)
 	if err != nil {
@@ -308,18 +308,18 @@ func (s *store) deleteResources(ctx context.Context, ids []string) error {
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
         SELECT 1 FROM application_instances instance
         JOIN applications application ON application.id = instance.application_id
-        WHERE instance.target_resource_id = ANY($1::uuid[]) AND application.deleted_at IS NULL
+        WHERE instance.target_resource_id = ANY($1::text[]) AND application.deleted_at IS NULL
         UNION ALL
         SELECT 1 FROM application_dependencies dependency
         JOIN applications application ON application.id = dependency.application_id
-        WHERE dependency.target_resource_id = ANY($1::uuid[]) AND application.deleted_at IS NULL
+        WHERE dependency.target_resource_id = ANY($1::text[]) AND application.deleted_at IS NULL
     )`, ids).Scan(&inUse); err != nil {
 		return fmt.Errorf("check resource application references: %w", err)
 	}
 	if inUse {
 		return ErrInUse
 	}
-	updateQuery, updateArgs := exactResourceQuery("UPDATE resources resource SET deleted_at = now(), updated_at = now(), updated_by = NULLIF($2,'')::uuid, updated_by_name = COALESCE((SELECT display_name FROM users WHERE id=NULLIF($2,'')::uuid),'系统') WHERE resource.id = ANY($1::uuid[]) AND resource.deleted_at IS NULL", ctx, ids, resourceActorID(ctx))
+	updateQuery, updateArgs := exactResourceQuery("UPDATE resources resource SET deleted_at = now(), updated_at = now(), updated_by = NULLIF($2,'')::text, updated_by_name = COALESCE((SELECT name FROM users WHERE id=NULLIF($2,'')::text),'系统') WHERE resource.id = ANY($1::text[]) AND resource.deleted_at IS NULL", ctx, ids, resourceActorID(ctx))
 	command, err := tx.Exec(ctx, updateQuery, updateArgs...)
 	if err != nil {
 		return mapStoreError(err)
@@ -334,7 +334,7 @@ func (s *store) deleteResources(ctx context.Context, ids []string) error {
 }
 
 func (s *store) Secret(ctx context.Context, id string) ([]byte, string, error) {
-	query, args := visibleQuery("SELECT resource.credential_ciphertext, resource.credential_key_version FROM resources resource WHERE resource.id = $1::uuid AND resource.deleted_at IS NULL AND resource.credential_ciphertext IS NOT NULL", "resource", ctx, id)
+	query, args := visibleQuery("SELECT resource.credential_ciphertext, resource.credential_key_version FROM resources resource WHERE resource.id = $1::text AND resource.deleted_at IS NULL AND resource.credential_ciphertext IS NOT NULL", "resource", ctx, id)
 	var ciphertext []byte
 	var keyVersion string
 	if err := s.pool.QueryRow(ctx, query, args...).Scan(&ciphertext, &keyVersion); err != nil {
@@ -399,7 +399,7 @@ func (s *store) CreateRelation(ctx context.Context, input CreateRelationInput, a
 	}
 	err = s.pool.QueryRow(ctx, `
         INSERT INTO resource_relations (source_resource_id, target_resource_id, relation_type, attributes, discovery_source, confidence, confirmed, created_by)
-        VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8::uuid)
+        VALUES ($1::text, $2::text, $3, $4, $5, $6, $7, $8::text)
         RETURNING id::text, source_resource_id::text, target_resource_id::text, relation_type, attributes, discovery_source, confidence, confirmed, created_by::text, created_at`, input.SourceResourceID, input.TargetResourceID, input.RelationType, attributes, input.DiscoverySource, input.Confidence, input.Confirmed, createdBy).Scan(&item.ID, &item.SourceResourceID, &item.TargetResourceID, &item.RelationType, &attributes, &item.DiscoverySource, &item.Confidence, &item.Confirmed, &item.CreatedBy, &item.CreatedAt)
 	if err != nil {
 		return Relation{}, mapStoreError(err)
@@ -418,7 +418,7 @@ SELECT relation.id::text, relation.source_resource_id::text, relation.target_res
   FROM resource_relations relation
   JOIN resources source_resource ON source_resource.id = relation.source_resource_id
   JOIN resources target_resource ON target_resource.id = relation.target_resource_id
- WHERE source_resource.deleted_at IS NULL AND target_resource.deleted_at IS NULL AND (relation.source_resource_id = $1::uuid OR relation.target_resource_id = $1::uuid)`, []any{resourceID}, ctx)
+ WHERE source_resource.deleted_at IS NULL AND target_resource.deleted_at IS NULL AND (relation.source_resource_id = $1::text OR relation.target_resource_id = $1::text)`, []any{resourceID}, ctx)
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list resource relations: %w", err)
@@ -436,7 +436,7 @@ SELECT relation.id::text, relation.source_resource_id::text, relation.target_res
 }
 
 func (s *store) DeleteRelation(ctx context.Context, resourceID, relationID string) error {
-	query, args := visibleRelationQuery(`DELETE FROM resource_relations relation USING resources source_resource WHERE relation.source_resource_id = source_resource.id AND source_resource.deleted_at IS NULL AND relation.source_resource_id = $1::uuid AND relation.id = $2::uuid`, "source_resource", ctx, resourceID, relationID)
+	query, args := visibleRelationQuery(`DELETE FROM resource_relations relation USING resources source_resource WHERE relation.source_resource_id = source_resource.id AND source_resource.deleted_at IS NULL AND relation.source_resource_id = $1::text AND relation.id = $2::text`, "source_resource", ctx, resourceID, relationID)
 	command, err := s.pool.Exec(ctx, query, args...)
 	if err != nil {
 		return mapStoreError(err)
@@ -450,7 +450,7 @@ func (s *store) DeleteRelation(ctx context.Context, resourceID, relationID strin
 func (s *store) Topology(ctx context.Context, resourceID string, depth, maxNodes int) ([]TopologyNode, error) {
 	query := `
 WITH RECURSIVE walk(id, depth) AS (
-    SELECT $1::uuid, 0
+    SELECT $1::text, 0
     UNION
     SELECT CASE WHEN relation.source_resource_id = walk.id THEN relation.target_resource_id ELSE relation.source_resource_id END, walk.depth + 1
       FROM walk
@@ -488,7 +488,7 @@ func (s *store) SetDefault(ctx context.Context, scopeID, key, resourceID string)
 	var item Default
 	err := s.pool.QueryRow(ctx, `
         INSERT INTO scope_defaults (scope_id, default_key, resource_id)
-        VALUES ($1::uuid, $2, $3::uuid)
+        VALUES ($1::text, $2, $3::text)
         ON CONFLICT (scope_id, default_key) DO UPDATE SET resource_id = EXCLUDED.resource_id, updated_at = now()
         RETURNING scope_id::text, default_key, resource_id::text, created_at, updated_at`, scopeID, key, resourceID).
 		Scan(&item.ScopeID, &item.DefaultKey, &item.ResourceID, &item.CreatedAt, &item.UpdatedAt)
@@ -501,7 +501,7 @@ func (s *store) SetDefault(ctx context.Context, scopeID, key, resourceID string)
 func (s *store) ResolveDefault(ctx context.Context, scopeID, key string) (Resource, error) {
 	query := `
 WITH RECURSIVE chain(id, depth) AS (
-    SELECT $1::uuid, 0
+    SELECT $1::text, 0
     UNION ALL
     SELECT scope.parent_scope_id, chain.depth + 1
       FROM scopes scope JOIN chain ON chain.id = scope.id
@@ -582,7 +582,7 @@ func exactResourceQuery(query string, ctx context.Context, args ...any) (string,
 	}
 	scopePosition := len(args) + 1
 	resourcePosition := len(args) + 2
-	query += " AND (resource.scope_id = ANY($" + strconv.Itoa(scopePosition) + "::uuid[]) OR resource.id = ANY($" + strconv.Itoa(resourcePosition) + "::uuid[]))"
+	query += " AND (resource.scope_id = ANY($" + strconv.Itoa(scopePosition) + "::text[]) OR resource.id = ANY($" + strconv.Itoa(resourcePosition) + "::text[]))"
 	return query, append(args, scopeIDs, resourceIDs)
 }
 
@@ -593,9 +593,9 @@ func appendResourceVisibility(query string, args []any, ctx context.Context, ali
 	}
 	scopePosition := len(args) + 1
 	resourcePosition := len(args) + 2
-	clause := fmt.Sprintf(` AND (%s.id = ANY($%d::uuid[]) OR %s.scope_id = ANY($%d::uuid[]) OR EXISTS (
+	clause := fmt.Sprintf(` AND (%s.id = ANY($%d::text[]) OR %s.scope_id = ANY($%d::text[]) OR EXISTS (
         WITH RECURSIVE ancestors(id) AS (
-            SELECT unnest($%d::uuid[])
+            SELECT unnest($%d::text[])
             UNION
             SELECT scope.parent_scope_id FROM scopes scope JOIN ancestors ON ancestors.id = scope.id WHERE scope.parent_scope_id IS NOT NULL
         ) SELECT 1 FROM ancestors WHERE ancestors.id = %s.scope_id
@@ -610,7 +610,7 @@ func visibleRelationQuery(query, sourceAlias string, ctx context.Context, args .
 	}
 	scopePosition := len(args) + 1
 	resourcePosition := len(args) + 2
-	clause := fmt.Sprintf(" AND (%s.id = ANY($%d::uuid[]) OR %s.scope_id = ANY($%d::uuid[]) OR EXISTS (WITH RECURSIVE ancestors(id) AS (SELECT unnest($%d::uuid[]) UNION SELECT scope.parent_scope_id FROM scopes scope JOIN ancestors ON ancestors.id = scope.id WHERE scope.parent_scope_id IS NOT NULL) SELECT 1 FROM ancestors WHERE ancestors.id = %s.scope_id))", sourceAlias, resourcePosition, sourceAlias, scopePosition, scopePosition, sourceAlias)
+	clause := fmt.Sprintf(" AND (%s.id = ANY($%d::text[]) OR %s.scope_id = ANY($%d::text[]) OR EXISTS (WITH RECURSIVE ancestors(id) AS (SELECT unnest($%d::text[]) UNION SELECT scope.parent_scope_id FROM scopes scope JOIN ancestors ON ancestors.id = scope.id WHERE scope.parent_scope_id IS NOT NULL) SELECT 1 FROM ancestors WHERE ancestors.id = %s.scope_id))", sourceAlias, resourcePosition, sourceAlias, scopePosition, scopePosition, sourceAlias)
 	return query + clause, append(args, scopeIDs, resourceIDs)
 }
 
@@ -621,15 +621,15 @@ func visibleRelationListQuery(query string, args []any, ctx context.Context) (st
 	}
 	scopePosition := len(args) + 1
 	resourcePosition := len(args) + 2
-	clause := fmt.Sprintf(` AND ((source_resource.id = ANY($%d::uuid[]) OR source_resource.scope_id = ANY($%d::uuid[]) OR EXISTS (
+	clause := fmt.Sprintf(` AND ((source_resource.id = ANY($%d::text[]) OR source_resource.scope_id = ANY($%d::text[]) OR EXISTS (
         WITH RECURSIVE ancestors(id) AS (
-            SELECT unnest($%d::uuid[])
+            SELECT unnest($%d::text[])
             UNION
             SELECT scope.parent_scope_id FROM scopes scope JOIN ancestors ON ancestors.id = scope.id WHERE scope.parent_scope_id IS NOT NULL
         ) SELECT 1 FROM ancestors WHERE ancestors.id = source_resource.scope_id
-	)) OR (target_resource.id = ANY($%d::uuid[]) OR target_resource.scope_id = ANY($%d::uuid[]) OR EXISTS (
+	)) OR (target_resource.id = ANY($%d::text[]) OR target_resource.scope_id = ANY($%d::text[]) OR EXISTS (
         WITH RECURSIVE ancestors(id) AS (
-            SELECT unnest($%d::uuid[])
+            SELECT unnest($%d::text[])
             UNION
             SELECT scope.parent_scope_id FROM scopes scope JOIN ancestors ON ancestors.id = scope.id WHERE scope.parent_scope_id IS NOT NULL
         ) SELECT 1 FROM ancestors WHERE ancestors.id = target_resource.scope_id

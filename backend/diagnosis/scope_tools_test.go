@@ -26,13 +26,13 @@ func (scopeToolApplications) DiagnosticScopeTeams(context.Context, string) ([]ap
 	return []appdomain.DiagnosticScopeTeam{{Name: "Payments", Status: "active", ProjectCount: 2}}, nil
 }
 func (scopeToolApplications) DiagnosticScopeContext(context.Context, string) (appdomain.DiagnosticScopeContext, error) {
-	return appdomain.DiagnosticScopeContext{ScopeType: "project", TeamName: "Commerce Team", ProjectName: "Commerce", ProjectCode: "commerce"}, nil
+	return appdomain.DiagnosticScopeContext{ScopeType: "project", TeamName: "Commerce Team", ProjectName: "Commerce", ProjectID: "commerce"}, nil
 }
 func (scopeToolApplications) DiagnosticScopeProjects(context.Context, string, string) ([]appdomain.DiagnosticScopeProject, error) {
-	return []appdomain.DiagnosticScopeProject{{Name: "Checkout", Code: "checkout", Status: "active", ApplicationCount: 1}}, nil
+	return []appdomain.DiagnosticScopeProject{{ID: "checkout", Name: "Checkout", Status: "active", ApplicationCount: 1}}, nil
 }
 func (scopeToolApplications) DiagnosticScopeApplications(context.Context, string, string, string, string, int, int) (appdomain.DiagnosticScopeApplicationPage, error) {
-	return appdomain.DiagnosticScopeApplicationPage{Items: []appdomain.DiagnosticScopeApplication{{Name: "Orders", Code: "orders", RuntimeKind: appdomain.RuntimeDocker}}, Total: 1, Limit: 100}, nil
+	return appdomain.DiagnosticScopeApplicationPage{Items: []appdomain.DiagnosticScopeApplication{{ID: "orders", Name: "Orders", RuntimeKind: appdomain.RuntimeDocker}}, Total: 1, Limit: 100}, nil
 }
 func (scopeToolApplications) DiagnosticApplicationContextByLocator(context.Context, string, string, string) (appdomain.DiagnosticContext, error) {
 	return appdomain.DiagnosticContext{Application: appdomain.DiagnosticApplication{ID: "internal-app-id", Name: "Orders"}, Resources: []appdomain.DiagnosticResource{{ID: "internal-resource-id", Name: "Postgres", Kind: "postgresql"}}}, nil
@@ -76,7 +76,7 @@ func TestDiagnosticScopeToolsAreBoundedAndStripInternalIDs(t *testing.T) {
 			t.Fatalf("definition = %#v", definition)
 		}
 	}
-	result, err := tools[3].Invoke(context.Background(), map[string]any{"application_code": "orders"})
+	result, err := tools[3].Invoke(context.Background(), map[string]any{"application_id": "orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,8 +138,8 @@ func TestDiagnosticScopeApplicationPageSerializationStaysBounded(t *testing.T) {
 	page := appdomain.DiagnosticScopeApplicationPage{Items: make([]appdomain.DiagnosticScopeApplication, 0, 100), Total: 50000, Limit: 100}
 	for index := 0; index < 100; index++ {
 		page.Items = append(page.Items, appdomain.DiagnosticScopeApplication{
-			TeamName: fmt.Sprintf("team-%d", index%50), ProjectName: fmt.Sprintf("project-%d", index), ProjectCode: fmt.Sprintf("project-%d", index),
-			Name: fmt.Sprintf("application-%d", index), Code: fmt.Sprintf("app-%d", index), RuntimeKind: appdomain.RuntimeDocker, Status: "active", InstanceCount: 2,
+			TeamName: fmt.Sprintf("team-%d", index%50), ProjectName: fmt.Sprintf("project-%d", index), ProjectID: fmt.Sprintf("project-%d", index),
+			ID: fmt.Sprintf("app-%d", index), Name: fmt.Sprintf("application-%d", index), RuntimeKind: appdomain.RuntimeDocker, Status: "active", InstanceCount: 2,
 		})
 	}
 	encoded, err := json.Marshal(page)

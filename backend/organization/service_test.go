@@ -116,7 +116,7 @@ func TestCreateProjectPreservesCustomIcon(t *testing.T) {
 	if _, err := service.CreateProject(context.Background(), CreateProjectInput{
 		TeamID:          testUUID,
 		Name:            "Checkout",
-		Code:            "checkout",
+		ID:              "checkout",
 		Icon:            "lucide:Rocket",
 		ImportanceLevel: "ITP4",
 	}); err != nil {
@@ -127,7 +127,7 @@ func TestCreateProjectPreservesCustomIcon(t *testing.T) {
 	}
 }
 
-func TestCreateProjectRequiresCode(t *testing.T) {
+func TestCreateProjectRequiresID(t *testing.T) {
 	store := &stubStore{}
 	service := NewService(store)
 
@@ -160,7 +160,7 @@ func TestCreateProjectDoesNotCarryRuntimeSource(t *testing.T) {
 	_, err := service.CreateProject(context.Background(), CreateProjectInput{
 		TeamID:          testUUID,
 		Name:            "Checkout",
-		Code:            "checkout",
+		ID:              "checkout",
 		ImportanceLevel: "ITP4",
 	})
 	if err != nil {
@@ -178,7 +178,7 @@ func TestResponsibleUsersKeepTheirDeclaredOrder(t *testing.T) {
 	if _, err := service.CreateProject(context.Background(), CreateProjectInput{
 		TeamID:             testUUID,
 		Name:               "Checkout",
-		Code:               "checkout",
+		ID:                 "checkout",
 		ImportanceLevel:    "ITP4",
 		TechnicalOwnerIDs:  []string{testUUID, backupID},
 		OperationsOwnerIDs: []string{backupID, testUUID},
@@ -200,7 +200,7 @@ func TestCreateProjectRequiresImportanceLevel(t *testing.T) {
 	_, err := service.CreateProject(context.Background(), CreateProjectInput{
 		TeamID: testUUID,
 		Name:   "Checkout",
-		Code:   "checkout",
+		ID:     "checkout",
 	})
 	var validationError *ValidationError
 	if !errors.As(err, &validationError) {

@@ -12,7 +12,6 @@ func validTask() Task {
 		Name:              "数据库状态",
 		Description:       "汇总连接数与慢查询。",
 		Cron:              "0 * * * *",
-		Timezone:          "Asia/Shanghai",
 		TargetResourceIDs: []string{"resource-1", "resource-1"},
 		Timeout:           time.Minute,
 		MaxToolCalls:      12,

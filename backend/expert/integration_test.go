@@ -54,7 +54,7 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	versions := NewVersionStore(pool)
 	catalog := NewExpertCatalog(pool)
 	service := NewService(versions, catalog)
-	input := ExpertInput{ScopeID: scopeID, Identifier: "i008-expert", Name: "诊断专家", Tags: []string{}, Config: map[string]any{"version": 1, "instruction": "核实证据后解释结果。", "enabled": true}}
+	input := ExpertInput{ScopeID: scopeID, ID: "i008-expert", Name: "诊断专家", Tags: []string{}, Config: map[string]any{"version": 1, "instruction": "核实证据后解释结果。", "enabled": true}}
 	item, err := service.CreateExpert(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	if _, err := service.PublishVersion(ctx, item.ID, version.ID); err != nil {
 		t.Fatal(err)
 	}
-	group, err := service.CreateExpertGroup(ctx, ExpertGroupInput{ScopeID: scopeID, Identifier: "i008-group", Name: "诊断专家组", Tags: []string{}, Config: map[string]any{"instruction": "汇总成员专家的受限结论。", "enabled": true}})
+	group, err := service.CreateExpertGroup(ctx, ExpertGroupInput{ScopeID: scopeID, ID: "i008-group", Name: "诊断专家组", Tags: []string{}, Config: map[string]any{"instruction": "汇总成员专家的受限结论。", "enabled": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +85,10 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	if err != nil || len(versionsForGroup) != 1 || len(versionsForGroup[0].Members) != 1 || versionsForGroup[0].Members[0].ExpertVersionID != version.ID {
 		t.Fatalf("list expert group versions: %#v, %v", versionsForGroup, err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) VALUES('expert_group',$1::uuid,$2::uuid,'integration-execution')`, group.ID, groupVersion.ID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) VALUES('expert_group',$1::text,$2::text,'integration-execution')`, group.ID, groupVersion.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE expert_group_members SET responsibility='changed' WHERE group_version_id=$1::uuid`, groupVersion.ID); err == nil {
+	if _, err := pool.Exec(ctx, `UPDATE expert_group_members SET responsibility='changed' WHERE group_version_id=$1::text`, groupVersion.ID); err == nil {
 		t.Fatal("published expert group members were mutable")
 	}
 	resolved, err := NewResolver(catalog, versions).Resolve(ctx, scopeID, item.ID)

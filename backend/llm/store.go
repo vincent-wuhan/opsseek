@@ -64,7 +64,7 @@ func (s *ProviderStore) GetProvider(ctx context.Context, id string) (Provider, e
 	var testStatus, testMessage string
 	var testLatency int64
 	var testAt *time.Time
-	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, name, status, config, last_connection_test_status, last_connection_test_message, last_connection_test_latency_ms, last_connection_test_at FROM providers WHERE id = $1::uuid AND deleted_at IS NULL`, id).Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &encoded, &testStatus, &testMessage, &testLatency, &testAt)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, name, status, config, last_connection_test_status, last_connection_test_message, last_connection_test_latency_ms, last_connection_test_at FROM providers WHERE id = $1::text AND deleted_at IS NULL`, id).Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &encoded, &testStatus, &testMessage, &testLatency, &testAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}
@@ -84,7 +84,7 @@ func (s *ProviderStore) GetProvider(ctx context.Context, id string) (Provider, e
 func (s *ProviderStore) ListProviders(ctx context.Context, scopeID string) ([]Provider, error) {
 	rows, err := s.pool.Query(ctx, `
 WITH RECURSIVE chain(id, depth) AS (
- SELECT id, 0 FROM scopes WHERE id = $1::uuid AND deleted_at IS NULL
+ SELECT id, 0 FROM scopes WHERE id = $1::text AND deleted_at IS NULL
  UNION ALL
  SELECT parent.id, chain.depth + 1 FROM scopes parent JOIN chain ON parent.id = (SELECT parent_scope_id FROM scopes WHERE scopes.id = chain.id)
  WHERE parent.deleted_at IS NULL
@@ -129,7 +129,7 @@ FROM visible v ORDER BY v.name`, scopeID)
 }
 
 func (s *ProviderStore) RecordConnectionTest(ctx context.Context, providerID, status, message string, latencyMS int64, checkedAt time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE providers SET last_connection_test_status=$2, last_connection_test_message=$3, last_connection_test_latency_ms=$4, last_connection_test_at=$5, updated_at=updated_at WHERE id=$1::uuid AND deleted_at IS NULL`, providerID, status, message, latencyMS, checkedAt)
+	_, err := s.pool.Exec(ctx, `UPDATE providers SET last_connection_test_status=$2, last_connection_test_message=$3, last_connection_test_latency_ms=$4, last_connection_test_at=$5, updated_at=updated_at WHERE id=$1::text AND deleted_at IS NULL`, providerID, status, message, latencyMS, checkedAt)
 	if err != nil {
 		return fmt.Errorf("record provider connection test: %w", err)
 	}
@@ -157,7 +157,7 @@ func (s *ProviderStore) CreateProvider(ctx context.Context, input ProviderInput)
 	// Migration 0060 created providers.id without a database default. Generate
 	// the UUID in the insert so creates work against both existing and fresh
 	// databases without requiring a rewrite of an already-applied migration.
-	err = s.pool.QueryRow(ctx, `INSERT INTO providers(id,scope_id,name,config,status,credential_ciphertext,credential_key_version) VALUES(gen_random_uuid(),$1::uuid,$2,$3,$4,$5,$6) RETURNING id::text`, input.ScopeID, input.Name, encoded, input.Status, ciphertext, keyVersion).Scan(&id)
+	err = s.pool.QueryRow(ctx, `INSERT INTO providers(id,scope_id,name,config,status,credential_ciphertext,credential_key_version) VALUES(gen_random_uuid(),$1::text,$2,$3,$4,$5,$6) RETURNING id::text`, input.ScopeID, input.Name, encoded, input.Status, ciphertext, keyVersion).Scan(&id)
 	if err != nil {
 		return Provider{}, mapStoreError(err)
 	}
@@ -199,14 +199,14 @@ func (s *ProviderStore) UpdateProvider(ctx context.Context, id string, patch Pro
 		if encryptErr != nil {
 			return Provider{}, encryptErr
 		}
-		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::uuid,name=$3,status=$4,config=$5,credential_ciphertext=$6,credential_key_version=$7,updated_at=now() WHERE id=$1::uuid AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded, ciphertext, keyVersion)
+		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::text,name=$3,status=$4,config=$5,credential_ciphertext=$6,credential_key_version=$7,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded, ciphertext, keyVersion)
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::uuid,name=$3,status=$4,config=$5,updated_at=now() WHERE id=$1::uuid AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded)
+		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::text,name=$3,status=$4,config=$5,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded)
 	}
 	if err != nil {
 		return Provider{}, mapStoreError(err)
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM provider_scope_bindings WHERE provider_id=$1::uuid AND NOT resource_scope_contains($2::uuid, scope_id)`, id, current.ScopeID); err != nil {
+	if _, err = tx.Exec(ctx, `DELETE FROM provider_scope_bindings WHERE provider_id=$1::text AND NOT resource_scope_contains($2::text, scope_id)`, id, current.ScopeID); err != nil {
 		return Provider{}, mapStoreError(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -216,7 +216,7 @@ func (s *ProviderStore) UpdateProvider(ctx context.Context, id string, patch Pro
 }
 
 func (s *ProviderStore) DeleteProvider(ctx context.Context, id string) error {
-	result, err := s.pool.Exec(ctx, `UPDATE providers SET deleted_at=now(), updated_at=now() WHERE id=$1::uuid AND deleted_at IS NULL`, id)
+	result, err := s.pool.Exec(ctx, `UPDATE providers SET deleted_at=now(), updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id)
 	if err != nil {
 		return mapStoreError(err)
 	}
@@ -255,7 +255,7 @@ func normalizeModelTags(tags []string) []string {
 func (s *ProviderStore) RevealProviderSecret(ctx context.Context, id string) ([]byte, error) {
 	var ciphertext []byte
 	var version string
-	err := s.pool.QueryRow(ctx, `SELECT credential_ciphertext, credential_key_version FROM providers WHERE id = $1::uuid AND deleted_at IS NULL AND credential_ciphertext IS NOT NULL`, id).Scan(&ciphertext, &version)
+	err := s.pool.QueryRow(ctx, `SELECT credential_ciphertext, credential_key_version FROM providers WHERE id = $1::text AND deleted_at IS NULL AND credential_ciphertext IS NOT NULL`, id).Scan(&ciphertext, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -272,7 +272,7 @@ func (s *store) SetBinding(ctx context.Context, input ScopeProviderBinding, acto
 	var item ScopeProviderBinding
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO provider_scope_bindings (scope_id, provider_id, tag, created_by)
-		VALUES ($1::uuid, $2::uuid, $3, NULLIF($4, '')::uuid)
+		VALUES ($1::text, $2::text, $3, NULLIF($4, '')::text)
 		ON CONFLICT (scope_id, tag) DO UPDATE SET
 			provider_id = EXCLUDED.provider_id,
 			updated_at = now()
@@ -286,7 +286,7 @@ func (s *store) SetBinding(ctx context.Context, input ScopeProviderBinding, acto
 }
 
 func (s *store) RemoveBinding(ctx context.Context, scopeID string, purpose Purpose) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM provider_scope_bindings WHERE scope_id = $1::uuid AND tag = $2`, scopeID, purpose)
+	_, err := s.pool.Exec(ctx, `DELETE FROM provider_scope_bindings WHERE scope_id = $1::text AND tag = $2`, scopeID, purpose)
 	if err != nil {
 		return fmt.Errorf("remove provider binding: %w", err)
 	}
@@ -296,7 +296,7 @@ func (s *store) RemoveBinding(ctx context.Context, scopeID string, purpose Purpo
 func (s *store) ListBindings(ctx context.Context, scopeID string) ([]ScopeProviderBinding, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT scope_id::text, provider_id::text, tag, created_at, updated_at
-		FROM provider_scope_bindings WHERE scope_id = $1::uuid ORDER BY tag`, scopeID)
+		FROM provider_scope_bindings WHERE scope_id = $1::text ORDER BY tag`, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("list provider bindings: %w", err)
 	}
@@ -317,7 +317,7 @@ func (s *store) ResolveBinding(ctx context.Context, scopeID string, purpose Purp
 	err := s.pool.QueryRow(ctx, `
 		WITH RECURSIVE chain(id, parent_scope_id, depth) AS (
 			SELECT id, parent_scope_id, 0 FROM scopes
-			 WHERE id = $1::uuid AND deleted_at IS NULL AND status = 'active'
+			 WHERE id = $1::text AND deleted_at IS NULL AND status = 'active'
 			UNION ALL
 			SELECT parent.id, parent.parent_scope_id, chain.depth + 1
 			  FROM scopes parent JOIN chain ON parent.id = chain.parent_scope_id

@@ -23,7 +23,7 @@ func TestApplicationUpdateQueryFiltersBeforeReturning(t *testing.T) {
 				wantArgs := 12
 				if projectID != "" {
 					wantArgs++
-					if !strings.Contains(query, "AND a.project_id=$13::uuid") {
+					if !strings.Contains(query, "AND a.project_id=$12::text") {
 						t.Fatalf("missing project filter: %s", query)
 					}
 				}

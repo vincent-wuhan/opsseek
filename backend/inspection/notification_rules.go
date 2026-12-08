@@ -31,20 +31,20 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
 	if update {
-		err = tx.QueryRow(ctx, `UPDATE inspection_notification_rules SET name=$3,status=$4,conditions=$5::jsonb,condition_match=$6,active_start=$7,active_end=$8,timezone=$9,priority=$10,subject_template=$11,body_template=$12,updated_at=now() WHERE id=$1::uuid AND scope_id=$2::uuid AND deleted_at IS NULL RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, input.Timezone, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
+		err = tx.QueryRow(ctx, `UPDATE inspection_notification_rules SET name=$3,status=$4,conditions=$5::jsonb,condition_match=$6,active_start=$7,active_end=$8,priority=$9,subject_template=$10,body_template=$11,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
 	} else {
-		err = tx.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,condition_match,active_start,active_end,timezone,priority,subject_template,body_template) VALUES($1::uuid,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11) RETURNING id::text`, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, input.Timezone, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,condition_match,active_start,active_end,priority,subject_template,body_template) VALUES($1::text,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10) RETURNING id::text`, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
 	}
 	if err != nil {
 		return NotificationRule{}, mapError(err)
 	}
 	if update {
-		if _, err = tx.Exec(ctx, `DELETE FROM inspection_notification_rule_channels WHERE rule_id=$1::uuid`, id); err != nil {
+		if _, err = tx.Exec(ctx, `DELETE FROM inspection_notification_rule_channels WHERE rule_id=$1::text`, id); err != nil {
 			return NotificationRule{}, err
 		}
 	}
 	for _, channelID := range input.ChannelIDs {
-		if _, err = tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id) VALUES($1::uuid,$2::uuid)`, id, channelID); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id) VALUES($1::text,$2::text)`, id, channelID); err != nil {
 			return NotificationRule{}, mapError(err)
 		}
 	}
@@ -56,7 +56,7 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 }
 
 func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]NotificationRule, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,status,conditions,condition_match,active_start,active_end,timezone,priority,subject_template,body_template FROM inspection_notification_rules WHERE scope_id=$1::uuid AND deleted_at IS NULL ORDER BY priority DESC,created_at,id`, scopeID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,status,conditions,condition_match,active_start,active_end,priority,subject_template,body_template FROM inspection_notification_rules WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY priority DESC,created_at,id`, scopeID)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -67,7 +67,7 @@ func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]No
 		if err != nil {
 			return nil, err
 		}
-		if err = s.pool.QueryRow(ctx, `SELECT COALESCE(array_agg(channel_id::text ORDER BY channel_id::text),'{}') FROM inspection_notification_rule_channels WHERE rule_id=$1::uuid`, item.ID).Scan(&item.ChannelIDs); err != nil {
+		if err = s.pool.QueryRow(ctx, `SELECT COALESCE(array_agg(channel_id::text ORDER BY channel_id::text),'{}') FROM inspection_notification_rule_channels WHERE rule_id=$1::text`, item.ID).Scan(&item.ChannelIDs); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -76,7 +76,7 @@ func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]No
 }
 
 func (s *store) DeleteNotificationRule(ctx context.Context, id, scopeID string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE inspection_notification_rules SET status='disabled',deleted_at=now(),updated_at=now() WHERE id=$1::uuid AND scope_id=$2::uuid AND deleted_at IS NULL`, id, scopeID)
+	tag, err := s.pool.Exec(ctx, `UPDATE inspection_notification_rules SET status='disabled',deleted_at=now(),updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, id, scopeID)
 	if err != nil {
 		return mapError(err)
 	}
@@ -91,7 +91,7 @@ type notificationRuleScanner interface{ Scan(...any) error }
 func scanNotificationRule(row notificationRuleScanner) (NotificationRule, error) {
 	var item NotificationRule
 	var conditions []byte
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &item.Timezone, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate); err != nil {
 		return NotificationRule{}, err
 	}
 	if err := json.Unmarshal(conditions, &item.Conditions); err != nil {
@@ -102,12 +102,12 @@ func scanNotificationRule(row notificationRuleScanner) (NotificationRule, error)
 
 func (s *store) matchNotificationRule(ctx context.Context, tx pgx.Tx, task Task, level string) (NotificationRule, []string, string, error) {
 	rows, err := tx.Query(ctx, `WITH RECURSIVE ancestors(scope_id,distance) AS (
-		SELECT $1::uuid,0
+		SELECT $1::text,0
 		UNION ALL SELECT scope.parent_scope_id,ancestors.distance+1 FROM scopes scope JOIN ancestors ON scope.id=ancestors.scope_id WHERE scope.parent_scope_id IS NOT NULL
-	) SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.timezone,rule.priority,rule.subject_template,rule.body_template,task_scope.scope_type,ancestors.distance
-	FROM inspection_notification_rules rule JOIN ancestors ON ancestors.scope_id=rule.scope_id JOIN scopes task_scope ON task_scope.id=$1::uuid
+	) SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.priority,rule.subject_template,rule.body_template,task_scope.scope_type,ancestors.distance
+	FROM inspection_notification_rules rule JOIN ancestors ON ancestors.scope_id=rule.scope_id JOIN scopes task_scope ON task_scope.id=$1::text
 	WHERE rule.status='active' AND rule.deleted_at IS NULL
-	AND EXISTS (SELECT 1 FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=rule.id AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$1::uuid OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$1::uuid))))
+	AND EXISTS (SELECT 1 FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=rule.id AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$1::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$1::text))))
 	ORDER BY jsonb_array_length(rule.conditions) DESC,ancestors.distance ASC,rule.priority DESC,rule.created_at,rule.id`, task.ScopeID)
 	if err != nil {
 		return NotificationRule{}, nil, "", mapError(err)
@@ -118,7 +118,7 @@ func (s *store) matchNotificationRule(ctx context.Context, tx pgx.Tx, task Task,
 		var conditions []byte
 		var scopeType string
 		var distance int
-		if err = rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &item.Timezone, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate, &scopeType, &distance); err != nil {
+		if err = rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate, &scopeType, &distance); err != nil {
 			return NotificationRule{}, nil, "", err
 		}
 		if err = json.Unmarshal(conditions, &item.Conditions); err != nil {
@@ -127,7 +127,7 @@ func (s *store) matchNotificationRule(ctx context.Context, tx pgx.Tx, task Task,
 		if !ruleIsActiveAt(item, time.Now()) || !ruleMatches(item, task, level, scopeType) {
 			continue
 		}
-		channelRows, queryErr := tx.Query(ctx, `SELECT route.channel_id::text FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=$1::uuid AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$2::uuid OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$2::uuid))) ORDER BY route.channel_id`, item.ID, task.ScopeID)
+		channelRows, queryErr := tx.Query(ctx, `SELECT route.channel_id::text FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=$1::text AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$2::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$2::text))) ORDER BY route.channel_id`, item.ID, task.ScopeID)
 		if queryErr != nil {
 			return NotificationRule{}, nil, "", mapError(queryErr)
 		}
@@ -210,11 +210,7 @@ func ruleIsActiveAt(rule NotificationRule, now time.Time) bool {
 	if rule.ActiveStart == "" {
 		return true
 	}
-	location, err := time.LoadLocation(rule.Timezone)
-	if err != nil {
-		return false
-	}
-	now = now.In(location)
+	now = now.In(time.Local)
 	current := now.Hour()*60 + now.Minute()
 	parse := func(value string) int {
 		parsed, _ := time.Parse("15:04", value)

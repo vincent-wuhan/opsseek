@@ -230,7 +230,7 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 		item:      appdomain.Application{ID: "app-1", ProjectScopeID: "scope-1", Status: "active"},
 		resources: []string{"runtime-1", "database-1"},
 		context: appdomain.DiagnosticContext{
-			Application:  appdomain.DiagnosticApplication{ID: "app-1", Name: "Orders", Code: "orders"},
+			Application:  appdomain.DiagnosticApplication{ID: "app-1", Name: "Orders"},
 			Resources:    []appdomain.DiagnosticResource{{ID: "database-1", Type: "数据库", Relation: "association", Binding: map[string]any{"database": "orders"}}},
 			Dependencies: []appdomain.DiagnosticApplicationReference{{ID: "linked-app", Type: "应用", Name: "Payments"}},
 		},

@@ -58,11 +58,11 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 		t.Fatalf("delete permission: %v", err)
 	}
 	var session string
-	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_sessions(scope_id,title,status) VALUES($1::uuid,'引用测试','queued') RETURNING id::text`, scope).Scan(&session); err != nil {
+	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_sessions(scope_id,title,status) VALUES($1::text,'引用测试','queued') RETURNING id::text`, scope).Scan(&session); err != nil {
 		t.Fatal(err)
 	}
 	var pinned string
-	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content,metadata) VALUES($1::uuid,'user','测试',jsonb_build_object('skill_id',$2::text)) RETURNING metadata->>'skill_version_id'`, session, v.SkillID).Scan(&pinned); err != nil || pinned != v2.ID {
+	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content,metadata) VALUES($1::text,'user','测试',jsonb_build_object('skill_id',$2::text)) RETURNING metadata->>'skill_version_id'`, session, v.SkillID).Scan(&pinned); err != nil || pinned != v2.ID {
 		t.Fatalf("latest pin %q %v", pinned, err)
 	}
 	privateCtx := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope}, SubjectID: "another-user"})
@@ -71,11 +71,11 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 		t.Fatalf("private session disclosed: %v %v", refs, err)
 	}
 	var followup string
-	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content) VALUES($1::uuid,'user','继续') RETURNING id::text`, session).Scan(&followup); err != nil {
+	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content) VALUES($1::text,'user','继续') RETURNING id::text`, session).Scan(&followup); err != nil {
 		t.Fatal(err)
 	}
 	var inherited bool
-	if err = pool.QueryRow(ctx, `UPDATE diagnosis_messages SET metadata=metadata||jsonb_build_object('skill_id',$2::text,'skill_version_id',$3::text) WHERE id=$1::uuid RETURNING (metadata->>'skill_version_default')::boolean`, followup, v.SkillID, v2.ID).Scan(&inherited); err != nil || !inherited {
+	if err = pool.QueryRow(ctx, `UPDATE diagnosis_messages SET metadata=metadata||jsonb_build_object('skill_id',$2::text,'skill_version_id',$3::text) WHERE id=$1::text RETURNING (metadata->>'skill_version_default')::boolean`, followup, v.SkillID, v2.ID).Scan(&inherited); err != nil || !inherited {
 		t.Fatalf("default mode lost in followup: %v %v", inherited, err)
 	}
 	if err = skills.DeleteVersion(ctx, v.SkillID, v2.ID); err == nil {
@@ -87,7 +87,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("其他未引用版本仍可编辑")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `DELETE FROM diagnosis_sessions WHERE id=$1::uuid`, session); err != nil {
+	if _, err = pool.Exec(ctx, `DELETE FROM diagnosis_sessions WHERE id=$1::text`, session); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := skills.ResolvePlan(ctx, scope, v.SkillID, v2.ID)
@@ -155,7 +155,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `INSERT INTO skill_scope_defaults(scope_id,skill_id,skill_version_id) VALUES($1::uuid,$2::uuid,$3::uuid)`, scope, copy.SkillID, copy.ID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO skill_scope_defaults(scope_id,skill_id,skill_version_id) VALUES($1::text,$2::text,$3::text)`, scope, copy.SkillID, copy.ID); err != nil {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
@@ -179,7 +179,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 
 	catalog := expert.NewExpertCatalog(pool)
 	experts := expert.NewService(expert.NewVersionStore(pool), catalog)
-	e, err := experts.CreateExpert(ctx, expert.ExpertInput{ScopeID: scope, Identifier: "lifecycle", Name: "测试专家", Tags: []string{}, Config: map[string]any{"version": 1, "instruction": "初始", "enabled": true}})
+	e, err := experts.CreateExpert(ctx, expert.ExpertInput{ScopeID: scope, ID: "lifecycle", Name: "测试专家", Tags: []string{}, Config: map[string]any{"version": 1, "instruction": "初始", "enabled": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "instruction": "修改", "enabled": true}); err != nil {
 		t.Fatal(err)
 	}
-	group, err := experts.CreateExpertGroup(ctx, expert.ExpertGroupInput{ScopeID: scope, Identifier: "group", Name: "测试组", Tags: []string{}, Config: map[string]any{"instruction": "汇总", "enabled": true}})
+	group, err := experts.CreateExpertGroup(ctx, expert.ExpertGroupInput{ScopeID: scope, ID: "group", Name: "测试组", Tags: []string{}, Config: map[string]any{"instruction": "汇总", "enabled": true}})
 	if err != nil {
 		t.Fatal(err)
 	}

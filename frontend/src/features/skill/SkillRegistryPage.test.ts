@@ -195,10 +195,9 @@ it.each([
       props: {
         skills: [
           {
-            id: 'skill',
             scope_id: 'scope',
-            name: 'database',
-            display: '数据库技能',
+            id: 'database',
+            name: '数据库技能',
             description: '检查',
             source: 'user',
             status: 'active',
@@ -240,7 +239,7 @@ it.each([
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain('每日巡检')
     );
-    expect(references).toHaveBeenCalledWith('skills', 'skill');
+    expect(references).toHaveBeenCalledWith('skills', 'database');
   }
 );
 
@@ -263,11 +262,11 @@ it('loads object-grouped tool documentation while editing a skill', async () => 
   });
   const version = {
     id: 'version',
-    skill_id: 'skill',
+    skill_id: 'database',
     version: 1,
     document: {
       frontmatter: {
-        name: '数据库技能',
+        name: 'database',
         description: '检查数据库',
         fields: {}
       },
@@ -340,10 +339,9 @@ it('loads object-grouped tool documentation while editing a skill', async () => 
     props: {
       skills: [
         {
-          id: 'skill',
           scope_id: 'scope',
-          name: 'database',
-          display: '数据库技能',
+          id: 'database',
+          name: '数据库技能',
           description: '检查',
           source: 'user',
           status: 'active',

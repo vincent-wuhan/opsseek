@@ -115,11 +115,11 @@
   $: filteredSkills = skills.filter((s) => {
     const matchesFree =
       !freeQuery ||
-      `${s.display || s.name} ${s.name} ${s.description} ${s.objects} ${s.tags.join(' ')}`
+      `${s.name} ${s.id} ${s.description} ${s.objects} ${s.tags.join(' ')}`
         .toLocaleLowerCase()
         .includes(freeQuery);
     const values: Record<string, string> = {
-      name: `${s.display || s.name} ${s.name}`,
+      name: `${s.name} ${s.id}`,
       object: s.objects ?? '',
       tag: s.tags.join(' '),
       description: s.description
@@ -188,7 +188,7 @@
         : status;
   }
   function skillLabel(item: SkillCatalogItem) {
-    return item.display || item.name;
+    return item.name;
   }
   function canManageRow(item: SkillCatalogItem) {
     return (
@@ -681,8 +681,8 @@
             disabled={busy}
             on:click|stopPropagation={toggle}
             ><BookOpen size={17} class="skill-row-icon" /><span
-              ><strong>{row.display || row.name}</strong><small
-                >{row.name}</small
+              ><strong>{row.name}</strong><small
+                >{row.id}</small
               ></span
             ></button
           >

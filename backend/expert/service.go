@@ -27,7 +27,6 @@ type Expert struct {
 	ID          string         `json:"id"`
 	ScopeID     string         `json:"scope_id"`
 	Source      string         `json:"source"`
-	Identifier  string         `json:"identifier"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Tags        []string       `json:"tags"`
@@ -42,7 +41,7 @@ type ExpertCatalog interface {
 
 type ExpertInput struct {
 	ScopeID     string
-	Identifier  string
+	ID          string
 	Name        string
 	Description string
 	Tags        []string
@@ -87,18 +86,18 @@ func (s *ExpertService) CreateExpert(ctx context.Context, input ExpertInput) (Ex
 		return Expert{}, invalid("Expert catalog is read-only")
 	}
 	input.ScopeID = strings.TrimSpace(input.ScopeID)
-	input.Identifier = strings.TrimSpace(input.Identifier)
+	input.ID = strings.TrimSpace(input.ID)
 	input.Name = strings.TrimSpace(input.Name)
 	input.Description = strings.TrimSpace(input.Description)
 	input.Status = strings.TrimSpace(input.Status)
 	if input.Status == "" {
 		input.Status = "active"
 	}
-	if input.ScopeID == "" || input.Identifier == "" || input.Name == "" {
-		return Expert{}, invalid("scope_id, identifier and name are required")
+	if input.ScopeID == "" || input.ID == "" || input.Name == "" {
+		return Expert{}, invalid("scope_id, id and name are required")
 	}
-	if len(strings.Fields(input.Identifier)) != 1 || len(strings.Fields(input.Name)) != 1 {
-		return Expert{}, invalid("Expert identifier and name must not contain whitespace")
+	if len(strings.Fields(input.ID)) != 1 || len(strings.Fields(input.Name)) != 1 {
+		return Expert{}, invalid("Expert id and name must not contain whitespace")
 	}
 	if input.Status != "active" && input.Status != "disabled" {
 		return Expert{}, invalid("Expert status is invalid")

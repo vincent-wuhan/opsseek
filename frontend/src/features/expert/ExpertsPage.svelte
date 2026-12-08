@@ -65,7 +65,7 @@
   let deletion: { kind: 'expert' | 'group'; version: boolean } | null = null;
   let lifecycleError = '';
   let memberVersionIds: Record<string, string> = {};
-  let identifier = '';
+  let id = '';
   let name = '';
   let description = '';
   let tags = '';
@@ -84,12 +84,12 @@
   let loadedGroupScope = '';
 
   $: filteredProfiles = profiles.filter((item) =>
-    `${item.name} ${item.identifier} ${item.description} ${item.tags.join(' ')}`
+    `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
       .toLowerCase()
       .includes(query.trim().toLowerCase())
   );
   $: filteredGroups = groups.filter((item) =>
-    `${item.name} ${item.identifier} ${item.description} ${item.tags.join(' ')}`
+    `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
       .toLowerCase()
       .includes(query.trim().toLowerCase())
   );
@@ -102,13 +102,13 @@
   $: projectOptions = projects.map((item) => ({
     value: item.id,
     label: item.name,
-    meta: item.code,
+    meta: item.id,
     icon: 'folder'
   }));
   $: applicationOptions = applications.map((item) => ({
     value: item.id,
     label: item.name,
-    meta: item.code,
+    meta: item.id,
     icon: 'app-window'
   }));
   $: resourceOptions = resources.map((item) => ({
@@ -129,7 +129,7 @@
     .map((item) => ({
       value: item.id,
       label: item.name,
-      meta: item.identifier,
+      meta: item.id,
       icon: 'bot'
     }));
   $: canManageExperts = expertManageScopes.some((item) => item.id === scopeId);
@@ -177,7 +177,7 @@
   }
   function resetEditor() {
     memberVersionIds = {};
-    identifier = '';
+    id = '';
     name = '';
     description = '';
     tags = '';
@@ -386,7 +386,7 @@
       if (editor === 'expert' && editorMode === 'create') {
         const item = await api.createExpert({
           scope_id: scopeId,
-          identifier: identifier.trim(),
+          id: id.trim(),
           name: name.trim(),
           description: description.trim(),
           tags: tags
@@ -418,7 +418,7 @@
       } else if (editor === 'group' && editorMode === 'create') {
         const group = await api.createExpertGroup({
           scope_id: scopeId,
-          identifier: identifier.trim(),
+          id: id.trim(),
           name: name.trim(),
           description: description.trim(),
           tags: tags
@@ -632,8 +632,8 @@
       width="min(320px, 100%)"
       height="36px"
       placeholder={pageTab === 'experts'
-        ? '搜索专家名称 / 标识 / 说明'
-        : '搜索专家组名称 / 标识 / 说明'}
+        ? '搜索专家名称 / ID / 说明'
+        : '搜索专家组名称 / ID / 说明'}
       ariaLabel="搜索专家目录"
     /><span class="expert-toolbar-count"
       >{pageTab === 'experts' ? filteredProfiles.length : filteredGroups.length} 项</span
@@ -649,7 +649,7 @@
           ><div class="expert-card-heading">
             <Bot size={17} />
             <div>
-              <strong>{profile.name}</strong><small>{profile.identifier}</small>
+              <strong>{profile.name}</strong><small>{profile.id}</small>
             </div>
             <span class="source-tag"
               >{profile.source === 'built-in' ? '内置 · 只读' : '自定义'}</span
@@ -673,7 +673,7 @@
           ><div class="expert-card-heading">
             <Users size={17} />
             <div>
-              <strong>{group.name}</strong><small>{group.identifier}</small>
+              <strong>{group.name}</strong><small>{group.id}</small>
             </div>
             <span class="source-tag"
               >{group.source === 'built-in' ? '内置 · 只读' : '自定义'}</span
@@ -894,7 +894,7 @@
       confirmForm="expert-editor-form"
       {busy}
       confirmDisabled={!instruction.trim() ||
-        (editorMode === 'create' && (!identifier.trim() || !name.trim())) ||
+        (editorMode === 'create' && (!id.trim() || !name.trim())) ||
         (editor === 'group' && selectedMemberIds.length === 0)}
       onCancel={() => (editor = null)}
       ><form
@@ -903,9 +903,9 @@
         on:submit|preventDefault={saveEditor}
       >
         {#if editorMode === 'create'}<div class="expert-editor-grid">
-            <FormField label="唯一标识" required
+            <FormField label="ID" required
               ><TextInput
-                bind:value={identifier}
+                bind:value={id}
                 required
                 placeholder="如 project-diagnosis"
               /></FormField

@@ -13,7 +13,7 @@ const (
 )
 
 var (
-	codePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
+	idPattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 	uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
 )
 
@@ -43,9 +43,9 @@ func validateName(name string) error {
 	return nil
 }
 
-func validateCode(code string) error {
-	if !codePattern.MatchString(code) {
-		return invalid("code must contain 1-64 lowercase letters, numbers, or internal hyphens")
+func validateObjectID(id string) error {
+	if !idPattern.MatchString(id) {
+		return invalid("id must contain 1-64 lowercase letters, numbers, or internal hyphens")
 	}
 	return nil
 }

@@ -26,7 +26,7 @@ func (s *store) Record(ctx context.Context, event Event) error {
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO audit_events
 			(actor_user_id, action, target_type, target_id, scope_id, result, request_id, client_ip, details, created_at)
-		VALUES (NULLIF($1, '')::uuid, $2, $3, $4, NULLIF($5, '')::uuid, $6, $7, $8, $9, COALESCE(NULLIF($10::timestamptz, '0001-01-01 00:00:00+00'::timestamptz), now()))`,
+		VALUES (NULLIF($1, '')::text, $2, $3, $4, NULLIF($5, '')::text, $6, $7, $8, $9, COALESCE(NULLIF($10::timestamptz, '0001-01-01 00:00:00+00'::timestamptz), now()))`,
 		event.ActorUserID, event.Action, event.TargetType, event.TargetID, event.ScopeID,
 		event.Result, event.RequestID, event.ClientIP, details, event.CreatedAt)
 	if err != nil {
@@ -40,14 +40,14 @@ func (s *store) List(ctx context.Context, scopeIDs []string, limit int) (Page, e
 		limit = 100
 	}
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE scope_id = ANY($1::uuid[]) OR scope_id IS NULL`, scopeIDs).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE scope_id = ANY($1::text[]) OR scope_id IS NULL`, scopeIDs).Scan(&total); err != nil {
 		return Page{}, fmt.Errorf("count audit events: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT COALESCE(actor_user_id::text, ''), action, target_type, target_id,
 		       COALESCE(scope_id::text, ''), result, request_id, client_ip, details, created_at
 		  FROM audit_events
-		 WHERE scope_id = ANY($1::uuid[]) OR scope_id IS NULL
+		 WHERE scope_id = ANY($1::text[]) OR scope_id IS NULL
 		 ORDER BY created_at DESC, id DESC LIMIT $2`, scopeIDs, limit)
 	if err != nil {
 		return Page{}, fmt.Errorf("list audit events: %w", err)

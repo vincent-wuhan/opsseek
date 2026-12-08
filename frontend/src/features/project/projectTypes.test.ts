@@ -110,7 +110,7 @@ describe('application edit fields', () => {
 describe('application search', () => {
   const searchable = {
     name: 'Orders API',
-    code: 'orders-api',
+    id: 'orders-api',
     runtime: 'Host virtual_machine',
     status: 'healthy',
     label: 'team=payments'
@@ -127,7 +127,7 @@ describe('application search', () => {
       false
     );
     expect(
-      matchesSearchFields(searchable, 'payments', { code: 'billing' })
+      matchesSearchFields(searchable, 'payments', { id: 'billing' })
     ).toBe(false);
   });
 });

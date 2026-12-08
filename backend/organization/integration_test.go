@@ -39,7 +39,7 @@ func TestOrganizationLifecycle(t *testing.T) {
 	project, err := service.CreateProject(context.Background(), organization.CreateProjectInput{
 		TeamID:          team.ID,
 		Name:            "Checkout",
-		Code:            "checkout",
+		ID:              "checkout",
 		ImportanceLevel: "ITP4",
 	})
 	if err != nil {
@@ -60,7 +60,7 @@ func TestOrganizationLifecycle(t *testing.T) {
 	_, err = service.CreateProject(context.Background(), organization.CreateProjectInput{
 		TeamID:          team.ID,
 		Name:            "Ledger",
-		Code:            "ledger",
+		ID:              "ledger",
 		ImportanceLevel: "ITP4",
 	})
 	if !errors.Is(err, organization.ErrParentInactive) {
@@ -126,7 +126,7 @@ func TestDatabaseRejectsIllegalScopeHierarchy(t *testing.T) {
 	}
 	_, err = pool.Exec(context.Background(), `
 		INSERT INTO scopes (scope_type, parent_scope_id)
-		VALUES ('project', $1::uuid)`, platform.Scope.ID)
+		VALUES ('project', $1::text)`, platform.Scope.ID)
 	if err == nil {
 		t.Fatal("illegal project scope parent was accepted")
 	}

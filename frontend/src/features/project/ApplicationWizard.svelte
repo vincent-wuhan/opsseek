@@ -100,7 +100,7 @@
   };
   type CandidateDraft = {
     name: string;
-    code: string;
+    id: string;
     description: string;
     icon: string;
     labels: string;
@@ -228,8 +228,8 @@
     .filter((user) => user.status === 'active')
     .map((user) => ({
       value: user.id,
-      label: user.display_name || user.username,
-      description: user.display_name ? user.username : user.email || user.phone
+      label: user.name,
+      description: user.id
     }));
   $: applicationProjectOptions = projects.map((project) => ({
     value: project.id,
@@ -373,21 +373,21 @@
         );
     const counts = new Map<string, string[]>();
     for (const candidate of selected) {
-      const code = candidateDrafts[candidate.key]?.code.trim().toLowerCase();
-      if (!code) continue;
-      const keys = counts.get(code) ?? [];
+      const id = candidateDrafts[candidate.key]?.id.trim().toLowerCase();
+      if (!id) continue;
+      const keys = counts.get(id) ?? [];
       keys.push(candidate.key);
-      counts.set(code, keys);
+      counts.set(id, keys);
     }
     const conflicts = new Set<string>();
-    for (const [code, keys] of counts) {
+    for (const [id, keys] of counts) {
       if (keys.length > 1) keys.forEach((key) => conflicts.add(key));
       if (
         applicationCatalog.some(
           (item) =>
             item.project_id === projectId &&
             item.id !== initialApplication?.id &&
-            item.code.toLowerCase() === code
+            item.id.toLowerCase() === id
         )
       )
         keys.forEach((key) => conflicts.add(key));
@@ -479,7 +479,7 @@
   function draftFromApplication(application: Application): CandidateDraft {
     return {
       name: application.name,
-      code: application.code,
+      id: application.id,
       description: application.description,
       icon: application.icon || 'lucide:AppWindow',
       labels: formatLabels(application.labels),
@@ -591,7 +591,7 @@
       ...candidateDrafts,
       [key]: candidateDrafts[key] ?? {
         name: '',
-        code: '',
+        id: '',
         description: '',
         icon: 'lucide:AppWindow',
         labels: '',
@@ -841,7 +841,7 @@
       } else {
         next[candidate.key] = {
           name: candidate.name,
-          code: slugify(candidate.name),
+          id: slugify(candidate.name),
           description: '',
           icon: 'lucide:AppWindow',
           labels: '',
@@ -1190,7 +1190,7 @@
             ...next,
             ...current,
             name: preserveConfiguredValue(current.name, next.name),
-            code: preserveConfiguredValue(current.code, next.code),
+            id: preserveConfiguredValue(current.id, next.id),
             logPath: preserveConfiguredValue(current.logPath, next.logPath)
           }
         };
@@ -1391,7 +1391,7 @@
     }
     return {
       name: draft.name.trim(),
-      code: draft.code.trim(),
+      id: draft.id.trim(),
       description: draft.description.trim(),
       icon: draft.icon,
       labels: parseLabels(draft.labels),
@@ -1451,10 +1451,10 @@
       selected.some(
         (candidate) =>
           !candidateDrafts[candidate.key]?.name.trim() ||
-          !candidateDrafts[candidate.key]?.code.trim()
+          !candidateDrafts[candidate.key]?.id.trim()
       )
     )
-      return '请填写应用名称和应用标识。';
+      return '请填写应用名称和应用 ID。';
     if (selected.some((candidate) => conflictCandidateKeys.has(candidate.key)))
       return '请处理左侧标记为“标识冲突”的应用。';
     return '';
@@ -1824,17 +1824,17 @@
               >
                 <div class="application-identity-row">
                   <div class="application-identity-half">
-                    <FormField label="应用标识" required
+                    <FormField label="应用 ID" required
                       ><TextInput
-                        value={activeDraft.code}
+                        value={activeDraft.id}
                         placeholder="payments-api"
-                        invalid={submitAttempted && !activeDraft.code.trim()}
+                        invalid={submitAttempted && !activeDraft.id.trim()}
                         invalidMode="bubble"
                         invalidMessage="请填写应用标识"
                         on:value={(event) =>
                           updateDraft(
                             activeCandidate.key,
-                            'code',
+                            'id',
                             String(event.detail)
                           )}
                       /></FormField
@@ -2134,7 +2134,7 @@
                             .map((item) => ({
                               value: item.id,
                               label: item.name,
-                              description: item.project_name || item.code,
+                              description: item.project_name || item.id,
                               iconKind: 'Application'
                             }))}
                           value={row.targetApplicationId ||

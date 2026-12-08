@@ -24,7 +24,7 @@ func (s *managementStore) CreateGroup(ctx context.Context, input CreateGroupInpu
 	var group Group
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO groups (scope_id, name, description)
-		VALUES ($1::uuid, $2, $3)
+		VALUES ($1::text, $2, $3)
 		RETURNING id::text, scope_id::text, name, description, status, created_at, updated_at`,
 		input.ScopeID, input.Name, input.Description).
 		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt)
@@ -35,7 +35,7 @@ func (s *managementStore) ListGroups(ctx context.Context, scopeIDs []string) ([]
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at
 		  FROM groups
-		 WHERE deleted_at IS NULL AND scope_id = ANY($1::uuid[])
+		 WHERE deleted_at IS NULL AND scope_id = ANY($1::text[])
 		 ORDER BY name, id`, scopeIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list groups: %w", err)
@@ -56,7 +56,7 @@ func (s *managementStore) GetGroup(ctx context.Context, groupID string) (Group, 
 	var group Group
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at
-		  FROM groups WHERE id = $1::uuid AND deleted_at IS NULL`, groupID).
+		  FROM groups WHERE id = $1::text AND deleted_at IS NULL`, groupID).
 		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt)
 	return group, mapManagementError(err)
 }
@@ -79,7 +79,7 @@ func (s *managementStore) UpdateGroup(ctx context.Context, groupID string, input
 	err = s.pool.QueryRow(ctx, `
 		UPDATE groups
 		   SET name = $2, description = $3, status = $4, updated_at = now()
-		 WHERE id = $1::uuid AND deleted_at IS NULL
+		 WHERE id = $1::text AND deleted_at IS NULL
 		RETURNING id::text, scope_id::text, name, description, status, created_at, updated_at`,
 		groupID, current.Name, current.Description, current.Status).
 		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt)
@@ -87,7 +87,7 @@ func (s *managementStore) UpdateGroup(ctx context.Context, groupID string, input
 }
 
 func (s *managementStore) DeleteGroup(ctx context.Context, groupID string) error {
-	command, err := s.pool.Exec(ctx, `UPDATE groups SET deleted_at = now(), updated_at = now() WHERE id = $1::uuid AND deleted_at IS NULL`, groupID)
+	command, err := s.pool.Exec(ctx, `UPDATE groups SET deleted_at = now(), updated_at = now() WHERE id = $1::text AND deleted_at IS NULL`, groupID)
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)
 	}
@@ -101,16 +101,16 @@ func (s *managementStore) AddGroupMember(ctx context.Context, groupID, userID, c
 	var member GroupMember
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO group_members (group_id, user_id, created_by)
-		SELECT $1::uuid, users.id, $3::uuid
+		SELECT $1::text, users.id, $3::text
 		  FROM users
-		 WHERE users.id = $2::uuid AND users.status = 'active' AND users.deleted_at IS NULL
+		 WHERE users.id = $2::text AND users.status = 'active' AND users.deleted_at IS NULL
 		RETURNING group_id::text, user_id::text, created_at`, groupID, userID, createdBy).
 		Scan(&member.GroupID, &member.UserID, &member.CreatedAt)
 	return member, mapManagementError(err)
 }
 
 func (s *managementStore) RemoveGroupMember(ctx context.Context, groupID, userID string) error {
-	command, err := s.pool.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1::uuid AND user_id = $2::uuid`, groupID, userID)
+	command, err := s.pool.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1::text AND user_id = $2::text`, groupID, userID)
 	if err != nil {
 		return fmt.Errorf("remove group member: %w", err)
 	}
@@ -121,7 +121,7 @@ func (s *managementStore) RemoveGroupMember(ctx context.Context, groupID, userID
 }
 
 func (s *managementStore) ListGroupMembers(ctx context.Context, groupID string) ([]GroupMember, error) {
-	rows, err := s.pool.Query(ctx, `SELECT group_id::text, user_id::text, created_at FROM group_members WHERE group_id = $1::uuid ORDER BY created_at, user_id`, groupID)
+	rows, err := s.pool.Query(ctx, `SELECT group_id::text, user_id::text, created_at FROM group_members WHERE group_id = $1::text ORDER BY created_at, user_id`, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("list group members: %w", err)
 	}
@@ -143,12 +143,12 @@ func (s *managementStore) ListVisibleUserIDs(ctx context.Context, scopeIDs []str
 		  FROM (
 			SELECT binding.subject_id AS user_id
 			  FROM role_bindings binding
-			 WHERE binding.subject_type = 'user' AND binding.scope_id = ANY($1::uuid[])
+			 WHERE binding.subject_type = 'user' AND binding.scope_id = ANY($1::text[])
 			UNION
 			SELECT member.user_id
 			  FROM groups group_record
 			  JOIN group_members member ON member.group_id = group_record.id
-			 WHERE group_record.scope_id = ANY($1::uuid[])
+			 WHERE group_record.scope_id = ANY($1::text[])
 			   AND group_record.status = 'active' AND group_record.deleted_at IS NULL
 		  ) visible
 		  JOIN users ON users.id = visible.user_id
@@ -199,7 +199,7 @@ func (s *managementStore) ScopeType(ctx context.Context, scopeID string) (string
 	var scopeType string
 	if err := s.pool.QueryRow(ctx, `
 		SELECT scope_type FROM scopes
-		 WHERE id = $1::uuid AND status = 'active' AND deleted_at IS NULL`, scopeID).Scan(&scopeType); err != nil {
+		 WHERE id = $1::text AND status = 'active' AND deleted_at IS NULL`, scopeID).Scan(&scopeType); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
 		}
@@ -252,12 +252,12 @@ func (s *managementStore) ListUserRoleBindings(ctx context.Context, userID strin
 		  JOIN scopes scope ON scope.id = binding.scope_id
 		 WHERE scope.deleted_at IS NULL
 		   AND (
-			(binding.subject_type = 'user' AND binding.subject_id = $1::uuid)
+			(binding.subject_type = 'user' AND binding.subject_id = $1::text)
 			OR (binding.subject_type = 'group' AND EXISTS (
 				SELECT 1 FROM group_members member
 				JOIN groups group_record ON group_record.id = member.group_id
 				WHERE member.group_id = binding.subject_id
-				  AND member.user_id = $1::uuid
+				  AND member.user_id = $1::text
 				  AND group_record.status = 'active'
 				  AND group_record.deleted_at IS NULL
 			))
@@ -295,7 +295,7 @@ func (s *managementStore) CreateRoleBinding(ctx context.Context, input GrantRole
 	var binding RoleBinding
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO role_bindings (subject_type, subject_id, role_id, scope_id)
-		VALUES ($1, $2::uuid, $3::uuid, $4::uuid)
+		VALUES ($1, $2::text, $3::text, $4::text)
 		RETURNING id::text, subject_type, subject_id::text, role_id::text, scope_id::text, created_at`,
 		input.SubjectType, input.SubjectID, input.RoleID, input.ScopeID).
 		Scan(&binding.ID, &binding.SubjectType, &binding.SubjectID, &binding.RoleID, &binding.ScopeID, &binding.CreatedAt)
@@ -313,7 +313,7 @@ func (s *managementStore) ListRoleBindings(ctx context.Context, scopeIDs []strin
 		  FROM role_bindings binding
 		  JOIN roles role ON role.id = binding.role_id
 		  JOIN scopes scope ON scope.id = binding.scope_id
-		 WHERE binding.scope_id = ANY($1::uuid[])
+		 WHERE binding.scope_id = ANY($1::text[])
 		 ORDER BY binding.created_at DESC, binding.id`, scopeIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list role bindings: %w", err)
@@ -330,13 +330,13 @@ func (s *managementStore) GetRoleBinding(ctx context.Context, bindingID string) 
 		  FROM role_bindings binding
 		  JOIN roles role ON role.id = binding.role_id
 		  JOIN scopes scope ON scope.id = binding.scope_id
-		 WHERE binding.id = $1::uuid`, bindingID).
+		 WHERE binding.id = $1::text`, bindingID).
 		Scan(&binding.ID, &binding.SubjectType, &binding.SubjectID, &binding.RoleID, &binding.RoleName, &binding.ScopeID, &binding.ScopeType, &binding.CreatedAt)
 	return binding, mapManagementError(err)
 }
 
 func (s *managementStore) DeleteRoleBinding(ctx context.Context, bindingID string) error {
-	command, err := s.pool.Exec(ctx, `DELETE FROM role_bindings WHERE id = $1::uuid`, bindingID)
+	command, err := s.pool.Exec(ctx, `DELETE FROM role_bindings WHERE id = $1::text`, bindingID)
 	if err != nil {
 		return fmt.Errorf("delete role binding: %w", err)
 	}
@@ -363,11 +363,11 @@ func (s *managementStore) hasPlatformRole(ctx context.Context, userID string, ro
 			  JOIN roles role ON role.id = binding.role_id
 			  JOIN scopes scope ON scope.id = binding.scope_id
 			 WHERE binding.subject_type = 'user'
-			   AND binding.subject_id = $1::uuid
+			   AND binding.subject_id = $1::text
 			   AND role.name = ANY($2::text[])
 			   AND scope.scope_type = 'platform'
 			   AND scope.status = 'active' AND scope.deleted_at IS NULL
-			   AND EXISTS (SELECT 1 FROM users WHERE users.id = $1::uuid AND users.status = 'active' AND users.deleted_at IS NULL)
+			   AND EXISTS (SELECT 1 FROM users WHERE users.id = $1::text AND users.status = 'active' AND users.deleted_at IS NULL)
 			 UNION ALL
 			SELECT 1
 			  FROM role_bindings binding
@@ -376,12 +376,12 @@ func (s *managementStore) hasPlatformRole(ctx context.Context, userID string, ro
 			  JOIN group_members member ON member.group_id = binding.subject_id
 			  JOIN groups group_record ON group_record.id = member.group_id
 			 WHERE binding.subject_type = 'group'
-			   AND member.user_id = $1::uuid
+			   AND member.user_id = $1::text
 			   AND role.name = ANY($2::text[])
 			   AND scope.scope_type = 'platform'
 			   AND scope.status = 'active' AND scope.deleted_at IS NULL
 			   AND group_record.status = 'active' AND group_record.deleted_at IS NULL
-			   AND EXISTS (SELECT 1 FROM users WHERE users.id = $1::uuid AND users.status = 'active' AND users.deleted_at IS NULL)
+			   AND EXISTS (SELECT 1 FROM users WHERE users.id = $1::text AND users.status = 'active' AND users.deleted_at IS NULL)
 		)`, userID, roleNames).Scan(&allowed)
 	return allowed, err
 }

@@ -110,18 +110,18 @@
   export let editingUser: User | null = null;
   export let disableTarget: DisableTarget | null = null;
   let deletingTeam: Team | null = null;
-  export let newUserUsername = '';
+  export let newUserID = '';
   export let newUserEmail = '';
   export let newUserPhone = '';
   export let newUserDisplayName = '';
   export let newUserPassword = '';
   export let newUserPasswordMode: 'manual' | 'generated' = 'generated';
   export let createdUserCredentials: {
-    username: string;
+    id: string;
     password: string;
   } | null = null;
   export let passwordResetCredentials: {
-    username: string;
+    id: string;
     password: string;
   } | null = null;
   export let newUserGrants: NewUserGrant[] = [];
@@ -153,7 +153,7 @@
   let auditLoaded = false;
   let teamNameError = '';
   let editTeamNameError = '';
-  let newUserUsernameError = '';
+  let newUserIDError = '';
   let newUserPasswordError = '';
   let editUserDisplayNameError = '';
   let userDialogMessage = '';
@@ -176,8 +176,8 @@
     .filter((user) => user.status === 'active')
     .map((user) => ({
       value: user.id,
-      label: user.display_name || user.username,
-      description: user.display_name ? user.username : user.email || user.phone
+      label: user.name,
+      description: user.id
     }));
 
   $: organizationReadScopeIDs = scopeChoices
@@ -213,7 +213,7 @@
   $: accessSearchQuery = accessSearch.trim().toLowerCase();
   $: visibleAccessUsers = users.filter((user) => {
     if (!accessSearchQuery) return true;
-    return [user.display_name, user.username, user.email, user.phone]
+    return [user.name, user.id, user.email, user.phone]
       .filter(Boolean)
       .some((value) => value.toLowerCase().includes(accessSearchQuery));
   });
@@ -388,7 +388,7 @@
 
   function auditActorName(userID: string) {
     const user = users.find((item) => item.id === userID);
-    return user?.display_name || user?.username || userID || '系统';
+    return user?.name || userID || '系统';
   }
 
   function auditTime(value: string) {
@@ -726,7 +726,7 @@
     });
   }
   function resetUserDialog() {
-    newUserUsername = '';
+    newUserID = '';
     newUserEmail = '';
     newUserPhone = '';
     newUserDisplayName = '';
@@ -734,7 +734,7 @@
     newUserPasswordMode = 'generated';
     createdUserCredentials = null;
     userDialogMessage = '';
-    newUserUsernameError = '';
+    newUserIDError = '';
     newUserPasswordError = '';
     const preferred =
       scopeChoices.find((scope) => scope.id === preferredScopeId) ??
@@ -889,11 +889,11 @@
         resourceGrants: grant.resourceGrants.filter((_, i) => i !== ri)
       });
   }
-  function updateNewUserUsername(value: string) {
-    if (!newUserDisplayName || newUserDisplayName === newUserUsername)
+  function updateNewUserID(value: string) {
+    if (!newUserDisplayName || newUserDisplayName === newUserID)
       newUserDisplayName = value;
-    newUserUsername = value;
-    if (value.trim()) newUserUsernameError = '';
+    newUserID = value;
+    if (value.trim()) newUserIDError = '';
   }
   function openTeamDialog() {
     teamName = '';
@@ -915,16 +915,16 @@
   }
   function openEditUser(user: User) {
     editingUser = user;
-    newUserUsername = user.username;
+    newUserID = user.id;
     newUserEmail = user.email;
     newUserPhone = user.phone;
-    newUserDisplayName = user.display_name || user.username;
+    newUserDisplayName = user.name;
     newUserPassword = '';
     newUserPasswordMode = 'generated';
     userDialogMessage = '';
     createdUserCredentials = null;
     passwordResetCredentials = null;
-    newUserUsernameError = '';
+    newUserIDError = '';
     newUserPasswordError = '';
     const direct = bindings.filter(
       (binding) =>
@@ -997,7 +997,7 @@
   }
   async function createUser() {
     userDialogMessage = '';
-    newUserUsernameError = newUserUsername.trim() ? '' : '请填写用户名。';
+    newUserIDError = newUserID.trim() ? '' : '请填写用户 ID。';
     newUserPasswordError =
       newUserPasswordMode === 'manual'
         ? newUserPassword.length >= 8
@@ -1006,13 +1006,13 @@
             ? '密码至少需要 8 位。'
             : '请填写一次性密码。'
         : '';
-    if (newUserUsernameError || newUserPasswordError) return;
+    if (newUserIDError || newUserPasswordError) return;
     await action(async () => {
       const result = await api.createUser({
-        username: newUserUsername,
+        id: newUserID,
         email: newUserEmail,
         phone: newUserPhone,
-        display_name: newUserDisplayName,
+        name: newUserDisplayName,
         password: newUserPassword,
         password_mode: newUserPasswordMode,
         grants: newUserGrants.map((grant) => ({
@@ -1027,10 +1027,10 @@
       users = [...users, result.user];
       bindings = [...bindings, ...result.bindings];
       createdUserCredentials = {
-        username: result.user.username,
+        id: result.user.id,
         password: result.one_time_password
       };
-      userDialogMessage = `用户“${result.user.display_name || result.user.username}”创建成功，请复制一次性密码并妥善保存。`;
+      userDialogMessage = `用户“${result.user.name}”创建成功，请复制一次性密码并妥善保存。`;
     });
   }
   async function saveTeam() {
@@ -1066,7 +1066,7 @@
     await action(async () => {
       const userID = editingUser!.id;
       const updatedUser = await api.updateUser(userID, {
-        display_name: newUserDisplayName,
+        name: newUserDisplayName,
         email: newUserEmail,
         phone: newUserPhone
       });
@@ -1188,7 +1188,7 @@
     await action(async () => {
       const result = await api.resetUserPassword(editingUser!.id);
       passwordResetCredentials = {
-        username: editingUser!.username,
+        id: editingUser!.id,
         password: result.one_time_password
       };
       userDialogMessage = '一次性密码已生成，请复制并妥善保存。';
@@ -1208,8 +1208,8 @@
     try {
       await navigator.clipboard.writeText(
         includePassword
-          ? `用户名：${passwordResetCredentials.username}\n一次性密码：${passwordResetCredentials.password}`
-          : passwordResetCredentials.username
+          ? `用户 ID：${passwordResetCredentials.id}\n一次性密码：${passwordResetCredentials.password}`
+          : passwordResetCredentials.id
       );
       showCopied(includePassword ? 'reset-credentials' : 'reset-username');
     } catch {
@@ -1532,31 +1532,31 @@
     >
       <div class="form-row">
         <FormField
-          label="用户名"
+          label="用户 ID"
           required
-          invalid={Boolean(newUserUsernameError)}
-          error={newUserUsernameError}
+          invalid={Boolean(newUserIDError)}
+          error={newUserIDError}
         >
           <TextInput
-            value={editingUser ? editingUser.username : newUserUsername}
+            value={editingUser ? editingUser.id : newUserID}
             disabled={Boolean(editingUser)}
             on:value={(event) =>
-              updateNewUserUsername(String(event.detail ?? ''))}
+              updateNewUserID(String(event.detail ?? ''))}
             required
-            placeholder="登录用户名"
-            ariaLabel="用户名"
+            placeholder="输入用户 ID"
+            ariaLabel="用户 ID"
           />
         </FormField>
         <FormField
-          label="显示名"
+          label="名称"
           invalid={Boolean(editingUser && editUserDisplayNameError)}
           error={editingUser ? editUserDisplayNameError : ''}
         >
           <TextInput
             bind:value={newUserDisplayName}
             maxlength={120}
-            placeholder="默认使用用户名"
-            ariaLabel="显示名"
+            placeholder="输入用户名称"
+            ariaLabel="名称"
             on:input={() => {
               if (newUserDisplayName.trim()) editUserDisplayNameError = '';
             }}

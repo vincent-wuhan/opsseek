@@ -17,7 +17,7 @@ import (
 
 var ErrNotFound = errors.New("application not found")
 var ErrInvalid = errors.New("invalid application")
-var codePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
+var idPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
 
 const (
@@ -98,7 +98,7 @@ func (s *Service) SetListenerResolver(resolver ListenerResolver) {
 	s.listenerResolver = resolver
 }
 func validateCreate(in CreateInput) error {
-	if strings.TrimSpace(in.Name) == "" || !codePattern.MatchString(strings.TrimSpace(in.Code)) {
+	if strings.TrimSpace(in.Name) == "" || !idPattern.MatchString(strings.TrimSpace(in.ID)) {
 		return ErrInvalid
 	}
 	if !validRuntimeKind(in.RuntimeKind) {
@@ -209,10 +209,10 @@ func (s *Service) CreateMany(ctx context.Context, inputs []CreateInput) ([]Appli
 		if err != nil || prepared[index].ProjectID != projectID {
 			return nil, ErrInvalid
 		}
-		if _, exists := codes[prepared[index].Code]; exists {
+		if _, exists := codes[prepared[index].ID]; exists {
 			return nil, ErrInvalid
 		}
-		codes[prepared[index].Code] = struct{}{}
+		codes[prepared[index].ID] = struct{}{}
 	}
 	for _, input := range prepared {
 		if err := s.validateBindings(ctx, input.Instances); err != nil {
@@ -270,7 +270,7 @@ func selectorString(selector map[string]any, key string) string {
 
 func PrepareCreateInput(in CreateInput) (CreateInput, error) {
 	in.Name = strings.TrimSpace(in.Name)
-	in.Code = strings.TrimSpace(in.Code)
+	in.ID = strings.TrimSpace(in.ID)
 	in.ProjectID = strings.TrimSpace(in.ProjectID)
 	in.Description = strings.TrimSpace(in.Description)
 	in.ExternalUID = strings.TrimSpace(in.ExternalUID)
@@ -293,7 +293,7 @@ func PrepareCreateInput(in CreateInput) (CreateInput, error) {
 		in.Icon = "lucide:AppWindow"
 	}
 	if err := validateCreate(in); err != nil {
-		return CreateInput{}, fmt.Errorf("%w: project, name, valid code, runtime kind and instance bindings are required", err)
+		return CreateInput{}, fmt.Errorf("%w: project, name, valid id, runtime kind and instance bindings are required", err)
 	}
 	for index := range in.Instances {
 		in.Instances[index].ApplicationID = ""
@@ -350,7 +350,7 @@ func (s *Service) UpdateInProject(ctx context.Context, projectID, id string, in 
 	if strings.TrimSpace(projectID) == "" || strings.TrimSpace(id) == "" {
 		return Application{}, ErrInvalid
 	}
-	if in.Name == nil && in.Code == nil && in.Description == nil && in.Icon == nil && in.Status == nil && in.RuntimeKind == nil && in.ExternalUID == nil && in.Labels == nil && in.Critical == nil && in.TechnicalOwnerIDs == nil && in.OperationsOwnerIDs == nil && in.Instances == nil && in.Dependencies == nil && in.Relations == nil {
+	if in.Name == nil && in.Description == nil && in.Icon == nil && in.Status == nil && in.RuntimeKind == nil && in.ExternalUID == nil && in.Labels == nil && in.Critical == nil && in.TechnicalOwnerIDs == nil && in.OperationsOwnerIDs == nil && in.Instances == nil && in.Dependencies == nil && in.Relations == nil {
 		return Application{}, ErrInvalid
 	}
 	if in.Name != nil {
@@ -359,13 +359,6 @@ func (s *Service) UpdateInProject(ctx context.Context, projectID, id string, in 
 			return Application{}, ErrInvalid
 		}
 		in.Name = &value
-	}
-	if in.Code != nil {
-		value := strings.TrimSpace(*in.Code)
-		if !codePattern.MatchString(value) {
-			return Application{}, ErrInvalid
-		}
-		in.Code = &value
 	}
 	if in.Icon != nil {
 		value := strings.TrimSpace(*in.Icon)
@@ -709,23 +702,23 @@ func (s *Service) DiagnosticScopeContext(ctx context.Context, scopeID string) (D
 	return reader.DiagnosticScopeContext(ctx, strings.TrimSpace(scopeID))
 }
 
-func (s *Service) DiagnosticScopeApplications(ctx context.Context, scopeID, teamName, projectName, projectCode string, offset, limit int) (DiagnosticScopeApplicationPage, error) {
+func (s *Service) DiagnosticScopeApplications(ctx context.Context, scopeID, teamName, projectName, projectID string, offset, limit int) (DiagnosticScopeApplicationPage, error) {
 	reader, ok := s.store.(diagnosticScopeQueryStore)
 	if !ok {
 		return DiagnosticScopeApplicationPage{}, ErrInvalid
 	}
-	return reader.DiagnosticScopeApplications(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(teamName), strings.TrimSpace(projectName), strings.TrimSpace(projectCode), offset, limit)
+	return reader.DiagnosticScopeApplications(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(teamName), strings.TrimSpace(projectName), strings.TrimSpace(projectID), offset, limit)
 }
 
 // DiagnosticApplicationContextByLocator resolves an application by its
-// human-facing name or code inside the authorized scope and returns its full
+// human-facing name or id inside the authorized scope and returns its full
 // server-side diagnostic snapshot.
-func (s *Service) DiagnosticApplicationContextByLocator(ctx context.Context, scopeID, name, code string) (DiagnosticContext, error) {
+func (s *Service) DiagnosticApplicationContextByLocator(ctx context.Context, scopeID, name, id string) (DiagnosticContext, error) {
 	reader, ok := s.store.(diagnosticScopeQueryStore)
 	if !ok {
 		return DiagnosticContext{}, ErrInvalid
 	}
-	return reader.DiagnosticApplicationContextByLocator(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(name), strings.TrimSpace(code))
+	return reader.DiagnosticApplicationContextByLocator(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(name), strings.TrimSpace(id))
 }
 func (s *Service) Workspace(ctx context.Context, pid string) (Workspace, error) {
 	if pid == "" {

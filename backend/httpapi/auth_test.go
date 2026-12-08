@@ -35,7 +35,7 @@ type stubIdentityService struct {
 
 func (s *stubIdentityService) BootstrapRequired(context.Context) (bool, error) { return true, nil }
 func (s *stubIdentityService) BootstrapAdmin(_ context.Context, input identity.BootstrapInput) (identity.User, error) {
-	s.loginIdentifier = input.Username
+	s.loginIdentifier = input.ID
 	return s.user, nil
 }
 
@@ -81,8 +81,8 @@ func (s *stubIdentityService) ChangeOneTimePassword(_ context.Context, _ string,
 func (s *stubIdentityService) UpdateProfile(_ context.Context, userID string, input identity.UpdateUserInput) (identity.User, error) {
 	s.profileInput = input
 	s.user.ID = userID
-	if input.DisplayName != nil {
-		s.user.DisplayName = *input.DisplayName
+	if input.Name != nil {
+		s.user.Name = *input.Name
 	}
 	if input.Email != nil {
 		s.user.Email = *input.Email
@@ -330,14 +330,14 @@ func TestLogoutAllUsesAuthenticatedUser(t *testing.T) {
 }
 
 func TestProfileUpdateUsesAuthenticatedUser(t *testing.T) {
-	service := &stubIdentityService{user: identity.User{ID: handlerTestUUID, Username: "admin", DisplayName: "管理员"}}
-	request := httptest.NewRequest(http.MethodPatch, "/test/api/v1/auth/me", strings.NewReader(`{"display_name":"值守管理员","email":"admin@example.com","phone":"13800138000"}`))
+	service := &stubIdentityService{user: identity.User{ID: handlerTestUUID, Name: "管理员"}}
+	request := httptest.NewRequest(http.MethodPatch, "/test/api/v1/auth/me", strings.NewReader(`{"name":"值守管理员","email":"admin@example.com","phone":"13800138000"}`))
 	request.AddCookie(&http.Cookie{Name: accessCookieName, Value: "access-token"})
 	response := httptest.NewRecorder()
 
 	newAuthTestRouter(service, false).ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK || service.profileInput.DisplayName == nil || *service.profileInput.DisplayName != "值守管理员" || service.user.ID != handlerTestUUID {
+	if response.Code != http.StatusOK || service.profileInput.Name == nil || *service.profileInput.Name != "值守管理员" || service.user.ID != handlerTestUUID {
 		t.Fatalf("profile update response = %d input=%#v user=%#v", response.Code, service.profileInput, service.user)
 	}
 }

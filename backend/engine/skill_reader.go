@@ -23,15 +23,15 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 	if !ok {
 		return fmt.Errorf("built-in skill selector is unavailable")
 	}
-	byIdentifier := map[string]BuiltinSkillSummary{}
+	byID := map[string]BuiltinSkillSummary{}
 	versions := map[string]string{}
 	loaded := map[string]string{}
 	for _, active := range activated {
 		loaded[active.plan.SourceSkillID] = active.plan.SourceVersionID
 	}
 	for _, item := range catalog {
-		byIdentifier[item.Identifier] = item
-		versions[item.Identifier] = item.VersionID
+		byID[item.ID] = item
+		versions[item.ID] = item.VersionID
 	}
 	encoded, err := json.Marshal(catalog)
 	if err != nil {
@@ -79,7 +79,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 			return result, err
 		}}
 	}
-	toolSchema := json.RawMessage(`{"type":"object","properties":{"identifier":{"type":"string","maxLength":100,"description":"内置技能目录中列出的准确技能标识。"},"reason":{"type":"string","minLength":1,"maxLength":300,"description":"说明本轮出现了什么调查线索、为何需要补充此技能，最多 300 字符。"}},"required":["identifier","reason"],"additionalProperties":false}`)
+	toolSchema := json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","maxLength":100,"description":"内置技能目录中列出的准确技能标识。"},"reason":{"type":"string","minLength":1,"maxLength":300,"description":"说明本轮出现了什么调查线索、为何需要补充此技能，最多 300 字符。"}},"required":["id","reason"],"additionalProperties":false}`)
 	toolDescription := "读取内置技能目录中某个技能的固定版本正文。用于调查中发现新线索后补充方法，不用于搜索用户技能或扩大工具授权。已加载的技能不重复加载。"
 	request.InternalTools = append(request.InternalTools, ToolFunc{Def: ToolDefinition{
 		Name: "read_builtin_skill", Source: builtinSkillSource, ReadOnly: true,
@@ -89,14 +89,14 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 	}, Fn: func(ctx context.Context, args map[string]any) (ToolResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		identifier, _ := args["identifier"].(string)
+		id, _ := args["id"].(string)
 		reason, _ := args["reason"].(string)
-		item, exists := byIdentifier[identifier]
+		item, exists := byID[id]
 		if !exists || strings.TrimSpace(reason) == "" || len(reason) > 1200 {
 			return ToolResult{}, fmt.Errorf("choose a listed built-in skill and explain why it is needed")
 		}
 		for key := range args {
-			if key != "identifier" && key != "reason" {
+			if key != "id" && key != "reason" {
 				return ToolResult{}, ErrToolInvalid
 			}
 		}
@@ -106,7 +106,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 		if err != nil {
 			return ToolResult{}, err
 		}
-		matches := func(c AutomaticSkill) bool { return c.Identifier == identifier && c.VersionID == item.VersionID }
+		matches := func(c AutomaticSkill) bool { return c.ID == id && c.VersionID == item.VersionID }
 		for _, id := range observedIDs {
 			if slices.ContainsFunc(candidates, matches) {
 				break
@@ -132,7 +132,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 		if !slices.ContainsFunc(candidates, matches) {
 			return ToolResult{}, fmt.Errorf("skill does not apply to confirmed authorized objects")
 		}
-		plan, err := resolver.ResolveBuiltinPlanVersion(ctx, scopeID, identifier, item.VersionID)
+		plan, err := resolver.ResolveBuiltinPlanVersion(ctx, scopeID, id, item.VersionID)
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -140,20 +140,20 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 			return ToolResult{}, fmt.Errorf("invalid built-in skill version")
 		}
 		if version, exists := loaded[plan.SourceSkillID]; exists {
-			return ToolResult{Output: map[string]any{"status": "already_loaded", "identifier": identifier, "version_id": version}}, nil
+			return ToolResult{Output: map[string]any{"status": "already_loaded", "id": id, "version_id": version}}, nil
 		}
 		if used+len(plan.Instruction) > maxSkillInstructionBytes {
-			if err := sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "identifier": identifier, "skill_version_id": item.VersionID, "reason": "combined skill instruction budget exceeded", "activation": "on_demand"}}); err != nil {
+			if err := sink(Event{Type: "execution.skill.skipped", Status: StatusRunning, Payload: map[string]any{"source": "context", "id": id, "skill_version_id": item.VersionID, "reason": "combined skill instruction budget exceeded", "activation": "on_demand"}}); err != nil {
 				return ToolResult{}, err
 			}
 			return ToolResult{}, fmt.Errorf("combined skill instruction budget exceeded")
 		}
-		if err := sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{"source": "context", "identifier": identifier, "skill_id": plan.SourceSkillID, "skill_version_id": item.VersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "reason": reason, "activation": "on_demand"}}); err != nil {
+		if err := sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{"source": "context", "id": id, "skill_id": plan.SourceSkillID, "skill_version_id": item.VersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "reason": reason, "activation": "on_demand"}}); err != nil {
 			return ToolResult{}, err
 		}
 		used += len(plan.Instruction)
 		loaded[plan.SourceSkillID] = item.VersionID
-		return ToolResult{Output: map[string]any{"identifier": identifier, "version_id": item.VersionID, "instructions": plan.Instruction}}, nil
+		return ToolResult{Output: map[string]any{"id": id, "version_id": item.VersionID, "instructions": plan.Instruction}}, nil
 	}})
 	return nil
 }

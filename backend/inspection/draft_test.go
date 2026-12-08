@@ -68,7 +68,7 @@ func TestDebugFreezesFormWithoutSavingOrNotifying(t *testing.T) {
 	task := validTask()
 	task.ID = "saved-task"
 	task.Status = TaskDraft
-	task.Cron = ""
+	task.Cron = "not a valid schedule"
 	task.TargetResourceIDs = nil
 	task.TargetLabels = map[string]string{"env": "prod"}
 	store := &draftStore{}

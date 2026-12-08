@@ -101,7 +101,7 @@
   let memberQuery = '';
   let memberFieldValues: Record<string, string> = {};
   const memberSearchFields = [
-    { key: 'username', label: '用户名', placeholder: '输入用户名' },
+    { key: 'id', label: '用户 ID', placeholder: '输入用户 ID' },
     { key: 'name', label: '姓名', placeholder: '输入姓名' },
     { key: 'email', label: '邮箱', placeholder: '输入邮箱' },
     { key: 'phone', label: '电话', placeholder: '输入电话' },
@@ -168,15 +168,15 @@
     : scopedUsers;
   $: memberFreeQuery = memberQuery
     .replace(
-      /(?:^|\s)(?:username|name|email|phone|status):(?:"[^"]*"|'[^']*'|\S*)/g,
+      /(?:^|\s)(?:id|name|email|phone|status):(?:"[^"]*"|'[^']*'|\S*)/g,
       ' '
     )
     .trim()
     .toLocaleLowerCase();
   $: visibleScopedUsers = projectFilteredUsers.filter((user) => {
     const searchValues = {
-      username: user.username,
-      name: user.display_name,
+      id: user.id,
+      name: user.name,
       email: user.email,
       phone: user.phone,
       status: `${user.status} ${statusLabel(user.status)}`
@@ -239,7 +239,7 @@
     return roleName;
   }
   function initials(user: User) {
-    return (user.display_name || user.username).slice(0, 1).toUpperCase();
+    return user.name.slice(0, 1).toUpperCase();
   }
   function selectPlatform() {
     selected = { kind: 'platform', id: 'platform', name: platformScopeLabel };
@@ -517,8 +517,8 @@
                 <div class="access-user-main">
                   <span class="avatar access-avatar">{initials(user)}</span
                   ><span
-                    ><strong>{user.display_name || user.username}</strong><small
-                      >@{user.username}</small
+                    ><strong>{user.name}</strong><small
+                      >@{user.id}</small
                     ></span
                   >
                 </div>
@@ -567,14 +567,14 @@
                     <button
                       class="icon-button edit-action"
                       type="button"
-                      aria-label={`编辑用户 ${user.display_name || user.username}`}
+                      aria-label={`编辑用户 ${user.name}`}
                       data-tooltip="编辑用户与授权"
                       on:click|stopPropagation={() => onEditUser(user)}
                       ><Pencil size={15} /></button
                     ><button
                       class="icon-button danger-action delete-action"
                       type="button"
-                      aria-label={`禁用用户 ${user.display_name || user.username}`}
+                      aria-label={`禁用用户 ${user.name}`}
                       data-tooltip="禁用用户"
                       disabled={user.status !== 'active' ||
                         user.id === currentUser?.id}
@@ -604,10 +604,10 @@
               )}
               <div class="access-user-details">
                 <div class="access-user-details-grid">
-                  <div><span>用户名</span><strong>{user.username}</strong></div>
+                  <div><span>用户 ID</span><strong>{user.id}</strong></div>
                   <div>
                     <span>姓名</span><strong
-                      >{user.display_name || '未填写'}</strong
+                      >{user.name || '未填写'}</strong
                     >
                   </div>
                   <div>

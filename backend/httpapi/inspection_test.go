@@ -46,9 +46,9 @@ func (*stubInspectionHTTPService) SetTaskStatus(context.Context, string, string,
 
 func TestInspectionRejectsExplicitSelectionWithoutUsePermission(t *testing.T) {
 	for _, test := range []struct{ name, body string }{
-		{"skill", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","timezone":"UTC","skill_id":"skill-1"}`},
-		{"expert", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","timezone":"UTC","expert_id":"expert-1"}`},
-		{"expert group", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","timezone":"UTC","expert_group_id":"group-1"}`},
+		{"skill", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","skill_id":"skill-1"}`},
+		{"expert", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","expert_id":"expert-1"}`},
+		{"expert group", `{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","expert_group_id":"group-1"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service := &stubInspectionHTTPService{}
@@ -66,7 +66,7 @@ func TestInspectionRejectsExplicitSelectionWithoutUsePermission(t *testing.T) {
 func TestInspectionTaskPassesScopeTargets(t *testing.T) {
 	service := &stubInspectionHTTPService{}
 	handler := inspectionHandler{service: service}
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/inspection-tasks", strings.NewReader(`{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","timezone":"UTC","target_scope_ids":["team-1","project-1"]}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/inspection-tasks", strings.NewReader(`{"scope_id":"scope-1","name":"health","description":"检查状态","cron":"0 * * * *","target_scope_ids":["team-1","project-1"]}`))
 	request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser))
 	response := httptest.NewRecorder()
 

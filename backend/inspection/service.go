@@ -275,9 +275,7 @@ func (s *Service) UpdateTask(ctx context.Context, input Task, actorID string) (T
 func (s *Service) DebugTask(ctx context.Context, input Task, actorID string, now time.Time) (string, error) {
 	input.ID, input.Status, input.CreatedBy = "", TaskActive, actorID
 	input.Retries = 0
-	if input.Cron == "" {
-		input.Cron = "0 * * * *"
-	}
+	input.Cron = "0 * * * *"
 	task, err := s.prepareTask(ctx, input)
 	if err != nil {
 		return "", err

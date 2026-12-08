@@ -64,7 +64,7 @@ func (s *PostgresWorkflowRunStore) CreateWorkflowRun(ctx context.Context, input 
 		return WorkflowRun{}, fmt.Errorf("%w: workflow input is not JSON", ErrWorkflowInvalid)
 	}
 	var id string
-	err = s.pool.QueryRow(ctx, `INSERT INTO ai_workflow_runs(workflow_resource_id,workflow_version,execution_id,scope_id,input,created_by) SELECT $1::uuid,$2,$3,$4::uuid,$5::jsonb,$6::uuid FROM resources WHERE id=$1::uuid AND scope_id=$4::uuid AND kind='Workflow' AND deleted_at IS NULL RETURNING id::text`, input.WorkflowID, input.WorkflowVersion, input.ExecutionID, input.ScopeID, encoded, nullableUUID(input.CreatedBy)).Scan(&id)
+	err = s.pool.QueryRow(ctx, `INSERT INTO ai_workflow_runs(workflow_resource_id,workflow_version,execution_id,scope_id,input,created_by) SELECT $1::text,$2,$3,$4::text,$5::jsonb,$6::text FROM resources WHERE id=$1::text AND scope_id=$4::text AND kind='Workflow' AND deleted_at IS NULL RETURNING id::text`, input.WorkflowID, input.WorkflowVersion, input.ExecutionID, input.ScopeID, encoded, nullableUUID(input.CreatedBy)).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -87,7 +87,7 @@ func (s *PostgresWorkflowRunStore) GetWorkflowRun(ctx context.Context, id string
 	var run WorkflowRun
 	var input, state []byte
 	var completed *time.Time
-	err := s.pool.QueryRow(ctx, workflowRunSelect+` WHERE id=$1::uuid`, strings.TrimSpace(id)).Scan(&run.ID, &run.WorkflowID, &run.WorkflowVersion, &run.ExecutionID, &run.ScopeID, &run.CreatedBy, &run.Status, &run.CurrentNodeID, &run.Attempt, &input, &state, &run.ErrorCode, &run.ErrorMessage, &run.CreatedAt, &run.UpdatedAt, &completed)
+	err := s.pool.QueryRow(ctx, workflowRunSelect+` WHERE id=$1::text`, strings.TrimSpace(id)).Scan(&run.ID, &run.WorkflowID, &run.WorkflowVersion, &run.ExecutionID, &run.ScopeID, &run.CreatedBy, &run.Status, &run.CurrentNodeID, &run.Attempt, &input, &state, &run.ErrorCode, &run.ErrorMessage, &run.CreatedAt, &run.UpdatedAt, &completed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkflowRun{}, ErrWorkflowRunNotFound
 	}
@@ -104,7 +104,7 @@ func (s *PostgresWorkflowRunStore) ListWorkflowRuns(ctx context.Context, workflo
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.pool.Query(ctx, workflowRunSelect+` WHERE workflow_resource_id=$1::uuid ORDER BY created_at DESC LIMIT $2`, strings.TrimSpace(workflowID), limit)
+	rows, err := s.pool.Query(ctx, workflowRunSelect+` WHERE workflow_resource_id=$1::text ORDER BY created_at DESC LIMIT $2`, strings.TrimSpace(workflowID), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs: %w", err)
 	}
@@ -131,7 +131,7 @@ func (s *PostgresWorkflowRunStore) UpdateWorkflowRun(ctx context.Context, id str
 	defer func() { _ = tx.Rollback(ctx) }()
 	var run WorkflowRun
 	var input, state []byte
-	if err := tx.QueryRow(ctx, workflowRunSelect+` WHERE id=$1::uuid FOR UPDATE`, strings.TrimSpace(id)).Scan(&run.ID, &run.WorkflowID, &run.WorkflowVersion, &run.ExecutionID, &run.ScopeID, &run.CreatedBy, &run.Status, &run.CurrentNodeID, &run.Attempt, &input, &state, &run.ErrorCode, &run.ErrorMessage, &run.CreatedAt, &run.UpdatedAt, &run.CompletedAt); err != nil {
+	if err := tx.QueryRow(ctx, workflowRunSelect+` WHERE id=$1::text FOR UPDATE`, strings.TrimSpace(id)).Scan(&run.ID, &run.WorkflowID, &run.WorkflowVersion, &run.ExecutionID, &run.ScopeID, &run.CreatedBy, &run.Status, &run.CurrentNodeID, &run.Attempt, &input, &state, &run.ErrorCode, &run.ErrorMessage, &run.CreatedAt, &run.UpdatedAt, &run.CompletedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return WorkflowRun{}, ErrWorkflowRunNotFound
 		}
@@ -154,7 +154,7 @@ func (s *PostgresWorkflowRunStore) UpdateWorkflowRun(ctx context.Context, id str
 		}
 	}
 	completed := updated.Status == WorkflowRunSucceeded || updated.Status == WorkflowRunFailed || updated.Status == WorkflowRunCancelled
-	_, err = tx.Exec(ctx, `UPDATE ai_workflow_runs SET status=$2,current_node_id=$3,attempt=$4,state=$5::jsonb,error_code=$6,error_message=$7,completed_at=CASE WHEN $8 THEN COALESCE(completed_at,now()) ELSE NULL END WHERE id=$1::uuid`, id, updated.Status, updated.CurrentNodeID, updated.Attempt, stateOrEmpty(state), patch.ErrorCode, patch.ErrorMessage, completed)
+	_, err = tx.Exec(ctx, `UPDATE ai_workflow_runs SET status=$2,current_node_id=$3,attempt=$4,state=$5::jsonb,error_code=$6,error_message=$7,completed_at=CASE WHEN $8 THEN COALESCE(completed_at,now()) ELSE NULL END WHERE id=$1::text`, id, updated.Status, updated.CurrentNodeID, updated.Attempt, stateOrEmpty(state), patch.ErrorCode, patch.ErrorMessage, completed)
 	if err != nil {
 		return WorkflowRun{}, fmt.Errorf("update workflow run: %w", err)
 	}

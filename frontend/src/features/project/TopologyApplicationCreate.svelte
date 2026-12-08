@@ -73,7 +73,7 @@
   let initializedApplicationId = '';
 
   let name = '';
-  let code = '';
+  let id = '';
   let icon = 'lucide:AppWindow';
   let critical = false;
   let technicalOwnerIds: string[] = [];
@@ -88,8 +88,8 @@
     label: resource.name
   }));
   $: candidateOptions = candidates.map((candidate) => {
-    const proposedCode = candidate.key === selectedCandidateKey ? code : slugify(candidate.name);
-    const conflict = hasCodeConflict(proposedCode, applications, initialApplication);
+    const proposedID = candidate.key === selectedCandidateKey ? id : slugify(candidate.name);
+    const conflict = hasCodeConflict(proposedID, applications, initialApplication);
     return {
       value: candidate.key,
       label: `${candidate.name}${conflict ? ' · 标识冲突' : ''}`,
@@ -102,15 +102,15 @@
     .filter((user) => user.status === 'active')
     .map((user) => ({
       value: user.id,
-      label: user.display_name || user.username,
-      description: user.display_name ? user.username : user.email || user.phone
+      label: user.name,
+      description: user.id
     }));
   $: selectedCandidate = candidates.find(
     (candidate) => candidate.key === selectedCandidateKey
   );
   $: isKubernetes = runtimeKind === 'cloud_native';
   $: runtimeLabelText = runtimeLabel(runtimeKind);
-  $: codeConflict = hasCodeConflict(code, applications, initialApplication);
+  $: codeConflict = hasCodeConflict(id, applications, initialApplication);
 
   $: if (
     initialApplication &&
@@ -134,7 +134,7 @@
       void loadNamespaces(firstInstance.target_resource_id);
     }
     name = initialApplication.name;
-    code = initialApplication.code;
+    id = initialApplication.id;
     icon = initialApplication.icon || 'lucide:AppWindow';
     critical = initialApplication.critical;
     technicalOwnerIds = [...initialApplication.technical_owner_ids];
@@ -204,7 +204,7 @@
     selectedCandidateKey = candidate.key;
     if (initialApplication) {
       name = preserveConfiguredValue(name, candidate.name);
-      code = preserveConfiguredValue(code, slugify(candidate.name));
+      id = preserveConfiguredValue(id, slugify(candidate.name));
       logPath = preserveConfiguredValue(
         logPath,
         String(candidate.instances[0]?.log_binding?.path ?? '')
@@ -212,7 +212,7 @@
       return;
     }
     name = candidate.name;
-    code = slugify(candidate.name);
+    id = slugify(candidate.name);
     icon = 'lucide:AppWindow';
     critical = false;
     technicalOwnerIds = [];
@@ -229,7 +229,7 @@
   ) {
     const normalized = value.trim().toLowerCase();
     return Boolean(normalized) && applications.some(
-      (application) => application.id !== initialApplication?.id && application.code.toLowerCase() === normalized
+      (application) => application.id !== initialApplication?.id && application.id.toLowerCase() === normalized
     );
   }
 
@@ -238,7 +238,7 @@
     selectedCandidateKey = '';
     if (initialApplication) return;
     name = '';
-    code = '';
+    id = '';
     icon = 'lucide:AppWindow';
     critical = false;
     technicalOwnerIds = [];
@@ -307,19 +307,19 @@
       error = '请选择一个应用候选。';
       return;
     }
-    if (!name.trim() || !code.trim()) {
-      error = '请填写应用名称和应用标识。';
+    if (!name.trim() || !id.trim()) {
+      error = '请填写应用名称和应用 ID。';
       return;
     }
     if (codeConflict) {
-      error = '应用标识存在冲突，请在左侧候选列表中查看标记。';
+      error = '应用 ID 存在冲突，请在左侧候选列表中查看标记。';
       return;
     }
     saving = true;
     try {
       await onSave({
         name: name.trim(),
-        code: code.trim(),
+        id: id.trim(),
         description: description.trim(),
         icon,
         labels: parseLabels(labels),
@@ -570,11 +570,11 @@
         <div class="topology-application-form">
           <div class="topology-application-identity">
             <div class="topology-application-identity-half">
-              <FormField label="应用标识" required
+              <FormField label="应用 ID" required
                 ><TextInput
-                  bind:value={code}
+                  bind:value={id}
                   placeholder="payments-api"
-                  invalid={(attempted && !code.trim()) || codeConflict}
+                  invalid={(attempted && !id.trim()) || codeConflict}
                   invalidMode="bubble"
                   invalidMessage={codeConflict ? '应用标识已存在' : '请填写应用标识'}
                 /></FormField

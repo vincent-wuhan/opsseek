@@ -36,7 +36,7 @@
 
   $: if (currentUser?.id !== profileUserID) {
     profileUserID = currentUser?.id ?? '';
-    profileDisplayName = currentUser?.display_name ?? '';
+    profileDisplayName = currentUser?.name ?? '';
     profileEmail = currentUser?.email ?? '';
     profilePhone = currentUser?.phone ?? '';
     profileCurrentPassword = '';
@@ -63,7 +63,7 @@
     onError('');
     try {
       currentUser = await api.updateProfile({
-        display_name: profileDisplayName,
+        name: profileDisplayName,
         email: profileEmail,
         phone: profilePhone
       });
@@ -173,13 +173,13 @@
           />
         {:else}
           <span class="profile-avatar"
-            >{(currentUser?.display_name || currentUser?.username || 'U')
+            >{(currentUser?.name || currentUser?.id || 'U')
               .slice(0, 1)
               .toUpperCase()}</span
           >
         {/if}
         <div class="profile-avatar-copy">
-          <strong>{currentUser?.username}</strong>
+          <strong>{currentUser?.id}</strong>
           <label
             class="secondary-button upload-button"
             for="profile-avatar-upload"
@@ -202,7 +202,7 @@
       <div class="profile-fields">
         <FormField label="用户名"
           ><TextInput
-            value={currentUser?.username ?? ''}
+            value={currentUser?.id ?? ''}
             disabled
             ariaLabel="用户名"
           /></FormField

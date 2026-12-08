@@ -29,7 +29,7 @@ type executeEngineRequest struct {
 	Context         engine.ContextRequest `json:"context,omitempty"`
 	SkillID         string                `json:"skill_id,omitempty"`
 	SkillVersionID  string                `json:"skill_version_id,omitempty"`
-	ExpertID       string                `json:"expert_id,omitempty"`
+	ExpertID        string                `json:"expert_id,omitempty"`
 	WorkflowID      string                `json:"workflow_id,omitempty"`
 	Requirements    engine.Requirements   `json:"requirements,omitempty"`
 	MaxIterations   int                   `json:"max_iterations,omitempty"`

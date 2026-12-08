@@ -103,9 +103,9 @@ func (f *fakePlanResolver) ResolvePlan(_ context.Context, _ string, skillID, ski
 	return ExecutionPlan{SourceSkillID: "skill-1", SourceVersionID: "version-1", Instruction: "plan instruction"}, nil
 }
 
-func (f *fakePlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, identifier string) (ExecutionPlan, error) {
+func (f *fakePlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, id string) (ExecutionPlan, error) {
 	f.calls++
-	return ExecutionPlan{SourceSkillID: "builtin-" + identifier, SourceVersionID: "builtin-version-" + identifier, Name: identifier, Instruction: "builtin " + identifier + " instruction"}, nil
+	return ExecutionPlan{SourceSkillID: "builtin-" + id, SourceVersionID: "builtin-version-" + id, Name: id, Instruction: "builtin " + id + " instruction"}, nil
 }
 
 func TestRuntimeResolvesPlanBeforeAgentRunner(t *testing.T) {
@@ -272,8 +272,8 @@ func (r routingPlanResolver) ResolvePlan(_ context.Context, _ string, skillID, s
 	return plan, nil
 }
 
-func (r routingPlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, identifier string) (ExecutionPlan, error) {
-	plan, ok := r.builtinPlans[identifier]
+func (r routingPlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, id string) (ExecutionPlan, error) {
+	plan, ok := r.builtinPlans[id]
 	if !ok {
 		return ExecutionPlan{}, errors.New("built-in plan not found")
 	}
@@ -302,7 +302,7 @@ func TestRuntimeRoutesDiagnosisSkillsWithoutLettingExpertReplaceContextSkills(t 
 	_, err := runtime.Execute(context.Background(), Request{
 		ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", Instruction: "platform contract",
 		SkillID: "user", SkillVersionID: "v1", ExpertID: "expert-1",
-		AutomaticSkills: []AutomaticSkill{{Identifier: "application-diagnosis-builtin", Reason: "application context"}, {Identifier: "repository-diagnosis-builtin", Reason: "repository target"}},
+		AutomaticSkills: []AutomaticSkill{{ID: "application-diagnosis-builtin", Reason: "application context"}, {ID: "repository-diagnosis-builtin", Reason: "repository target"}},
 		EventSink:       func(event Event) error { events = append(events, event); return nil },
 	})
 	if err != nil {
@@ -340,7 +340,7 @@ func TestRuntimeRejectsAutomaticDiagnosisSkillWithoutBuiltinResolver(t *testing.
 		t.Fatal("runner must not execute when an automatic skill cannot resolve")
 		return Result{}, nil
 	}}).WithPlanResolver(struct{ PlanResolver }{})
-	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", AutomaticSkills: []AutomaticSkill{{Identifier: "application-diagnosis-builtin"}}})
+	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", AutomaticSkills: []AutomaticSkill{{ID: "application-diagnosis-builtin"}}})
 	if err == nil || result.ErrorCode != "skill_activation" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

@@ -112,7 +112,7 @@ func (s *PostgresStore) RecordToolCall(ctx context.Context, record ToolCallRecor
 	}
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO engine_execution_tool_calls (execution_id, sequence, provider_id, model_name, resource_id, tool_name, arguments, output, status, error_code, error_message, started_at, completed_at, duration_ms)
-		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, '')::uuid, $6, $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''), COALESCE(NULLIF($12, '')::timestamptz, now()), NULLIF($13, '')::timestamptz, $14)
+		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, '')::text, $6, $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''), COALESCE(NULLIF($12, '')::timestamptz, now()), NULLIF($13, '')::timestamptz, $14)
 		ON CONFLICT (execution_id, sequence) DO UPDATE SET provider_id = EXCLUDED.provider_id, model_name = EXCLUDED.model_name, resource_id = EXCLUDED.resource_id, arguments = EXCLUDED.arguments, output = EXCLUDED.output, status = EXCLUDED.status, error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message, started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, duration_ms = EXCLUDED.duration_ms`,
 		record.ExecutionID, record.Sequence, record.ProviderID, record.ModelName, record.ResourceID, record.ToolName, args, output, record.Status, record.ErrorCode, record.Error, nullableTime(record.StartedAt), nullableTime(record.CompletedAt), record.DurationMS)
 	return err

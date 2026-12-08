@@ -50,13 +50,13 @@ func TestGroupRoleBindingAndEscalationBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam() error = %v", err)
 	}
-	project, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Managed Project", Code: "managed-project", ImportanceLevel: "ITP4"})
+	project, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Managed Project", ID: "managed-project", ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject() error = %v", err)
 	}
 
 	identityService := identity.NewService(identity.NewStore(pool), 15*time.Minute, 7*24*time.Hour)
-	admin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{Username: "t05-platform", Email: "t05-platform@example.com", Password: "T05 integration password"})
+	admin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{ID: "t05-platform", Email: "t05-platform@example.com", Password: "T05 integration password"})
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
@@ -113,7 +113,7 @@ func TestGroupRoleBindingAndEscalationBoundary(t *testing.T) {
 	if !filter.Allows(platform.Scope.ID) || !filter.Allows(team.Scope.ID) || !filter.Allows(project.Scope.ID) {
 		t.Fatalf("group member filter = %#v", filter.ScopeIDs)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE users SET status = 'disabled' WHERE id = $1::uuid", managedUser); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE users SET status = 'disabled' WHERE id = $1::text", managedUser); err != nil {
 		t.Fatalf("disable grouped user: %v", err)
 	}
 	filter, err = authorizationService.ScopeFilter(ctx, authorization.Subject{UserID: managedUser}, authorization.OrganizationRead)
@@ -123,7 +123,7 @@ func TestGroupRoleBindingAndEscalationBoundary(t *testing.T) {
 	if len(filter.ScopeIDs) != 0 {
 		t.Fatalf("disabled grouped user filter = %#v, want empty", filter.ScopeIDs)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE users SET status = 'active' WHERE id = $1::uuid", managedUser); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE users SET status = 'active' WHERE id = $1::text", managedUser); err != nil {
 		t.Fatalf("restore grouped user: %v", err)
 	}
 
@@ -153,7 +153,7 @@ func TestResourceRoleRequiresProjectAccessAndInvalidatesCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam() error = %v", err)
 	}
-	project, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Resource Project", Code: "resource-project", ImportanceLevel: "ITP4"})
+	project, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Resource Project", ID: "resource-project", ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject() error = %v", err)
 	}
@@ -190,7 +190,7 @@ func TestResourceRoleRequiresProjectAccessAndInvalidatesCache(t *testing.T) {
 	}
 
 	identityService := identity.NewService(identity.NewStore(pool), 15*time.Minute, 7*24*time.Hour)
-	admin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{Username: "resource-admin", Email: "resource-admin@example.com", Password: "T08 integration password"})
+	admin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{ID: "resource-admin", Email: "resource-admin@example.com", Password: "T08 integration password"})
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
@@ -302,13 +302,13 @@ func TestRoleGrantHierarchy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam() error = %v", err)
 	}
-	project, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Hierarchy Project", Code: "hierarchy-project", ImportanceLevel: "ITP4"})
+	project, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Hierarchy Project", ID: "hierarchy-project", ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject() error = %v", err)
 	}
 
 	identityService := identity.NewService(identity.NewStore(pool), 15*time.Minute, 7*24*time.Hour)
-	platformAdmin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{Username: "hierarchy-platform", Email: "hierarchy-platform@example.com", Password: "Hierarchy integration password"})
+	platformAdmin, err := identityService.BootstrapAdmin(ctx, identity.BootstrapInput{ID: "hierarchy-platform", Email: "hierarchy-platform@example.com", Password: "Hierarchy integration password"})
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
@@ -370,11 +370,11 @@ func TestReadableHierarchyIncludesAllRoleLevels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTeam(B) error = %v", err)
 	}
-	projectA, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamA.ID, Name: "Readable Project A", Code: "readable-project-a", ImportanceLevel: "ITP4"})
+	projectA, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamA.ID, Name: "Readable Project A", ID: "readable-project-a", ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject(A) error = %v", err)
 	}
-	projectB, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamB.ID, Name: "Readable Project B", Code: "readable-project-b", ImportanceLevel: "ITP4"})
+	projectB, err := org.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamB.ID, Name: "Readable Project B", ID: "readable-project-b", ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject(B) error = %v", err)
 	}

@@ -88,7 +88,7 @@ export type ApplicationInstanceDraft = {
 
 export type ApplicationDraft = {
   name: string;
-  code: string;
+  id: string;
   description: string;
   icon: string;
   labels: Record<string, string>;

@@ -81,7 +81,7 @@ func (s *store) resolveScopes(ctx context.Context, subject Subject, permission P
 			   AND EXISTS (
 					SELECT 1 FROM users
 					 WHERE users.id = binding.subject_id
-					   AND users.id = $1::uuid
+					   AND users.id = $1::text
 					   AND users.status = 'active'
 					   AND users.deleted_at IS NULL
 				)
@@ -92,7 +92,7 @@ func (s *store) resolveScopes(ctx context.Context, subject Subject, permission P
 					  JOIN groups group_record ON group_record.id = member.group_id
 					  JOIN users ON users.id = member.user_id
 					 WHERE member.group_id = binding.subject_id
-					   AND member.user_id = $1::uuid
+					   AND member.user_id = $1::text
 					   AND group_record.status = 'active'
 					   AND group_record.deleted_at IS NULL
 					   AND users.status = 'active'
@@ -160,14 +160,14 @@ func (s *store) ResolveResourceAccess(ctx context.Context, subject Subject, perm
 			   AND (chain.status <> 'active' OR chain.deleted_at IS NOT NULL)
 		   )
 		   AND (
-			(binding.subject_type = 'user' AND binding.subject_id = $1::uuid
-			 AND EXISTS (SELECT 1 FROM users WHERE id = $1::uuid AND status = 'active' AND deleted_at IS NULL))
+			(binding.subject_type = 'user' AND binding.subject_id = $1::text
+			 AND EXISTS (SELECT 1 FROM users WHERE id = $1::text AND status = 'active' AND deleted_at IS NULL))
 			 OR
 			(binding.subject_type = 'group' AND EXISTS (
 				SELECT 1 FROM group_members member
 				JOIN groups group_record ON group_record.id = member.group_id
 				JOIN users user_record ON user_record.id = member.user_id
-				WHERE member.group_id = binding.subject_id AND member.user_id = $1::uuid
+				WHERE member.group_id = binding.subject_id AND member.user_id = $1::text
 				  AND group_record.status = 'active' AND group_record.deleted_at IS NULL
 				  AND user_record.status = 'active' AND user_record.deleted_at IS NULL
 			))
@@ -191,7 +191,7 @@ func (s *store) ResolveResourceAccess(ctx context.Context, subject Subject, perm
 	if permission == ResourceRead || permission == ResourceUse {
 		ancestorRows, ancestorErr := s.pool.Query(ctx, `
 			WITH RECURSIVE ancestors(id) AS (
-				SELECT unnest($1::uuid[])
+				SELECT unnest($1::text[])
 				UNION
 				SELECT scope.parent_scope_id
 				  FROM scopes scope
@@ -241,7 +241,7 @@ func (s *store) EnsureBootstrapAdmin(ctx context.Context, userID string) error {
 		SELECT scope.id::text
 		  FROM platforms platform
 		  JOIN scopes scope ON scope.id = platform.scope_id
-		 WHERE platform.code = 'default' AND platform.deleted_at IS NULL
+			 WHERE platform.id = 'default' AND platform.deleted_at IS NULL
 		   AND scope.deleted_at IS NULL`).Scan(&platformScopeID); err != nil {
 		return mapStoreError(err)
 	}
@@ -258,7 +258,7 @@ func (s *store) EnsureBootstrapAdmin(ctx context.Context, userID string) error {
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO role_bindings (subject_type, subject_id, role_id, scope_id)
-		VALUES ('user', $1::uuid, $2::uuid, $3::uuid)
+		VALUES ('user', $1::text, $2::text, $3::text)
 		ON CONFLICT (subject_type, subject_id, role_id, scope_id) DO NOTHING`, userID, roleID, platformScopeID); err != nil {
 		return mapStoreError(err)
 	}

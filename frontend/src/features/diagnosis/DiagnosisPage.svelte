@@ -563,9 +563,9 @@
     const skill = kind === 'skill' ? (item as SkillCatalogItem) : null;
     const expert = kind === 'expert' ? (item as ExpertCatalogItem) : null;
     const expertGroup = kind === 'expert-group' ? (item as ExpertGroupCatalogItem) : null;
-    const tokenValue = skill?.name ?? expert?.identifier ?? '';
-    const tokenName = skill?.display ?? skill?.name ?? expert?.name ?? '';
-    const groupTokenValue = expertGroup?.identifier ?? '';
+    const tokenValue = skill?.id ?? expert?.id ?? '';
+    const tokenName = skill?.name ?? expert?.name ?? '';
+    const groupTokenValue = expertGroup?.id ?? '';
     const groupTokenName = expertGroup?.name ?? '';
     const token = `${kind === 'skill' ? '/' : kind === 'expert-group' ? '#' : '@'}${kind === 'expert-group' ? groupTokenValue : tokenValue}(${kind === 'expert-group' ? groupTokenName : tokenName})`;
     const cursor = textarea.selectionStart;
@@ -584,14 +584,14 @@
     const previousToken =
       kind === 'skill'
         ? previous
-          ? `/${(previous as SkillCatalogItem).name}(${(previous as SkillCatalogItem).display ?? (previous as SkillCatalogItem).name})`
+          ? `/${(previous as SkillCatalogItem).id}(${(previous as SkillCatalogItem).name})`
           : ''
         : kind === 'expert-group'
           ? previous
-            ? `#${(previous as ExpertGroupCatalogItem).identifier}(${(previous as ExpertGroupCatalogItem).name})`
+            ? `#${(previous as ExpertGroupCatalogItem).id}(${(previous as ExpertGroupCatalogItem).name})`
             : ''
         : previous
-          ? `@${(previous as ExpertCatalogItem).identifier}(${(previous as ExpertCatalogItem).name})`
+          ? `@${(previous as ExpertCatalogItem).id}(${(previous as ExpertCatalogItem).name})`
           : '';
     const otherToken =
       kind === 'expert'
@@ -599,14 +599,14 @@
             const group = expertGroups.find(
               (candidate) => candidate.id === diagnosisComposerExpertGroupID
             );
-            return group ? `#${group.identifier}(${group.name})` : '';
+            return group ? `#${group.id}(${group.name})` : '';
           })()
         : kind === 'expert-group'
           ? (() => {
               const profile = experts.find(
                 (candidate) => candidate.id === diagnosisComposerExpertID
               );
-              return profile ? `@${profile.identifier}(${profile.name})` : '';
+              return profile ? `@${profile.id}(${profile.name})` : '';
             })()
           : '';
     const currentSelected = selectedID === item.id;
@@ -986,7 +986,7 @@
     .find((item) => item.provider_id === selectedProviderId)
     ?.models.find((item) => item.name === llmModelName);
   function composerReferenceMatches(
-    identifier: string,
+    id: string,
     name: string,
     tags: string[],
     query: string
@@ -997,20 +997,20 @@
       .replace(/^[/@#]/, '')
       .split('(')
       .filter(Boolean);
-    const searchable = [identifier, name, ...tags].join(' ').toLowerCase();
+    const searchable = [id, name, ...tags].join(' ').toLowerCase();
     return !parts.length || parts.some((part) => searchable.includes(part));
   }
   $: filteredComposerSkills = skills.filter((item) =>
     composerReferenceMatches(
       item.name,
-      item.display ?? item.name,
+      item.name,
       item.tags,
       diagnosisComposerMenuSearch
     )
   );
   $: filteredComposerExperts = experts.filter((item) =>
     composerReferenceMatches(
-      item.identifier,
+      item.id,
       item.name,
       item.tags,
       diagnosisComposerMenuSearch
@@ -1018,7 +1018,7 @@
   );
   $: filteredComposerExpertGroups = expertGroups.filter((item) =>
     composerReferenceMatches(
-      item.identifier,
+      item.id,
       item.name,
       item.tags,
       diagnosisComposerMenuSearch
@@ -1492,7 +1492,7 @@
                     role="option"
                     aria-selected={diagnosisComposerSkillID === item.id}
                     on:click={() => chooseComposerItem('skill', item)}
-                    ><strong>/{item.name}({item.display ?? item.name})</strong><span
+                    ><strong>/{item.id}({item.name})</strong><span
                       >{diagnosisComposerSkillID === item.id
                         ? '已选择'
                         : item.tags.join(' · ')}</span
@@ -1504,7 +1504,7 @@
                     role="option"
                     aria-selected={diagnosisComposerExpertID === item.id}
                     on:click={() => chooseComposerItem('expert', item)}
-                    ><strong>@{item.identifier}({item.name})</strong><span
+                    ><strong>@{item.id}({item.name})</strong><span
                       >{diagnosisComposerExpertID === item.id
                         ? '已选择'
                         : item.description || '专家'}</span
@@ -1516,7 +1516,7 @@
                     role="option"
                     aria-selected={diagnosisComposerExpertGroupID === item.id}
                     on:click={() => chooseComposerItem('expert-group', item)}
-                    ><strong>#{item.identifier}({item.name})</strong><span
+                    ><strong>#{item.id}({item.name})</strong><span
                       >{diagnosisComposerExpertGroupID === item.id
                         ? '已选择'
                         : item.description || '专家组'}</span

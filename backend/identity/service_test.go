@@ -24,8 +24,8 @@ type stubStore struct {
 
 func (s *stubStore) BootstrapRequired(context.Context) (bool, error) { return true, nil }
 
-func (s *stubStore) BootstrapAdmin(_ context.Context, username, email, phone, displayName, passwordHash string) (User, error) {
-	s.bootstrapInput = BootstrapInput{Username: username, Email: email, Phone: phone, DisplayName: displayName, Password: passwordHash}
+func (s *stubStore) BootstrapAdmin(_ context.Context, id, email, phone, displayName, passwordHash string) (User, error) {
+	s.bootstrapInput = BootstrapInput{ID: id, Email: email, Phone: phone, Name: displayName, Password: passwordHash}
 	return s.user, nil
 }
 
@@ -71,11 +71,11 @@ func (s *stubStore) ChangeOneTimePassword(_ context.Context, _ string, newHash s
 	return nil
 }
 
-func (s *stubStore) CreateUser(_ context.Context, username, email, phone, displayName, _ string) (User, error) {
-	s.user.Username = username
+func (s *stubStore) CreateUser(_ context.Context, id, email, phone, displayName, _ string) (User, error) {
+	s.user.ID = id
 	s.user.Email = email
 	s.user.Phone = phone
-	s.user.DisplayName = displayName
+	s.user.Name = displayName
 	return s.user, nil
 }
 
@@ -92,15 +92,15 @@ func TestBootstrapAdminNormalizesInputAndHashesPassword(t *testing.T) {
 	service := NewService(store, 15*time.Minute, 24*time.Hour)
 
 	_, err := service.BootstrapAdmin(context.Background(), BootstrapInput{
-		Username:    " Platform.Admin ",
-		Email:       "  ADMIN@Example.COM ",
-		DisplayName: "  Platform Admin  ",
-		Password:    "strong password value",
+		ID:       " Platform.Admin ",
+		Email:    "  ADMIN@Example.COM ",
+		Name:     "  Platform Admin  ",
+		Password: "strong password value",
 	})
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
-	if store.bootstrapInput.Username != "platform.admin" || store.bootstrapInput.Email != "admin@example.com" || store.bootstrapInput.DisplayName != "Platform Admin" {
+	if store.bootstrapInput.ID != "platform.admin" || store.bootstrapInput.Email != "admin@example.com" || store.bootstrapInput.Name != "Platform Admin" {
 		t.Fatalf("BootstrapAdmin() input = %#v", store.bootstrapInput)
 	}
 	if store.bootstrapInput.Password == "strong password value" || !verifyPassword(store.bootstrapInput.Password, "strong password value") {
@@ -110,7 +110,7 @@ func TestBootstrapAdminNormalizesInputAndHashesPassword(t *testing.T) {
 
 func TestBootstrapAdminRejectsWeakPassword(t *testing.T) {
 	service := NewService(&stubStore{}, 15*time.Minute, 24*time.Hour)
-	_, err := service.BootstrapAdmin(context.Background(), BootstrapInput{Username: "admin", Password: "short"})
+	_, err := service.BootstrapAdmin(context.Background(), BootstrapInput{ID: "admin", Password: "short"})
 	var validationError *ValidationError
 	if !errors.As(err, &validationError) {
 		t.Fatalf("BootstrapAdmin() error = %v, want ValidationError", err)
@@ -137,16 +137,16 @@ func TestLoginIssuesOpaqueTokens(t *testing.T) {
 	}
 }
 
-func TestLoginAcceptsUsername(t *testing.T) {
+func TestLoginAcceptsUserID(t *testing.T) {
 	hash, err := hashPassword("strong password value")
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &stubStore{user: User{ID: "user-1", Username: "admin", Email: "admin@example.com", Status: StatusActive}, passwordHash: hash}
+	store := &stubStore{user: User{ID: "admin", Email: "admin@example.com", Status: StatusActive}, passwordHash: hash}
 	service := NewService(store, 15*time.Minute, 24*time.Hour)
 
 	if _, _, err := service.Login(context.Background(), "admin", "strong password value", SessionMetadata{}); err != nil {
-		t.Fatalf("Login(username) error = %v", err)
+		t.Fatalf("Login(id) error = %v", err)
 	}
 }
 
@@ -165,7 +165,7 @@ func TestLoginRejectsInactiveUser(t *testing.T) {
 func TestCreateUserWithOneTimePasswordGeneratesPassword(t *testing.T) {
 	store := &stubStore{user: User{ID: "user-1", Status: StatusActive}}
 	service := NewService(store, 15*time.Minute, 24*time.Hour)
-	result, err := service.CreateUserWithOneTimePassword(context.Background(), CreateUserInput{Username: "operator", DisplayName: "Operator"})
+	result, err := service.CreateUserWithOneTimePassword(context.Background(), CreateUserInput{ID: "operator", Name: "Operator"})
 	if err != nil {
 		t.Fatalf("CreateUserWithOneTimePassword() error = %v", err)
 	}

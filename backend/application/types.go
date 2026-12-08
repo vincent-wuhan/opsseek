@@ -10,7 +10,6 @@ type Application struct {
 	// are always addressed through their project.
 	ProjectScopeID string `json:"-"`
 	Name           string `json:"name"`
-	Code           string `json:"code"`
 	Description    string `json:"description"`
 	Icon           string `json:"icon"`
 	// RuntimeKind is the application's declared runtime family. Each instance
@@ -171,8 +170,8 @@ type DiagnosticScopeTeam struct {
 
 type DiagnosticScopeProject struct {
 	TeamName         string                       `json:"team_name,omitempty"`
+	ID               string                       `json:"id"`
 	Name             string                       `json:"name"`
-	Code             string                       `json:"code"`
 	Status           string                       `json:"status"`
 	ApplicationCount int                          `json:"application_count"`
 	Applications     []DiagnosticScopeApplication `json:"applications,omitempty"`
@@ -181,17 +180,16 @@ type DiagnosticScopeProject struct {
 type DiagnosticScopeContext struct {
 	ScopeType   string `json:"scope_type"`
 	TeamName    string `json:"team_name,omitempty"`
-	ProjectID   string `json:"-"`
+	ProjectID   string `json:"project_id,omitempty"`
 	ProjectName string `json:"project_name,omitempty"`
-	ProjectCode string `json:"project_code,omitempty"`
 }
 
 type DiagnosticScopeApplication struct {
 	TeamName      string `json:"team_name,omitempty"`
+	ProjectID     string `json:"project_id,omitempty"`
 	ProjectName   string `json:"project_name,omitempty"`
-	ProjectCode   string `json:"project_code,omitempty"`
+	ID            string `json:"id"`
 	Name          string `json:"name"`
-	Code          string `json:"code"`
 	RuntimeKind   string `json:"runtime_kind"`
 	Status        string `json:"status"`
 	Critical      bool   `json:"critical"`
@@ -202,7 +200,6 @@ type DiagnosticApplication struct {
 	ID                   string                 `json:"id"`
 	ProjectID            string                 `json:"project_id"`
 	Name                 string                 `json:"name"`
-	Code                 string                 `json:"code"`
 	Icon                 string                 `json:"icon,omitempty"`
 	Description          string                 `json:"description,omitempty"`
 	RuntimeKind          string                 `json:"runtime_kind"`
@@ -250,7 +247,6 @@ type DiagnosticDependency struct {
 type DiagnosticProject struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
-	Code        string            `json:"code"`
 	Description string            `json:"description,omitempty"`
 	Labels      map[string]string `json:"labels,omitempty"`
 }
@@ -343,9 +339,7 @@ type DiagnosticApplicationReference struct {
 	Type         string `json:"type"`
 	ProjectID    string `json:"project_id"`
 	ProjectName  string `json:"project_name"`
-	ProjectCode  string `json:"project_code"`
 	Name         string `json:"name"`
-	Code         string `json:"code"`
 	Description  string `json:"description,omitempty"`
 	RuntimeKind  string `json:"runtime_kind"`
 	Status       string `json:"status"`
@@ -370,8 +364,8 @@ type Alert struct {
 
 type CreateInput struct {
 	ProjectID          string                  `json:"project_id,omitempty"`
+	ID                 string                  `json:"id"`
 	Name               string                  `json:"name"`
-	Code               string                  `json:"code"`
 	Description        string                  `json:"description"`
 	Icon               string                  `json:"icon"`
 	RuntimeKind        string                  `json:"runtime_kind"`
@@ -385,16 +379,16 @@ type CreateInput struct {
 	Relations          []CreateRelationInput   `json:"relations,omitempty"`
 }
 type UpdateInput struct {
-	Name, Code, Description, Icon, Status *string
-	RuntimeKind                           *string
-	ExternalUID                           *string
-	Labels                                *map[string]string
-	Critical                              *bool
-	TechnicalOwnerIDs                     *[]string
-	OperationsOwnerIDs                    *[]string
-	Instances                             *[]CreateInstanceInput
-	Dependencies                          *[]CreateDependencyInput
-	Relations                             *[]CreateRelationInput
+	Name, Description, Icon, Status *string
+	RuntimeKind                     *string
+	ExternalUID                     *string
+	Labels                          *map[string]string
+	Critical                        *bool
+	TechnicalOwnerIDs               *[]string
+	OperationsOwnerIDs              *[]string
+	Instances                       *[]CreateInstanceInput
+	Dependencies                    *[]CreateDependencyInput
+	Relations                       *[]CreateRelationInput
 }
 type CreateInstanceInput struct {
 	ApplicationID    string         `json:"application_id,omitempty"`
@@ -419,7 +413,6 @@ type Relation struct {
 	ApplicationID         string `json:"application_id"`
 	TargetApplicationID   string `json:"target_application_id"`
 	TargetApplicationName string `json:"target_application_name,omitempty"`
-	TargetApplicationCode string `json:"target_application_code,omitempty"`
 	RelationKind          string `json:"relation_kind"`
 	Status                string `json:"status"`
 }

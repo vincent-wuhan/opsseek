@@ -84,10 +84,10 @@ func Delete(ctx context.Context, pool *pgxpool.Pool, kind, id, versionID string)
 	if err = Lock(ctx, tx); err != nil {
 		return err
 	}
-	query := `UPDATE ` + root + ` SET deleted_at=now(),updated_at=now() WHERE id=$1::uuid AND deleted_at IS NULL AND source<>'built-in'`
+	query := `UPDATE ` + root + ` SET deleted_at=now(),updated_at=now() WHERE id=$1::text AND deleted_at IS NULL AND source<>'built-in'`
 	args := []any{id}
 	if versionID != "" {
-		query = `UPDATE ` + versions + ` SET deleted_at=now() WHERE id=$2::uuid AND ` + owner + `=$1::uuid AND deleted_at IS NULL`
+		query = `UPDATE ` + versions + ` SET deleted_at=now() WHERE id=$2::text AND ` + owner + `=$1::text AND deleted_at IS NULL`
 		args = append(args, versionID)
 	}
 	tag, err := tx.Exec(ctx, query, args...)

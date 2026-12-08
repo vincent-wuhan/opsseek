@@ -119,12 +119,12 @@ func (s *Service) CreateProject(ctx context.Context, input CreateProjectInput) (
 		return Project{}, err
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	input.Code = strings.TrimSpace(input.Code)
+	input.ID = strings.TrimSpace(input.ID)
 	input.Description = strings.TrimSpace(input.Description)
 	if err := validateName(input.Name); err != nil {
 		return Project{}, err
 	}
-	if err := validateCode(input.Code); err != nil {
+	if err := validateObjectID(input.ID); err != nil {
 		return Project{}, err
 	}
 	if len([]rune(input.Description)) > 1000 {

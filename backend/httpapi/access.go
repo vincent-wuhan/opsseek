@@ -59,17 +59,17 @@ type accessHandler struct {
 }
 
 type updateUserRequest struct {
-	Status      *string `json:"status"`
-	DisplayName *string `json:"display_name"`
-	Email       *string `json:"email"`
-	Phone       *string `json:"phone"`
+	Status *string `json:"status"`
+	Name   *string `json:"name"`
+	Email  *string `json:"email"`
+	Phone  *string `json:"phone"`
 }
 
 type createUserRequest struct {
-	Username     string            `json:"username"`
+	ID           string            `json:"id"`
 	Email        string            `json:"email"`
 	Phone        string            `json:"phone"`
-	DisplayName  string            `json:"display_name"`
+	Name         string            `json:"name"`
 	Password     string            `json:"password"`
 	PasswordMode string            `json:"password_mode"`
 	Grants       []createUserGrant `json:"grants"`
@@ -229,7 +229,7 @@ func (h accessHandler) createUser(writer http.ResponseWriter, request *http.Requ
 	if body.PasswordMode == "generated" {
 		body.Password = ""
 	}
-	userResult, err := h.users.CreateUserWithOneTimePassword(request.Context(), identity.CreateUserInput{Username: body.Username, Email: body.Email, Phone: body.Phone, DisplayName: body.DisplayName, Password: body.Password})
+	userResult, err := h.users.CreateUserWithOneTimePassword(request.Context(), identity.CreateUserInput{ID: body.ID, Email: body.Email, Phone: body.Phone, Name: body.Name, Password: body.Password})
 	if err != nil {
 		writeAccessError(writer, request, err)
 		return
@@ -322,7 +322,7 @@ func (h accessHandler) updateUser(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, request, http.StatusForbidden, "forbidden", "Administrators cannot manage their own account from this page")
 		return
 	}
-	if body.Status == nil && body.DisplayName == nil && body.Email == nil && body.Phone == nil {
+	if body.Status == nil && body.Name == nil && body.Email == nil && body.Phone == nil {
 		writeError(writer, request, http.StatusBadRequest, "invalid_request", "At least one user field must be updated")
 		return
 	}
@@ -335,10 +335,10 @@ func (h accessHandler) updateUser(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	user, err := h.users.UpdateUser(request.Context(), userID, identity.UpdateUserInput{
-		Status:      body.Status,
-		DisplayName: body.DisplayName,
-		Email:       body.Email,
-		Phone:       body.Phone,
+		Status: body.Status,
+		Name:   body.Name,
+		Email:  body.Email,
+		Phone:  body.Phone,
 	})
 	if err != nil {
 		writeAccessError(writer, request, err)
@@ -347,7 +347,7 @@ func (h accessHandler) updateUser(writer http.ResponseWriter, request *http.Requ
 	event := h.event(request)
 	event.TargetType = "user"
 	event.TargetID = userID
-	event.Details = map[string]any{"status": user.Status, "display_name_updated": body.DisplayName != nil, "email_updated": body.Email != nil, "phone_updated": body.Phone != nil}
+	event.Details = map[string]any{"status": user.Status, "name_updated": body.Name != nil, "email_updated": body.Email != nil, "phone_updated": body.Phone != nil}
 	_ = h.record(request, event, "user.update")
 	writeJSON(writer, http.StatusOK, user)
 }

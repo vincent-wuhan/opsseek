@@ -22,7 +22,7 @@ func TestResourceLastUpdater(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, id := range map[string]*string{"创建人": &firstUser, "更新人": &secondUser} {
-		if err := pool.QueryRow(ctx, `INSERT INTO users(display_name,password_hash) VALUES($1,'unused') RETURNING id::text`, name).Scan(id); err != nil {
+		if err := pool.QueryRow(ctx, `INSERT INTO users(id,name,password_hash) VALUES(gen_random_uuid()::text,$1,'unused') RETURNING id::text`, name).Scan(id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,10 +40,10 @@ func TestResourceLastUpdater(t *testing.T) {
 	if err != nil || updated.UpdatedBy == nil || *updated.UpdatedBy != secondUser || updated.UpdatedByName != "更新人" || !updated.UpdatedAt.After(created.UpdatedAt) {
 		t.Fatalf("last updater: %+v %v", updated, err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE users SET display_name='改名后' WHERE id=$1::uuid`, secondUser); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE users SET name='改名后' WHERE id=$1::text`, secondUser); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id=$1::uuid`, secondUser); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id=$1::text`, secondUser); err != nil {
 		t.Fatal(err)
 	}
 	read, err := store.Get(ctx, created.ID)
@@ -90,7 +90,7 @@ func TestResourceLastUpdater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "迁移项目", Code: "move", Icon: "project", Labels: map[string]string{}, ImportanceLevel: "ITP3", TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
+	project, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "迁移项目", ID: "move", Icon: "project", Labels: map[string]string{}, ImportanceLevel: "ITP3", TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestResourceLastUpdater(t *testing.T) {
 		t.Fatal(err)
 	}
 	var deletedBy string
-	if err := pool.QueryRow(ctx, `SELECT updated_by_name FROM resources WHERE id=$1::uuid AND deleted_at IS NOT NULL`, created.ID).Scan(&deletedBy); err != nil || deletedBy != "创建人" {
+	if err := pool.QueryRow(ctx, `SELECT updated_by_name FROM resources WHERE id=$1::text AND deleted_at IS NOT NULL`, created.ID).Scan(&deletedBy); err != nil || deletedBy != "创建人" {
 		t.Fatalf("delete updater: %s %v", deletedBy, err)
 	}
 }

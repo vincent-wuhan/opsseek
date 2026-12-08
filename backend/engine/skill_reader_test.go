@@ -30,7 +30,7 @@ func (p hybridSkillPlans) ResolveBuiltinPlanVersion(_ context.Context, _, id, v 
 	return ExecutionPlan{SourceSkillID: "db", SourceVersionID: v, Name: id, Instruction: p.body}, nil
 }
 func (p hybridSkillPlans) ListBuiltinSkills(context.Context, string, SkillSelectionContext) ([]BuiltinSkillSummary, error) {
-	return []BuiltinSkillSummary{{Identifier: "database", VersionID: "v2", Description: "数据库方法", ApplicableObjects: "PostgreSQL"}}, nil
+	return []BuiltinSkillSummary{{ID: "database", VersionID: "v2", Description: "数据库方法", ApplicableObjects: "PostgreSQL"}}, nil
 }
 func (p hybridSkillPlans) SelectBuiltinSkills(ctx context.Context, _ string, in SkillSelectionContext) ([]AutomaticSkill, error) {
 	if f, ok := authorization.ResourceUseFilterFromContext(ctx); ok {
@@ -43,7 +43,7 @@ func (p hybridSkillPlans) SelectBuiltinSkills(ctx context.Context, _ string, in 
 	if !slices.Contains(in.ResourceIDs, "db-resource") {
 		return nil, nil
 	}
-	return []AutomaticSkill{{Identifier: "database", VersionID: "v2"}}, nil
+	return []AutomaticSkill{{ID: "database", VersionID: "v2"}}, nil
 }
 
 func hybridRequest() Request {
@@ -65,7 +65,7 @@ func readerOf(t *testing.T, r Request) Tool {
 	return nil
 }
 func readArgs() map[string]any {
-	return map[string]any{"identifier": "database", "reason": "新线索指向数据库"}
+	return map[string]any{"id": "database", "reason": "新线索指向数据库"}
 }
 func discoverDatabase(t *testing.T, request Request) {
 	t.Helper()
@@ -85,7 +85,7 @@ func TestHybridSkillReaderAuthorizationBudgetAndDedup(t *testing.T) {
 		t.Fatal("deferred body eagerly loaded")
 	}
 	tool := readerOf(t, request)
-	for _, args := range []map[string]any{{"identifier": "user-copy", "reason": "same labels"}, {"identifier": "database", "reason": "forged facts", "resource_ids": []string{"db-resource"}}, {"identifier": "database", "reason": "no concrete object"}} {
+	for _, args := range []map[string]any{{"id": "user-copy", "reason": "same labels"}, {"id": "database", "reason": "forged facts", "resource_ids": []string{"db-resource"}}, {"id": "database", "reason": "no concrete object"}} {
 		if _, err := tool.Invoke(context.Background(), args); err == nil {
 			t.Fatalf("unauthorized read accepted: %v", args)
 		}

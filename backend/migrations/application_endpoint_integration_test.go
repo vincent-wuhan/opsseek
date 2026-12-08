@@ -25,7 +25,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Endpoints", Code: "endpoints", Icon: "project", Labels: map[string]string{}, ImportanceLevel: "ITP4", TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
+	project, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Endpoints", ID: "endpoints", Icon: "project", Labels: map[string]string{}, ImportanceLevel: "ITP4", TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	}
 	store := application.NewStore(pool)
 	app, err := store.Create(ctx, application.CreateInput{
-		ProjectID: project.ID, Name: "Orders", Code: "orders", Description: "Processes orders", Icon: "AppWindow", Labels: map[string]string{"env": "prod"}, RuntimeKind: application.RuntimeHost,
+		ProjectID: project.ID, Name: "Orders", ID: "orders", Description: "Processes orders", Icon: "AppWindow", Labels: map[string]string{"env": "prod"}, RuntimeKind: application.RuntimeHost,
 		TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{},
 		Instances: []application.CreateInstanceInput{
 			{Name: "first", RuntimeKind: application.RuntimeHost, TargetResourceID: host.ID, Selector: map[string]any{"process_command_line": "first"}},
@@ -54,7 +54,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	}
 	want := []string{"10.0.0.1:8080", "service.example:8080", "[2001:db8::1]:8080"}
 	var stored []string
-	if err := pool.QueryRow(ctx, "SELECT endpoints FROM application_instances WHERE id=$1::uuid", app.Instances[0].ID).Scan(&stored); err != nil || !reflect.DeepEqual(stored, want) {
+	if err := pool.QueryRow(ctx, "SELECT endpoints FROM application_instances WHERE id=$1::text", app.Instances[0].ID).Scan(&stored); err != nil || !reflect.DeepEqual(stored, want) {
 		t.Fatalf("stored endpoint order=%v, error=%v", stored, err)
 	}
 	read, err := store.Get(ctx, project.ID, app.ID)
@@ -74,7 +74,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(read.Instances[0].Endpoints, values[read.Instances[0].ID]) {
 		t.Fatalf("unauthorized or stale write changed endpoints: %+v %v", read, err)
 	}
-	if _, err := pool.Exec(ctx, "INSERT INTO resource_connection_checks(resource_id,endpoint,status,message,latency_ms,checked_at) VALUES($1::uuid,'host:22','succeeded','ok',1,now()-interval '1 minute'),($1::uuid,'host:22','failed','failed',1,now())", host.ID); err != nil {
+	if _, err := pool.Exec(ctx, "INSERT INTO resource_connection_checks(resource_id,endpoint,status,message,latency_ms,checked_at) VALUES($1::text,'host:22','succeeded','ok',1,now()-interval '1 minute'),($1::text,'host:22','failed','failed',1,now())", host.ID); err != nil {
 		t.Fatal(err)
 	}
 	topology, err := store.Topology(ctx, project.ID)
@@ -96,11 +96,11 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	if !foundHost {
 		t.Fatal("resource node missing")
 	}
-	otherProject, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Other", Code: "other", Icon: "project", Labels: map[string]string{}, ImportanceLevel: "ITP4", TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
+	otherProject, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Other", ID: "other", Icon: "project", Labels: map[string]string{}, ImportanceLevel: "ITP4", TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.Create(ctx, application.CreateInput{ProjectID: otherProject.ID, Name: "Consumer", Code: "consumer", Icon: "AppWindow", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost, TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}, Relations: []application.CreateRelationInput{{TargetApplicationID: app.ID, RelationKind: "depends_on"}}})
+	_, err = store.Create(ctx, application.CreateInput{ProjectID: otherProject.ID, Name: "Consumer", ID: "consumer", Icon: "AppWindow", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost, TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}, Relations: []application.CreateRelationInput{{TargetApplicationID: app.ID, RelationKind: "depends_on"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -71,10 +71,10 @@ func (s *expertVersionStore) UpdateExpertVersion(ctx context.Context, id, versio
 	if err = capability.Lock(ctx, tx); err != nil {
 		return ExpertVersion{}, err
 	}
-	if _, err = tx.Exec(ctx, `SELECT assert_capability_mutable('expert',$1::uuid,$2::uuid)`, id, versionID); err != nil {
+	if _, err = tx.Exec(ctx, `SELECT assert_capability_mutable('expert',$1::text,$2::text)`, id, versionID); err != nil {
 		return ExpertVersion{}, capability.Error(err)
 	}
-	tag, err := tx.Exec(ctx, `UPDATE expert_versions SET config=$3::jsonb WHERE expert_id=$1::uuid AND id=$2::uuid AND deleted_at IS NULL`, id, versionID, encoded)
+	tag, err := tx.Exec(ctx, `UPDATE expert_versions SET config=$3::jsonb WHERE expert_id=$1::text AND id=$2::text AND deleted_at IS NULL`, id, versionID, encoded)
 	if err != nil {
 		return ExpertVersion{}, mapStoreError(err)
 	}
@@ -100,21 +100,21 @@ func (s *expertCatalog) UpdateGroupVersion(ctx context.Context, id, versionID st
 	if err = capability.Lock(ctx, tx); err != nil {
 		return ExpertGroupVersion{}, err
 	}
-	if _, err = tx.Exec(ctx, `SELECT assert_capability_mutable('expert_group',$1::uuid,$2::uuid)`, id, versionID); err != nil {
+	if _, err = tx.Exec(ctx, `SELECT assert_capability_mutable('expert_group',$1::text,$2::text)`, id, versionID); err != nil {
 		return ExpertGroupVersion{}, capability.Error(err)
 	}
-	tag, err := tx.Exec(ctx, `UPDATE expert_group_versions SET config=$3::jsonb WHERE group_id=$1::uuid AND id=$2::uuid AND deleted_at IS NULL`, id, versionID, encoded)
+	tag, err := tx.Exec(ctx, `UPDATE expert_group_versions SET config=$3::jsonb WHERE group_id=$1::text AND id=$2::text AND deleted_at IS NULL`, id, versionID, encoded)
 	if err != nil {
 		return ExpertGroupVersion{}, mapStoreError(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ExpertGroupVersion{}, ErrNotFound
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM expert_group_members WHERE group_version_id=$1::uuid`, versionID); err != nil {
+	if _, err = tx.Exec(ctx, `DELETE FROM expert_group_members WHERE group_version_id=$1::text`, versionID); err != nil {
 		return ExpertGroupVersion{}, mapStoreError(err)
 	}
 	for _, m := range members {
-		if _, err = tx.Exec(ctx, `INSERT INTO expert_group_members(group_version_id,position,expert_id,expert_version_id,responsibility) VALUES($1::uuid,$2,$3::uuid,$4::uuid,$5)`, versionID, m.Position, m.ExpertID, m.ExpertVersionID, m.Responsibility); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO expert_group_members(group_version_id,position,expert_id,expert_version_id,responsibility) VALUES($1::text,$2,$3::text,$4::text,$5)`, versionID, m.Position, m.ExpertID, m.ExpertVersionID, m.Responsibility); err != nil {
 			return ExpertGroupVersion{}, mapStoreError(err)
 		}
 	}

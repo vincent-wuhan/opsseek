@@ -21,8 +21,11 @@ func TestRuleConditionsUseExplicitValueAndConditionRelations(t *testing.T) {
 }
 
 func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
-	rule := NotificationRule{ActiveStart: "22:00", ActiveEnd: "06:00", Timezone: "UTC"}
-	if !ruleIsActiveAt(rule, time.Date(2026, 1, 1, 23, 0, 0, 0, time.UTC)) || !ruleIsActiveAt(rule, time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC)) || ruleIsActiveAt(rule, time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)) {
+	previousLocal := time.Local
+	time.Local = time.FixedZone("UTC+8", 8*60*60)
+	defer func() { time.Local = previousLocal }()
+	rule := NotificationRule{ActiveStart: "22:00", ActiveEnd: "06:00"}
+	if !ruleIsActiveAt(rule, time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC)) || !ruleIsActiveAt(rule, time.Date(2026, 1, 1, 21, 0, 0, 0, time.UTC)) || ruleIsActiveAt(rule, time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC)) {
 		t.Fatal("cross-midnight active window mismatch")
 	}
 }

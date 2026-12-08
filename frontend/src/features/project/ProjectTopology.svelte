@@ -141,7 +141,7 @@
     applications.map((application) => [application.id, application])
   );
   $: userNames = new Map(
-    users.map((user) => [user.id, user.display_name || user.username])
+    users.map((user) => [user.id, user.name])
   );
   $: edges = topology?.edges ?? [];
   $: displayNodes = nodes.filter((node) => node.kind !== 'project');
@@ -165,7 +165,7 @@
               .join(' ');
             const searchable = {
               name: node.name,
-              code: application?.code ?? String(node.metadata?.code ?? ''),
+              id: application?.id ?? String(node.metadata?.id ?? ''),
               runtime:
                 application?.runtime_kind ??
                 String(node.metadata?.runtime_kind ?? ''),
@@ -822,7 +822,7 @@
   ) {
     return {
       name: application.name,
-      code: application.code,
+      id: application.id,
       description: application.description,
       icon: application.icon,
       runtime_kind: application.runtime_kind,
@@ -1265,7 +1265,7 @@
                     /></span
                   ><span
                     ><strong>{application.name}</strong><small
-                      >{application.code}</small
+                      >{application.id}</small
                     ></span
                   ></button
                 >
@@ -1681,7 +1681,7 @@
             {@const app = applicationsByID.get(selectedNode.id)}
             {@const meta = selectedNode.metadata}
             {@const instances = nodeInstances(selectedNode, app)}
-            {@const code = app?.code ?? String(meta?.code ?? '')}
+            {@const id = app?.id ?? String(meta?.id ?? '')}
             <aside
               class="topology-detail-float topology-node-detail"
               class:hover-detail={hoverDetailActive}
@@ -1708,8 +1708,8 @@
                   class="topology-detail-name"
                   data-tooltip={selectedNode.name}>{selectedNode.name}</strong
                 >
-                {#if selectedNode.kind === 'application' && code}<small
-                    data-tooltip={code}>{code}</small
+                {#if selectedNode.kind === 'application' && id}<small
+                    data-tooltip={id}>{id}</small
                   >{/if}
               </div>
               <small>{nodeType(selectedNode)}</small

@@ -50,13 +50,13 @@ func (s *Service) SelectBuiltinSkills(ctx context.Context, scopeID string, input
 				preload = true
 			}
 		}
-		candidates = append(candidates, candidate{engine.AutomaticSkill{SkillID: item.SkillID, Identifier: item.Identifier, VersionID: item.VersionID, Reason: reason, Preload: preload}, score})
+		candidates = append(candidates, candidate{engine.AutomaticSkill{SkillID: item.SkillID, ID: item.ID, VersionID: item.VersionID, Reason: reason, Preload: preload}, score})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		if candidates[i].score != candidates[j].score {
 			return candidates[i].score > candidates[j].score
 		}
-		return candidates[i].skill.Identifier < candidates[j].skill.Identifier
+		return candidates[i].skill.ID < candidates[j].skill.ID
 	})
 	result := make([]engine.AutomaticSkill, 0, len(candidates))
 	for _, item := range candidates {
@@ -79,7 +79,7 @@ func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input e
 		if item.Status != "active" || item.DefaultVersionID == "" {
 			continue
 		}
-		versionID := input.Versions[item.Name]
+		versionID := input.Versions[item.ID]
 		if versionID == "" {
 			versionID = item.DefaultVersionID
 		}
@@ -102,7 +102,7 @@ func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input e
 			skillID = item.ID
 		}
 		tags := normalizeSkillValues(skillMetadataValues(fm.Metadata["tags"]))
-		result = append(result, engine.BuiltinSkillSummary{SkillID: skillID, Source: item.Source, Identifier: item.Name, VersionID: version.ID, Description: fm.Description, ApplicableObjects: applicable, Tags: strings.Join(tags, ",")})
+		result = append(result, engine.BuiltinSkillSummary{SkillID: skillID, Source: item.Source, ID: item.ID, VersionID: version.ID, Description: fm.Description, ApplicableObjects: applicable, Tags: strings.Join(tags, ",")})
 	}
 	return result, nil
 }

@@ -21,7 +21,6 @@ type Platform struct {
 	ID        string    `json:"id"`
 	Scope     Scope     `json:"scope"`
 	Name      string    `json:"name"`
-	Code      string    `json:"code"`
 	Icon      string    `json:"icon"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
@@ -48,7 +47,6 @@ type Project struct {
 	TeamID             string            `json:"team_id"`
 	Scope              Scope             `json:"scope"`
 	Name               string            `json:"name"`
-	Code               string            `json:"code"`
 	Description        string            `json:"description"`
 	Icon               string            `json:"icon"`
 	Labels             map[string]string `json:"labels"`
@@ -106,8 +104,8 @@ type UpdateTeamInput struct {
 
 type CreateProjectInput struct {
 	TeamID             string
+	ID                 string
 	Name               string
-	Code               string
 	Description        string
 	Icon               string
 	Labels             map[string]string

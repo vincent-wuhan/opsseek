@@ -10,10 +10,9 @@ const (
 
 type User struct {
 	ID                 string    `json:"id"`
-	Username           string    `json:"username"`
 	Email              string    `json:"email"`
 	Phone              string    `json:"phone"`
-	DisplayName        string    `json:"display_name"`
+	Name               string    `json:"name"`
 	Status             string    `json:"status"`
 	MustChangePassword bool      `json:"must_change_password"`
 	CreatedAt          time.Time `json:"created_at"`
@@ -34,18 +33,18 @@ type SessionTokens struct {
 }
 
 type BootstrapInput struct {
-	Username    string
-	Email       string
-	Phone       string
-	DisplayName string
-	Password    string
+	ID       string
+	Email    string
+	Phone    string
+	Name     string
+	Password string
 }
 
 type UpdateUserInput struct {
-	DisplayName *string
-	Email       *string
-	Phone       *string
-	Status      *string
+	Name   *string
+	Email  *string
+	Phone  *string
+	Status *string
 }
 
 type Preferences struct {
@@ -62,11 +61,11 @@ type UpdatePreferencesInput struct {
 }
 
 type CreateUserInput struct {
-	Username    string
-	Email       string
-	Phone       string
-	DisplayName string
-	Password    string
+	ID       string
+	Email    string
+	Phone    string
+	Name     string
+	Password string
 }
 
 type CreateUserResult struct {

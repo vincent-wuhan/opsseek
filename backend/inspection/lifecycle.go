@@ -28,7 +28,7 @@ func (s *store) DeleteTask(ctx context.Context, scopeID, id string) error {
 	if err = capability.Lock(ctx, tx); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE inspection_tasks SET deleted_at=now(),status='disabled',updated_at=now() WHERE id=$1::uuid AND scope_id=$2::uuid AND deleted_at IS NULL`, id, scopeID)
+	tag, err := tx.Exec(ctx, `UPDATE inspection_tasks SET deleted_at=now(),status='disabled',updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, id, scopeID)
 	if err != nil {
 		return mapError(err)
 	}
@@ -39,7 +39,7 @@ func (s *store) DeleteTask(ctx context.Context, scopeID, id string) error {
 	// jobs that have not been claimed are cancelled here.
 	_, err = tx.Exec(ctx, `WITH cancelled AS (
  UPDATE inspection_jobs j SET status='failed',error_code='task_deleted',error_message='巡检任务已删除',completed_at=now(),updated_at=now()
- FROM inspection_runs r WHERE j.run_id=r.id AND r.task_id=$1::uuid AND j.status='queued' RETURNING j.run_id
+ FROM inspection_runs r WHERE j.run_id=r.id AND r.task_id=$1::text AND j.status='queued' RETURNING j.run_id
 ) UPDATE inspection_runs SET status='cancelled',error_code='task_deleted',error_message='巡检任务已删除',completed_at=now(),updated_at=now() WHERE id IN (SELECT run_id FROM cancelled)`, id)
 	if err != nil {
 		return mapError(err)

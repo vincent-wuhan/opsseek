@@ -49,7 +49,7 @@ func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
 
 func (s *store) ContainsScope(ctx context.Context, root, target string) (bool, error) {
 	var contains bool
-	err := s.pool.QueryRow(ctx, `SELECT resource_scope_contains($1::uuid,$2::uuid)`, root, target).Scan(&contains)
+	err := s.pool.QueryRow(ctx, `SELECT resource_scope_contains($1::text,$2::text)`, root, target).Scan(&contains)
 	return contains, err
 }
 
@@ -76,13 +76,13 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,timezone,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by)
-		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,NULLIF($9,'')::uuid,NULLIF($10,'')::uuid,NULLIF($11,'')::uuid,NULLIF($12,'')::uuid,NULLIF($13,'')::uuid,NULLIF($14,'')::uuid,$15,$16,$17,$18,NULLIF($19,'')::uuid) RETURNING id::text`
+	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by)
+		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,$7::jsonb,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,NULLIF($13,'')::text,$14,$15,$16,$17,NULLIF($18,'')::text) RETURNING id::text`
 	if update {
-		query = `UPDATE inspection_tasks SET name=$2,description=$3,cron=$4,timezone=$5,status=$6,target_labels=$7::jsonb,labels=$8::jsonb,expert_id=NULLIF($9,'')::uuid,expert_version_id=NULLIF($10,'')::uuid,expert_group_id=NULLIF($11,'')::uuid,expert_group_version_id=NULLIF($12,'')::uuid,skill_id=NULLIF($13,'')::uuid,skill_version_id=NULLIF($14,'')::uuid,timeout_seconds=$15,retries=$16,max_tool_calls=$17,max_tokens=$18,created_by=NULLIF($19,'')::uuid,updated_at=now() WHERE scope_id=$1::uuid AND id=$20::uuid AND deleted_at IS NULL RETURNING id::text`
+		query = `UPDATE inspection_tasks SET name=$2,description=$3,cron=$4,status=$5,target_labels=$6::jsonb,labels=$7::jsonb,expert_id=NULLIF($8,'')::text,expert_version_id=NULLIF($9,'')::text,expert_group_id=NULLIF($10,'')::text,expert_group_version_id=NULLIF($11,'')::text,skill_id=NULLIF($12,'')::text,skill_version_id=NULLIF($13,'')::text,timeout_seconds=$14,retries=$15,max_tool_calls=$16,max_tokens=$17,created_by=NULLIF($18,'')::text,updated_at=now() WHERE scope_id=$1::text AND id=$19::text AND deleted_at IS NULL RETURNING id::text`
 	}
 	args := []any{
-		input.ScopeID, input.Name, input.Description, input.Cron, input.Timezone, input.Status, targetLabels, labels,
+		input.ScopeID, input.Name, input.Description, input.Cron, input.Status, targetLabels, labels,
 		input.ExpertID, input.ExpertVersionID, input.ExpertGroupID, input.ExpertGroupVersionID, input.SkillID, input.SkillVersionID,
 		int(input.Timeout.Seconds()), input.Retries, input.MaxToolCalls, input.MaxTokens, actorID}
 	if update {
@@ -96,22 +96,22 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 		return Task{}, mapError(err)
 	}
 	if update {
-		if _, err := tx.Exec(ctx, `DELETE FROM inspection_task_targets WHERE task_id=$1::uuid`, id); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM inspection_task_targets WHERE task_id=$1::text`, id); err != nil {
 			return Task{}, err
 		}
 	}
 	for _, target := range input.TargetResourceIDs {
-		if _, err := tx.Exec(ctx, `INSERT INTO inspection_task_targets(task_id,resource_id) VALUES($1::uuid,$2::uuid)`, id, target); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO inspection_task_targets(task_id,resource_id) VALUES($1::text,$2::text)`, id, target); err != nil {
 			return Task{}, mapError(err)
 		}
 	}
 	for _, target := range input.TargetScopeIDs {
-		if _, err := tx.Exec(ctx, `INSERT INTO inspection_task_targets(task_id,scope_id) VALUES($1::uuid,$2::uuid)`, id, target); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO inspection_task_targets(task_id,scope_id) VALUES($1::text,$2::text)`, id, target); err != nil {
 			return Task{}, mapError(err)
 		}
 	}
 	for _, target := range input.TargetApplicationIDs {
-		if _, err := tx.Exec(ctx, `INSERT INTO inspection_task_targets(task_id,application_id) VALUES($1::uuid,$2::uuid)`, id, target); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO inspection_task_targets(task_id,application_id) VALUES($1::text,$2::text)`, id, target); err != nil {
 			return Task{}, mapError(err)
 		}
 	}
@@ -123,7 +123,7 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 }
 
 func (s *store) ListTasks(ctx context.Context, scopeID string) ([]Task, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,timezone,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE scope_id=$1::uuid AND deleted_at IS NULL ORDER BY created_at DESC`, scopeID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY created_at DESC`, scopeID)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -148,7 +148,7 @@ func scanTask(row taskScanner) (Task, error) {
 	var item Task
 	var targetLabels, labels []byte
 	var seconds int
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.Timezone, &item.Status, &targetLabels, &labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &seconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.Status, &targetLabels, &labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &seconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy); err != nil {
 		return Task{}, err
 	}
 	item.Timeout = time.Duration(seconds) * time.Second
@@ -159,7 +159,7 @@ func scanTask(row taskScanner) (Task, error) {
 }
 
 func (s *store) loadTaskChildren(ctx context.Context, item *Task) error {
-	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(array_agg(scope_id::text ORDER BY scope_id::text) FILTER (WHERE scope_id IS NOT NULL),'{}'),COALESCE(array_agg(resource_id::text ORDER BY resource_id::text) FILTER (WHERE resource_id IS NOT NULL),'{}'),COALESCE(array_agg(application_id::text ORDER BY application_id::text) FILTER (WHERE application_id IS NOT NULL),'{}') FROM inspection_task_targets WHERE task_id=$1::uuid`, item.ID).Scan(&item.TargetScopeIDs, &item.TargetResourceIDs, &item.TargetApplicationIDs); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(array_agg(scope_id::text ORDER BY scope_id::text) FILTER (WHERE scope_id IS NOT NULL),'{}'),COALESCE(array_agg(resource_id::text ORDER BY resource_id::text) FILTER (WHERE resource_id IS NOT NULL),'{}'),COALESCE(array_agg(application_id::text ORDER BY application_id::text) FILTER (WHERE application_id IS NOT NULL),'{}') FROM inspection_task_targets WHERE task_id=$1::text`, item.ID).Scan(&item.TargetScopeIDs, &item.TargetResourceIDs, &item.TargetApplicationIDs); err != nil {
 		return err
 	}
 	return nil
@@ -171,9 +171,9 @@ func (s *store) ResolveTargets(ctx context.Context, task Task) ([]string, error)
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT target_id::text FROM (
-		SELECT resource.id target_id FROM resources resource WHERE resource.deleted_at IS NULL AND resource_scope_contains($1::uuid,resource.scope_id) AND (resource.id=ANY($3::uuid[]) OR EXISTS (SELECT 1 FROM unnest($4::uuid[]) scope WHERE resource_scope_contains(scope,resource.scope_id)) OR ($2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND resource.labels @> $2::jsonb))
+		SELECT resource.id target_id FROM resources resource WHERE resource.deleted_at IS NULL AND resource_scope_contains($1::text,resource.scope_id) AND (resource.id=ANY($3::text[]) OR EXISTS (SELECT 1 FROM unnest($4::text[]) scope WHERE resource_scope_contains(scope,resource.scope_id)) OR ($2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND resource.labels @> $2::jsonb))
 		UNION
-		SELECT relation.target_resource_id FROM applications app JOIN projects project ON project.id=app.project_id AND project.deleted_at IS NULL JOIN (SELECT application_id,target_resource_id,status FROM application_instances UNION ALL SELECT application_id,target_resource_id,status FROM application_dependencies) relation ON relation.application_id=app.id AND relation.status<>'disabled' JOIN resources resource ON resource.id=relation.target_resource_id AND resource.deleted_at IS NULL WHERE app.id=ANY($5::uuid[]) AND app.deleted_at IS NULL AND resource_scope_contains($1::uuid,project.scope_id)
+		SELECT relation.target_resource_id FROM applications app JOIN projects project ON project.id=app.project_id AND project.deleted_at IS NULL JOIN (SELECT application_id,target_resource_id,status FROM application_instances UNION ALL SELECT application_id,target_resource_id,status FROM application_dependencies) relation ON relation.application_id=app.id AND relation.status<>'disabled' JOIN resources resource ON resource.id=relation.target_resource_id AND resource.deleted_at IS NULL WHERE app.id=ANY($5::text[]) AND app.deleted_at IS NULL AND resource_scope_contains($1::text,project.scope_id)
 	) targets ORDER BY target_id::text`, task.ScopeID, labels, task.TargetResourceIDs, task.TargetScopeIDs, task.TargetApplicationIDs)
 	if err != nil {
 		return nil, mapError(err)
@@ -208,7 +208,7 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lockID).Scan(&locked); err != nil || !locked {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,timezone,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL`)
+	rows, err := tx.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL`)
 	if err != nil {
 		return 0, mapError(err)
 	}
@@ -221,15 +221,11 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 		if err := s.loadTaskChildren(ctx, &task); err != nil {
 			return created, err
 		}
-		location, err := time.LoadLocation(task.Timezone)
-		if err != nil {
-			continue
-		}
 		schedule, err := cron.ParseStandard(task.Cron)
 		if err != nil {
 			continue
 		}
-		localNow := now.In(location).Truncate(time.Minute)
+		localNow := now.In(time.Local).Truncate(time.Minute)
 		if next := schedule.Next(localNow.Add(-time.Minute)); !next.Equal(localNow) {
 			continue
 		}
@@ -273,7 +269,7 @@ func (s *store) createRun(ctx context.Context, task Task, start, end time.Time, 
 	}
 	if task.ID != "" {
 		var available bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_tasks WHERE id=$1::uuid AND scope_id=$2::uuid AND deleted_at IS NULL AND ($3<>'schedule' OR status='active'))`, task.ID, task.ScopeID, trigger).Scan(&available); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_tasks WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL AND ($3<>'schedule' OR status='active'))`, task.ID, task.ScopeID, trigger).Scan(&available); err != nil {
 			return "", false, err
 		}
 		if !available {
@@ -284,7 +280,7 @@ func (s *store) createRun(ctx context.Context, task Task, start, end time.Time, 
 		}
 	}
 	var id string
-	query := `INSERT INTO inspection_runs(task_id,scope_id,window_start,window_end,trigger,task_snapshot,target_snapshot) VALUES(NULLIF($1,'')::uuid,$2::uuid,$3,$4,$5,$6::jsonb,$7::jsonb)`
+	query := `INSERT INTO inspection_runs(task_id,scope_id,window_start,window_end,trigger,task_snapshot,target_snapshot) VALUES(NULLIF($1,'')::text,$2::text,$3,$4,$5,$6::jsonb,$7::jsonb)`
 	if unique {
 		query += ` ON CONFLICT(task_id,window_start) DO NOTHING`
 	}
@@ -297,7 +293,7 @@ func (s *store) createRun(ctx context.Context, task Task, start, end time.Time, 
 		return "", false, mapError(err)
 	}
 	key := task.ID + ":" + trigger + ":" + start.UTC().Format(time.RFC3339Nano)
-	if _, err = tx.Exec(ctx, `INSERT INTO inspection_jobs(run_id,idempotency_key,max_attempts) VALUES($1::uuid,$2,$3)`, id, key, task.Retries+1); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO inspection_jobs(run_id,idempotency_key,max_attempts) VALUES($1::text,$2,$3)`, id, key, task.Retries+1); err != nil {
 		return "", false, mapError(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -323,7 +319,7 @@ func (s *store) ClaimJob(ctx context.Context, owner string, lease time.Duration)
 	return job, true, tx.Commit(ctx)
 }
 func (s *store) Heartbeat(ctx context.Context, id, owner string, lease time.Duration) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE inspection_jobs SET heartbeat_at=now(),lease_expires_at=now()+$3::interval,updated_at=now() WHERE id=$1::uuid AND status='leased' AND lease_owner=$2`, id, owner, lease.String())
+	tag, err := s.pool.Exec(ctx, `UPDATE inspection_jobs SET heartbeat_at=now(),lease_expires_at=now()+$3::interval,updated_at=now() WHERE id=$1::text AND status='leased' AND lease_owner=$2`, id, owner, lease.String())
 	return tag.RowsAffected() == 1, mapError(err)
 }
 func (s *store) FinishJob(ctx context.Context, id, owner string, runErr error) error {
@@ -337,19 +333,19 @@ func (s *store) FinishJob(ctx context.Context, id, owner string, runErr error) e
 	}
 	var runID string
 	var attempt, maxAttempts int
-	if err = tx.QueryRow(ctx, `SELECT run_id::text,attempt,max_attempts FROM inspection_jobs WHERE id=$1::uuid AND lease_owner=$2 AND status='leased' FOR UPDATE`, id, owner).Scan(&runID, &attempt, &maxAttempts); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT run_id::text,attempt,max_attempts FROM inspection_jobs WHERE id=$1::text AND lease_owner=$2 AND status='leased' FOR UPDATE`, id, owner).Scan(&runID, &attempt, &maxAttempts); err != nil {
 		return ErrConflict
 	}
 	var deleted bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_runs r JOIN inspection_tasks t ON t.id=r.task_id WHERE r.id=$1::uuid AND t.deleted_at IS NOT NULL)`, runID).Scan(&deleted); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_runs r JOIN inspection_tasks t ON t.id=r.task_id WHERE r.id=$1::text AND t.deleted_at IS NOT NULL)`, runID).Scan(&deleted); err != nil {
 		return err
 	}
 	if runErr != nil && attempt < maxAttempts && !deleted {
-		if _, err := tx.Exec(ctx, `UPDATE inspection_runs SET status='queued',completed_at=NULL,updated_at=now() WHERE id=$1::uuid`, runID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE inspection_runs SET status='queued',completed_at=NULL,updated_at=now() WHERE id=$1::text`, runID); err != nil {
 			return err
 		}
 		delay := time.Duration(1<<(attempt-1)) * time.Second
-		_, err = tx.Exec(ctx, `UPDATE inspection_jobs SET status='queued',lease_owner='',lease_expires_at=NULL,heartbeat_at=NULL,available_at=now()+$2::interval,error_code='worker',error_message=$3,updated_at=now() WHERE id=$1::uuid`, id, delay.String(), errorText(runErr))
+		_, err = tx.Exec(ctx, `UPDATE inspection_jobs SET status='queued',lease_owner='',lease_expires_at=NULL,heartbeat_at=NULL,available_at=now()+$2::interval,error_code='worker',error_message=$3,updated_at=now() WHERE id=$1::text`, id, delay.String(), errorText(runErr))
 		if err != nil {
 			return err
 		}
@@ -358,11 +354,11 @@ func (s *store) FinishJob(ctx context.Context, id, owner string, runErr error) e
 	status := "succeeded"
 	if runErr != nil {
 		status = "failed"
-		if _, err := tx.Exec(ctx, `UPDATE inspection_runs SET status='failed',error_code='worker',error_message=$2,completed_at=now(),updated_at=now() WHERE id=$1::uuid AND status IN ('queued','running')`, runID, errorText(runErr)); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE inspection_runs SET status='failed',error_code='worker',error_message=$2,completed_at=now(),updated_at=now() WHERE id=$1::text AND status IN ('queued','running')`, runID, errorText(runErr)); err != nil {
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE inspection_jobs SET status=$3,completed_at=now(),lease_expires_at=NULL,error_code=$4,error_message=$5,updated_at=now() WHERE id=$1::uuid AND lease_owner=$2`, id, owner, status, func() string {
+	_, err = tx.Exec(ctx, `UPDATE inspection_jobs SET status=$3,completed_at=now(),lease_expires_at=NULL,error_code=$4,error_message=$5,updated_at=now() WHERE id=$1::text AND lease_owner=$2`, id, owner, status, func() string {
 		if runErr != nil {
 			return "worker"
 		}
@@ -377,7 +373,7 @@ func (s *store) FinishJob(ctx context.Context, id, owner string, runErr error) e
 func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, error) {
 	var run Run
 	var taskRaw, targetsRaw []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,task_snapshot,target_snapshot FROM inspection_runs WHERE id=$1::uuid`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.Status, &run.WindowStart, &run.WindowEnd, &run.ReportMarkdown, &run.ResultLevel, &run.NotificationRequested, &run.NotificationReason, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &taskRaw, &targetsRaw)
+	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,task_snapshot,target_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.Status, &run.WindowStart, &run.WindowEnd, &run.ReportMarkdown, &run.ResultLevel, &run.NotificationRequested, &run.NotificationReason, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &taskRaw, &targetsRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, Task{}, nil, ErrNotFound
 	}
@@ -395,7 +391,7 @@ func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, err
 	return run, task, targets, nil
 }
 func (s *store) StartRun(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE inspection_runs SET status='running',started_at=COALESCE(started_at,now()),updated_at=now() WHERE id=$1::uuid AND status IN ('queued','running')`, id)
+	tag, err := s.pool.Exec(ctx, `UPDATE inspection_runs SET status='running',started_at=COALESCE(started_at,now()),updated_at=now() WHERE id=$1::text AND status IN ('queued','running')`, id)
 	if err != nil {
 		return mapError(err)
 	}
@@ -431,12 +427,12 @@ func (s *store) CompleteRun(ctx context.Context, runID, jobID, owner string, res
 		return err
 	}
 	var owned bool
-	if err := tx.QueryRow(ctx, `SELECT true FROM inspection_jobs WHERE id=$1::uuid AND run_id=$2::uuid AND lease_owner=$3 AND status='leased' AND lease_expires_at>now() FOR UPDATE`, jobID, runID, owner).Scan(&owned); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT true FROM inspection_jobs WHERE id=$1::text AND run_id=$2::text AND lease_owner=$3 AND status='leased' AND lease_expires_at>now() FOR UPDATE`, jobID, runID, owner).Scan(&owned); err != nil {
 		return ErrConflict
 	}
 	// A retry can fail before generating output; keep the preceding evidence.
 	if runErr != nil && strings.TrimSpace(result.ReportMarkdown) == "" {
-		if err := tx.QueryRow(ctx, `SELECT report_markdown,tool_call_count,total_tokens FROM inspection_runs WHERE id=$1::uuid`, runID).Scan(&result.ReportMarkdown, &result.ToolCallCount, &result.TotalTokens); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT report_markdown,tool_call_count,total_tokens FROM inspection_runs WHERE id=$1::text`, runID).Scan(&result.ReportMarkdown, &result.ToolCallCount, &result.TotalTokens); err != nil {
 			return err
 		}
 		partial = partial || strings.TrimSpace(result.ReportMarkdown) != ""
@@ -445,14 +441,14 @@ func (s *store) CompleteRun(ctx context.Context, runID, jobID, owner string, res
 	var windowStart, windowEnd time.Time
 	var trigger string
 	var startedAt, completedAt *time.Time
-	tag, err := tx.Exec(ctx, `UPDATE inspection_runs SET status=$2,report_markdown=$3,result_level=$4,notification_requested=$5,notification_reason=$6,tool_call_count=$7,total_tokens=$8,partial=$9,error_code=$10,error_message=$11,completed_at=now(),updated_at=now() WHERE id=$1::uuid`, runID, status, result.ReportMarkdown, result.ResultLevel, result.NotificationRequested, result.NotificationReason, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr))
+	tag, err := tx.Exec(ctx, `UPDATE inspection_runs SET status=$2,report_markdown=$3,result_level=$4,notification_requested=$5,notification_reason=$6,tool_call_count=$7,total_tokens=$8,partial=$9,error_code=$10,error_message=$11,completed_at=now(),updated_at=now() WHERE id=$1::text`, runID, status, result.ReportMarkdown, result.ResultLevel, result.NotificationRequested, result.NotificationReason, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr))
 	if err != nil {
 		return mapError(err)
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	if err := tx.QueryRow(ctx, `SELECT task_snapshot,target_snapshot,trigger,window_start,window_end,started_at,completed_at FROM inspection_runs WHERE id=$1::uuid`, runID).Scan(&taskRaw, &targetsRaw, &trigger, &windowStart, &windowEnd, &startedAt, &completedAt); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT task_snapshot,target_snapshot,trigger,window_start,window_end,started_at,completed_at FROM inspection_runs WHERE id=$1::text`, runID).Scan(&taskRaw, &targetsRaw, &trigger, &windowStart, &windowEnd, &startedAt, &completedAt); err != nil {
 		return mapError(err)
 	}
 	var task Task
@@ -465,7 +461,7 @@ func (s *store) CompleteRun(ctx context.Context, runID, jobID, owner string, res
 	}
 	alerts := distinctAlerts(result.Alerts)
 	for _, alert := range alerts {
-		if _, err := tx.Exec(ctx, `INSERT INTO inspection_alerts(run_id,task_id,scope_id,severity,title) VALUES($1::uuid,NULLIF($2,'')::uuid,$3::uuid,$4,$5) ON CONFLICT(run_id,severity,title) DO NOTHING`, runID, task.ID, task.ScopeID, alert.Severity, alert.Title); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO inspection_alerts(run_id,task_id,scope_id,severity,title) VALUES($1::text,NULLIF($2,'')::text,$3::text,$4,$5) ON CONFLICT(run_id,severity,title) DO NOTHING`, runID, task.ID, task.ScopeID, alert.Severity, alert.Title); err != nil {
 			return mapError(err)
 		}
 	}
@@ -478,7 +474,7 @@ func (s *store) CompleteRun(ctx context.Context, runID, jobID, owner string, res
 			run := Run{ID: runID, TaskID: task.ID, ScopeID: task.ScopeID, Trigger: trigger, Status: status, WindowStart: windowStart, WindowEnd: windowEnd, ReportMarkdown: result.ReportMarkdown, ResultLevel: result.ResultLevel, NotificationRequested: true, NotificationReason: result.NotificationReason, ToolCallCount: result.ToolCallCount, TotalTokens: result.TotalTokens, Partial: partial, ErrorCode: errorCode(runErr), ErrorMessage: errorText(runErr), StartedAt: startedAt, CompletedAt: completedAt}
 			subject, message := renderNotificationTemplate(rule, task, run, scopeType, targets, alerts)
 			for _, channelID := range channelIDs {
-				if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,max_attempts) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6,3) ON CONFLICT(run_id,channel_id) DO NOTHING`, runID, task.ScopeID, rule.ID, channelID, subject, message); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,3) ON CONFLICT(run_id,channel_id) DO NOTHING`, runID, task.ScopeID, rule.ID, channelID, subject, message); err != nil {
 					return mapError(err)
 				}
 			}
@@ -491,7 +487,7 @@ func (s *store) ListRuns(ctx context.Context, scopeID string, limit int) ([]Run,
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at FROM inspection_runs WHERE resource_scope_contains($1::uuid,scope_id) ORDER BY created_at DESC LIMIT $2`, scopeID, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at FROM inspection_runs WHERE resource_scope_contains($1::text,scope_id) ORDER BY created_at DESC LIMIT $2`, scopeID, limit)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -511,7 +507,7 @@ func (s *store) ListAlerts(ctx context.Context, scopeID string, limit int) ([]Al
 	if limit < 1 || limit > 200 {
 		limit = 100
 	}
-	rows, err := s.pool.Query(ctx, `SELECT alert.id::text,alert.run_id::text,COALESCE(alert.task_id::text,''),COALESCE(run.task_snapshot->>'name','巡检任务'),alert.scope_id::text,alert.severity,alert.title,alert.created_at FROM inspection_alerts alert JOIN inspection_runs run ON run.id=alert.run_id WHERE resource_scope_contains($1::uuid,alert.scope_id) ORDER BY alert.created_at DESC LIMIT $2`, scopeID, limit)
+	rows, err := s.pool.Query(ctx, `SELECT alert.id::text,alert.run_id::text,COALESCE(alert.task_id::text,''),COALESCE(run.task_snapshot->>'name','巡检任务'),alert.scope_id::text,alert.severity,alert.title,alert.created_at FROM inspection_alerts alert JOIN inspection_runs run ON run.id=alert.run_id WHERE resource_scope_contains($1::text,alert.scope_id) ORDER BY alert.created_at DESC LIMIT $2`, scopeID, limit)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -530,20 +526,20 @@ func (s *store) ListAlerts(ctx context.Context, scopeID string, limit int) ([]Al
 func (s *store) Summary(ctx context.Context, scopeID string) (Summary, error) {
 	var item Summary
 	err := s.pool.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND resource_scope_contains($1::uuid,scope_id)),
-		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND status='active' AND resource_scope_contains($1::uuid,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='queued' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::uuid,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE window_start>=date_trunc('day',now()) AND resource_scope_contains($1::uuid,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='succeeded' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::uuid,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='failed' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::uuid,scope_id)),
-		(SELECT count(*) FROM inspection_alerts WHERE created_at>=date_trunc('day',now()) AND resource_scope_contains($1::uuid,scope_id))`, scopeID).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayAlertCount)
+		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND status='active' AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_runs WHERE status='queued' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_runs WHERE window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_runs WHERE status='succeeded' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_runs WHERE status='failed' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_alerts WHERE created_at>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id))`, scopeID).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayAlertCount)
 	if err != nil {
 		return Summary{}, mapError(err)
 	}
 	return item, nil
 }
 func (s *store) SetTaskStatus(ctx context.Context, id, scopeID, status string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE inspection_tasks SET status=$3,updated_at=now() WHERE id=$1::uuid AND scope_id=$2::uuid AND deleted_at IS NULL`, id, scopeID, status)
+	tag, err := s.pool.Exec(ctx, `UPDATE inspection_tasks SET status=$3,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, id, scopeID, status)
 	if err != nil {
 		return mapError(err)
 	}
@@ -584,18 +580,18 @@ func (s *store) FinishNotification(ctx context.Context, id, owner string, sendEr
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var attempt, maxAttempts int
-	if err := tx.QueryRow(ctx, `SELECT attempt,max_attempts FROM inspection_run_notifications WHERE id=$1::uuid AND lease_owner=$2 AND status='leased' FOR UPDATE`, id, owner).Scan(&attempt, &maxAttempts); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT attempt,max_attempts FROM inspection_run_notifications WHERE id=$1::text AND lease_owner=$2 AND status='leased' FOR UPDATE`, id, owner).Scan(&attempt, &maxAttempts); err != nil {
 		return ErrConflict
 	}
 	if sendErr != nil && attempt < maxAttempts {
 		delay := time.Duration(1<<(attempt-1)) * time.Second
-		_, err = tx.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',lease_owner='',lease_expires_at=NULL,available_at=now()+$3::interval,error_message=$4,updated_at=now() WHERE id=$1::uuid AND lease_owner=$2`, id, owner, delay.String(), errorText(sendErr))
+		_, err = tx.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',lease_owner='',lease_expires_at=NULL,available_at=now()+$3::interval,error_message=$4,updated_at=now() WHERE id=$1::text AND lease_owner=$2`, id, owner, delay.String(), errorText(sendErr))
 	} else {
 		status := "succeeded"
 		if sendErr != nil {
 			status = "failed"
 		}
-		_, err = tx.Exec(ctx, `UPDATE inspection_run_notifications SET status=$3,lease_expires_at=NULL,error_message=$4,completed_at=now(),updated_at=now() WHERE id=$1::uuid AND lease_owner=$2`, id, owner, status, errorText(sendErr))
+		_, err = tx.Exec(ctx, `UPDATE inspection_run_notifications SET status=$3,lease_expires_at=NULL,error_message=$4,completed_at=now(),updated_at=now() WHERE id=$1::text AND lease_owner=$2`, id, owner, status, errorText(sendErr))
 	}
 	if err != nil {
 		return mapError(err)

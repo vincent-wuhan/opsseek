@@ -74,9 +74,9 @@ func TestBuiltinCatalogUsesVersionTagsInsteadOfCatalogProjection(t *testing.T) {
 func TestBuiltinSelectionDefersBroadContexts(t *testing.T) {
 	service := NewService(nil, nil, nil)
 	catalog := []engine.BuiltinSkillSummary{
-		{Identifier: "app", ApplicableObjects: "application", Tags: "诊断,巡检"},
-		{Identifier: "db", ApplicableObjects: "PostgreSQL", Tags: "诊断,连接"},
-		{Identifier: "host", ApplicableObjects: "Host", Tags: "诊断, ,巡检"},
+		{ID: "app", ApplicableObjects: "application", Tags: "诊断,巡检"},
+		{ID: "db", ApplicableObjects: "PostgreSQL", Tags: "诊断,连接"},
+		{ID: "host", ApplicableObjects: "Host", Tags: "诊断, ,巡检"},
 	}
 	for _, tc := range []struct {
 		kinds    []string
@@ -92,7 +92,7 @@ func TestBuiltinSelectionDefersBroadContexts(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, item := range items {
-			if item.Preload != tc.eager[item.Identifier] {
+			if item.Preload != tc.eager[item.ID] {
 				t.Fatalf("%s: unexpected preload %v", tc.question, items)
 			}
 		}
@@ -121,21 +121,21 @@ func TestBuiltinSelectionMatchesObjectsAndRanksUsage(t *testing.T) {
 func TestBuiltinSelectionExcludesOppositePurpose(t *testing.T) {
 	service := NewService(nil, nil, nil)
 	catalog := []engine.BuiltinSkillSummary{
-		{Source: "built-in", Identifier: "postgresql-diagnosis-builtin", ApplicableObjects: "PostgreSQL", Tags: "诊断,数据库"},
-		{Source: "built-in", Identifier: "postgresql-inspection-builtin", ApplicableObjects: "PostgreSQL", Tags: "巡检,数据库"},
+		{Source: "built-in", ID: "postgresql-diagnosis-builtin", ApplicableObjects: "PostgreSQL", Tags: "诊断,数据库"},
+		{Source: "built-in", ID: "postgresql-inspection-builtin", ApplicableObjects: "PostgreSQL", Tags: "巡检,数据库"},
 	}
 	items, err := service.SelectBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{Catalog: catalog, ObjectKinds: []string{"PostgreSQL"}, Purpose: engine.PurposeDiagnosis})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].Identifier != "postgresql-diagnosis-builtin" {
+	if len(items) != 1 || items[0].ID != "postgresql-diagnosis-builtin" {
 		t.Fatalf("diagnosis selection=%+v", items)
 	}
 	items, err = service.SelectBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{Catalog: catalog, ObjectKinds: []string{"PostgreSQL"}, Purpose: engine.PurposeInspection})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].Identifier != "postgresql-inspection-builtin" {
+	if len(items) != 1 || items[0].ID != "postgresql-inspection-builtin" {
 		t.Fatalf("inspection selection=%+v", items)
 	}
 }
