@@ -656,10 +656,18 @@
             >
           </div>
           <p>{profile.description || '未填写说明'}</p>
+          {#if profile.tags.length}<div class="expert-card-tags">
+              {#each profile.tags.slice(0, 2) as tag}<span>{tag}</span>{/each}
+              {#if profile.tags.length > 2}<span
+                  >+{profile.tags.length - 2}</span
+                >{/if}
+            </div>{/if}
           <div class="expert-card-meta">
             <span
               >{profile.status === 'active' ? '已启用' : profile.status}</span
-            ><span>{scopeName(profile.scope_id)}</span>
+            ><span title={scopeName(profile.scope_id)}
+              >{scopeName(profile.scope_id)}</span
+            >
           </div></button
         >{:else}<div class="expert-empty">没有匹配的专家。</div>{/each}
     </div>
@@ -680,9 +688,16 @@
             >
           </div>
           <p>{group.description || '未填写说明'}</p>
+          {#if group.tags.length}<div class="expert-card-tags">
+              {#each group.tags.slice(0, 2) as tag}<span>{tag}</span>{/each}
+              {#if group.tags.length > 2}<span>+{group.tags.length - 2}</span
+                >{/if}
+            </div>{/if}
           <div class="expert-card-meta">
             <span>{group.status === 'active' ? '已启用' : group.status}</span
-            ><span>{scopeName(group.scope_id)}</span>
+            ><span title={scopeName(group.scope_id)}
+              >{scopeName(group.scope_id)}</span
+            >
           </div></button
         >{:else}<div class="expert-empty">没有匹配的专家组。</div>{/each}
     </div>{/if}
