@@ -55,7 +55,7 @@ func normalizeTask(input Task) (Task, error) {
 		return Task{}, invalid("task timeout must be between 1 second and 1 hour")
 	}
 	input.TimeoutSeconds = int(input.Timeout / time.Second)
-	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1 || input.MaxTokens > 200000 {
+	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1 || input.MaxTokens > 1000000 {
 		return Task{}, invalid("task retries or budget is out of range")
 	}
 	return input, nil
@@ -99,6 +99,18 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	if input.ConditionMatch != "all" && input.ConditionMatch != "any" {
 		return NotificationRule{}, invalid("rule condition_match is invalid")
 	}
+	input.ActiveDays = distinctIDs(input.ActiveDays)
+	input.ActiveDates = distinctIDs(input.ActiveDates)
+	for _, day := range input.ActiveDays {
+		if day != "workday" && day != "non_workday" && day != "holiday" && day != "specific_date" {
+			return NotificationRule{}, invalid("rule active day is invalid")
+		}
+	}
+	for _, date := range input.ActiveDates {
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			return NotificationRule{}, invalid("rule active date must use YYYY-MM-DD")
+		}
+	}
 	if (input.ActiveStart == "") != (input.ActiveEnd == "") {
 		return NotificationRule{}, invalid("rule active_start and active_end must be set together")
 	}
@@ -117,13 +129,61 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		return NotificationRule{}, invalid("rule must not exceed 16 conditions")
 	}
 	for i := range input.Conditions {
+		if input.Conditions[i].JoinWithPrevious == "" {
+			input.Conditions[i].JoinWithPrevious = input.ConditionMatch
+		}
 		condition, err := normalizeRuleCondition(input.Conditions[i])
 		if err != nil {
 			return NotificationRule{}, err
 		}
 		input.Conditions[i] = condition
 	}
+	if input.SubjectTemplate == "" {
+		input.SubjectTemplate = "OpsSeek 巡检 · {{ .Task.Name }} · {{ .Result.LevelLabel }}"
+	}
+	if input.BodyTemplate == "" {
+		input.BodyTemplate = "# {{ .Task.Name }}\n\n结果级别：{{ .Result.LevelLabel }}\n\n{{ .Result.Reason }}\n\n{{ .Result.Content }}"
+	}
 	input.ChannelIDs = distinctIDs(input.ChannelIDs)
+	if len(input.ChannelTemplates) == 0 {
+		for _, channelID := range input.ChannelIDs {
+			input.ChannelTemplates = append(input.ChannelTemplates, RuleChannelTemplate{
+				ChannelID: channelID, SubjectTemplate: input.SubjectTemplate,
+				BodyTemplate: input.BodyTemplate, BodyFormat: "markdown",
+			})
+		}
+	}
+	channelIDs := make([]string, 0, len(input.ChannelTemplates))
+	for i := range input.ChannelTemplates {
+		channel := &input.ChannelTemplates[i]
+		channel.ChannelID = strings.TrimSpace(channel.ChannelID)
+		channel.SubjectTemplate = strings.TrimSpace(channel.SubjectTemplate)
+		channel.BodyTemplate = strings.TrimSpace(channel.BodyTemplate)
+		channel.BodyFormat = strings.TrimSpace(channel.BodyFormat)
+		if channel.SubjectTemplate == "" {
+			channel.SubjectTemplate = input.SubjectTemplate
+		}
+		if channel.BodyTemplate == "" {
+			channel.BodyTemplate = input.BodyTemplate
+		}
+		if channel.BodyFormat == "" {
+			channel.BodyFormat = "markdown"
+		}
+		if channel.BodyFormat != "plain" && channel.BodyFormat != "markdown" && channel.BodyFormat != "html" {
+			return NotificationRule{}, invalid("notification body format must be plain, markdown, or html")
+		}
+		if channel.ChannelID == "" || len([]rune(channel.SubjectTemplate)) > 500 || len([]rune(channel.BodyTemplate)) > 20000 {
+			return NotificationRule{}, invalid("rule channel template is invalid")
+		}
+		if err := validateNotificationTemplate("subject", channel.SubjectTemplate); err != nil {
+			return NotificationRule{}, invalid("rule subject template is invalid")
+		}
+		if err := validateNotificationTemplate("body", channel.BodyTemplate); err != nil {
+			return NotificationRule{}, invalid("rule body template is invalid")
+		}
+		channelIDs = append(channelIDs, channel.ChannelID)
+	}
+	input.ChannelIDs = distinctIDs(channelIDs)
 	if len(input.ChannelIDs) == 0 {
 		return NotificationRule{}, invalid("rule requires at least one notification channel")
 	}
@@ -149,7 +209,13 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 }
 
 func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
-	input.Field, input.LabelKey, input.Operator, input.ValueMatch = strings.TrimSpace(input.Field), strings.TrimSpace(input.LabelKey), strings.TrimSpace(input.Operator), strings.TrimSpace(input.ValueMatch)
+	input.Field, input.LabelKey, input.Operator, input.ValueMatch, input.JoinWithPrevious = strings.TrimSpace(input.Field), strings.TrimSpace(input.LabelKey), strings.TrimSpace(input.Operator), strings.TrimSpace(input.ValueMatch), strings.TrimSpace(input.JoinWithPrevious)
+	if input.JoinWithPrevious == "" {
+		input.JoinWithPrevious = "all"
+	}
+	if input.JoinWithPrevious != "all" && input.JoinWithPrevious != "any" {
+		return RuleCondition{}, invalid("rule condition relation is invalid")
+	}
 	if input.Field != "scope_type" && input.Field != "result_level" && input.Field != "task_label" {
 		return RuleCondition{}, invalid("rule condition field is invalid")
 	}

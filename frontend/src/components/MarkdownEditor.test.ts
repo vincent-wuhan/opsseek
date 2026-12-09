@@ -4,6 +4,7 @@ import MarkdownEditor from './MarkdownEditor.svelte';
 
 const { MockVditor } = vi.hoisted(() => ({
   MockVditor: class {
+    static instances = 0;
     static lastPreview:
       | {
           markdown?: { codeBlockPreview?: boolean };
@@ -26,6 +27,7 @@ const { MockVditor } = vi.hoisted(() => ({
         after?: () => void;
       }
     ) {
+      MockVditor.instances += 1;
       this.value = options.value ?? '';
       this.input = options.input;
       MockVditor.lastPreview = options.preview;
@@ -66,6 +68,7 @@ vi.mock('vditor', () => ({ default: MockVditor }));
 let component: ReturnType<typeof mount>;
 afterEach(async () => {
   if (component) await unmount(component);
+  MockVditor.instances = 0;
   document.body.innerHTML = '';
 });
 
@@ -104,6 +107,7 @@ it('keeps source intact when switching modes and preserves tables and code after
   await new Promise((resolve) => setTimeout(resolve, 20));
   flushSync();
   click('切换至 Markdown 源码');
+  expect(MockVditor.instances).toBe(1);
   const updated = document.querySelector('textarea')!.value;
   expect(updated).toContain('修改标题');
   expect(updated).toContain('数据库');
@@ -124,6 +128,30 @@ it('retains unsupported Markdown in source mode instead of dropping it', () => {
     )?.disabled
   ).toBe(true);
   expect(document.querySelector('textarea')!.value).toBe(source);
+});
+
+it('allows Markdown comment examples to switch modes without losing their text', async () => {
+  const marker =
+    '<!-- inspection-result: normal|reminder|warning|critical; notify|skip; reason -->';
+  component = mount(MarkdownEditor, {
+    target: document.body,
+    props: { value: `## Result\n\n\`${marker}\`` }
+  });
+  flushSync();
+  const visualButton = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="切换至所见即所得"]'
+  )!;
+  expect(visualButton.disabled).toBe(false);
+  visualButton.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushSync();
+  document
+    .querySelector<HTMLButtonElement>(
+      'button[aria-label="切换至 Markdown 源码"]'
+    )!
+    .click();
+  flushSync();
+  expect(document.querySelector('textarea')!.value).toContain(marker);
 });
 
 it('preserves SKILL.md frontmatter while visually editing its Markdown body', async () => {
@@ -160,7 +188,7 @@ it('keeps formatting actions and mode controls in the editor toolbar', () => {
     props: { value: '# 标题' }
   });
   flushSync();
-  expect(document.querySelectorAll('.editor-toolbar-button')).toHaveLength(18);
+  expect(document.querySelectorAll('.editor-toolbar-button')).toHaveLength(19);
   expect(
     document.querySelector('select[aria-label="当前代码块语言"]')
   ).toBeNull();

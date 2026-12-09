@@ -50,7 +50,7 @@ func (s *Service) Available(ctx context.Context, scopeID string, purpose Purpose
 			}
 			models := make([]AvailableModel, 0)
 			for _, model := range provider.Config.Models {
-				if model.Enabled && len(missingCapabilities(model, requiredCapabilities(purpose))) == 0 {
+				if model.Enabled && model.Status != "disabled" && len(missingCapabilities(model, requiredCapabilities(purpose))) == 0 {
 					models = append(models, AvailableModel{Name: model.Name, ContextWindowTokens: model.ContextWindowTokens, Capabilities: model.Capabilities})
 				}
 			}
@@ -122,6 +122,20 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, patch ProviderP
 		}
 		patch.Name = &value
 	}
+	if patch.Status != nil {
+		status := strings.TrimSpace(*patch.Status)
+		if status != "active" && status != "disabled" {
+			return Provider{}, invalid("provider status must be active or disabled")
+		}
+		patch.Status = &status
+		if status == "disabled" && current.Status != "disabled" {
+			if checker, ok := s.providers.(interface { IsProviderReferenced(context.Context, string) (bool, error) }); ok {
+				referenced, checkErr := checker.IsProviderReferenced(ctx, current.ID)
+				if checkErr != nil { return Provider{}, checkErr }
+				if referenced { return Provider{}, invalid("provider is referenced by an active binding and cannot be disabled") }
+			}
+		}
+	}
 	if patch.Config != nil {
 		normalizeProviderInput(patch.Config)
 		if err := validateProviderConfig(*patch.Config); err != nil {
@@ -152,6 +166,13 @@ func normalizeProviderInput(config *ProviderConfig) {
 	}
 	for index := range config.Models {
 		model := &config.Models[index]
+		if model.Status == "" {
+			model.Status = "active"
+			if !model.Enabled {
+				model.Status = "disabled"
+			}
+		}
+		model.Enabled = model.Status != "disabled"
 		model.Tags = normalizeModelTags(model.Tags)
 		model.Capabilities = normalizeModelTags(model.Capabilities)
 		if len(model.Tags) == 0 {
@@ -398,6 +419,9 @@ func validateProviderConfig(config ProviderConfig) error {
 	}
 	names := make([]string, 0, len(config.Models))
 	for _, item := range config.Models {
+		if item.Status != "active" && item.Status != "disabled" {
+			return invalid("provider model status must be active or disabled")
+		}
 		if strings.TrimSpace(item.Name) == "" || item.ContextWindowTokens <= 0 || item.Temperature < 0 || item.Temperature > 2 {
 			return invalid("every provider model requires a name and positive context_window_tokens")
 		}
@@ -416,7 +440,7 @@ func validateProviderConfig(config ProviderConfig) error {
 	}
 	if config.DefaultModel != "" {
 		selected, ok := findModel(config.Models, config.DefaultModel)
-		if !ok || !selected.Enabled {
+		if !ok || !selected.Enabled || selected.Status == "disabled" {
 			return invalid("default_model must reference an enabled model")
 		}
 	}
@@ -445,10 +469,10 @@ func findModel(models []ProviderModel, name string) (ProviderModel, bool) {
 func findEnabledModel(models []ProviderModel, name string) (ProviderModel, bool) {
 	if name != "" {
 		item, ok := findModel(models, name)
-		return item, ok && item.Enabled
+		return item, ok && item.Enabled && item.Status != "disabled"
 	}
 	for _, item := range models {
-		if item.Enabled {
+		if item.Enabled && item.Status != "disabled" {
 			return item, true
 		}
 	}

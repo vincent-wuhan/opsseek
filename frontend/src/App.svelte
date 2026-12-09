@@ -435,7 +435,7 @@
         await Promise.all([
           api.platform(),
           api.teams(),
-          api.schemas(),
+          api.schemas().catch(() => []),
           api.resources()
         ]);
       platform = loadedPlatform;
@@ -1517,7 +1517,6 @@
       {:else if view === 'expert'}
         {#if ExpertsPage}<ExpertsPage
           profiles={experts}
-          {projects}
           {resources}
           {skills}
           scopeId={selectedScopeId}

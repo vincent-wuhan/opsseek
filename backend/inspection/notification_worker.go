@@ -47,6 +47,7 @@ func (w *NotificationWorker) RunOnce(ctx context.Context) (bool, error) {
 			if decodeErr != nil {
 				err = fmt.Errorf("decrypt notification channel configuration: %w", decodeErr)
 			} else {
+				config["__body_format"] = job.BodyFormat
 				subject, message := job.Subject, job.Message
 				if strings.TrimSpace(subject) == "" {
 					subject = "OpsSeek 巡检报告 · " + task.Name

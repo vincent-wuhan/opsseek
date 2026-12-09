@@ -107,13 +107,13 @@ func TestHybridSkillReaderAuthorizationBudgetAndDedup(t *testing.T) {
 	}
 
 	request = hybridRequest()
-	request.ResolvedExpert = &Expert{ScopeMode: "selected", ResolvedResourceIDs: []string{"outside-expert"}}
+	request.ResolvedExpert = &Expert{Description: "general expert context"}
 	if err = runtime.activateSkills(hybridContext(), &request, func(Event) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	discoverDatabase(t, request)
-	if _, err = readerOf(t, request).Invoke(context.Background(), readArgs()); err == nil {
-		t.Fatal("expert scope bypassed")
+	if _, err = readerOf(t, request).Invoke(context.Background(), readArgs()); err != nil {
+		t.Fatalf("expert must not narrow caller-selected targets: %v", err)
 	}
 
 	request = hybridRequest()

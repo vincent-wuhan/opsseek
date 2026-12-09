@@ -6,7 +6,6 @@
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
-  import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import {
@@ -25,6 +24,7 @@
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
+  import { Power, PowerOff } from 'lucide-svelte';
 
   export let scopeId = '';
   export let executableTargets: Resource[] = [];
@@ -62,12 +62,11 @@
   let expertGroupId = '';
   let expertChoice = '';
   let skillId = '';
-  let labels = '{}';
-  let taskLabels = '{}';
+  let taskLabels: string[] = [];
   let timeoutSeconds = 120;
   let retries = 1;
   let maxToolCalls = 12;
-  let maxTokens = 20000;
+  let maxTokens = 1000000;
   let busy = false;
   let editingId = '';
   let editingTask: InspectionTask | undefined;
@@ -101,7 +100,7 @@
 使用中文 Markdown：先给状态摘要，再用表格或列表列出关键指标、证据与采集时间，最后列出异常、未覆盖项和建议。仅需状态汇报时，不必强行寻找故障。
 
 ## 结果标记
-在报告最后单独添加 <!-- inspection-result: normal|reminder|warning|critical; notify|skip; 原因 -->。正常表示未发现需关注问题，提醒表示低风险关注或后续检查建议，警告表示需要处理的问题，严重仅用于服务不可用、数据丢失或安全等高影响风险。结果级别与是否请求通知独立，通知由平台规则统一路由。`;
+在报告最后单独添加 \`<!-- inspection-result: normal|reminder|warning|critical; notify|skip; 原因 -->\`。正常表示未发现需关注问题，提醒表示低风险关注或后续检查建议，警告表示需要处理的问题，严重仅用于服务不可用、数据丢失或安全等高影响风险。结果级别与是否请求通知独立，通知由平台规则统一路由。`;
   let loadedScopeId = '';
   let loading = false;
   const taskColumns: ReadonlyTableColumn[] = [
@@ -137,23 +136,73 @@
     ...selectableTeams.map((team) => ({
       value: `scope:${team.scope.id}`,
       label: team.name,
-      description: '团队'
+      description: '团队',
+      searchFields: {
+        name: team.name,
+        type: '团队',
+        level: '团队',
+        label: Object.entries(team.labels ?? {})
+          .map(([key, value]) => `${key}=${value}`)
+          .join(' ')
+      }
     })),
     ...selectableProjects.map((project) => ({
       value: `scope:${project.scope.id}`,
       label: project.name,
-      description: '项目'
+      description: '项目',
+      searchFields: {
+        name: project.name,
+        type: '项目',
+        level: '项目',
+        label: Object.entries(project.labels ?? {})
+          .map(([key, value]) => `${key}=${value}`)
+          .join(' ')
+      }
     })),
     ...executableTargets.map((target) => ({
       value: `resource:${target.id}`,
       label: target.name,
-      description: `资源 · ${target.kind}`
+      description: `资源 · ${target.kind}`,
+      searchFields: {
+        name: target.name,
+        type: `资源 ${target.kind} ${target.subtype ?? ''}`,
+        level: scopeName(target.scope_id),
+        endpoint: [
+          target.config.endpoint,
+          target.config.url,
+          target.config.host,
+          ...(Array.isArray(target.config.brokers) ? target.config.brokers : [])
+        ]
+          .filter((item) => typeof item === 'string')
+          .join(' '),
+        label: Object.entries(target.labels ?? {})
+          .map(([key, value]) => `${key}=${value}`)
+          .join(' ')
+      }
     })),
     ...applications.map((application) => ({
       value: `application:${application.id}`,
       label: application.name,
-      description: `应用 · ${application.runtime_kind}`
+      description: `应用 · ${application.runtime_kind}`,
+      searchFields: {
+        name: application.name,
+        type: `应用 ${application.runtime_kind}`,
+        level: '应用',
+        endpoint: application.instances
+          .flatMap((instance) => instance.endpoints ?? [])
+          .join(' '),
+        label: Object.entries(application.labels ?? {})
+          .map(([key, value]) => `${key}=${value}`)
+          .join(' ')
+      }
     }))
+  ];
+  const targetSearchFields = [
+    { key: 'name', label: '名称', placeholder: '输入名称' },
+    { key: 'type', label: '类型', placeholder: '团队、项目、资源或应用类型' },
+    { key: 'endpoint', label: '端点', placeholder: '输入端点' },
+    { key: 'label', label: '标签', placeholder: '输入标签或 key=value' },
+    { key: 'level', label: '级别', placeholder: '输入平台、团队、项目或应用' }
   ];
   $: expertChoiceOptions = [
     ...expertOptions.map((item) => ({
@@ -275,8 +324,9 @@
       ...targetIds.map((id) => `resource:${id}`),
       ...applicationIds.map((id) => `application:${id}`)
     ];
-    labels = JSON.stringify(task.target_labels ?? {});
-    taskLabels = JSON.stringify(task.labels ?? {});
+    taskLabels = Object.entries(task.labels ?? {}).map(([key, value]) =>
+      value ? `${key}=${value}` : key
+    );
     skillId = task.skill_id ?? '';
     expertId = task.expert_id ?? '';
     expertGroupId = task.expert_group_id ?? '';
@@ -300,8 +350,7 @@
     targetIds = [];
     applicationIds = [];
     selectedTargets = [];
-    labels = '{}';
-    taskLabels = '{}';
+    taskLabels = [];
     skillId = '';
     expertId = '';
     expertGroupId = '';
@@ -309,7 +358,7 @@
     timeoutSeconds = 120;
     retries = 1;
     maxToolCalls = 12;
-    maxTokens = 20000;
+    maxTokens = 1000000;
     taskDialogOpen = false;
   }
   function addTask() {
@@ -333,6 +382,16 @@
     expertId = value.startsWith('expert:') ? value.slice(7) : '';
     expertGroupId = value.startsWith('group:') ? value.slice(6) : '';
   }
+  function taskLabelsObject(values: string[]) {
+    return Object.fromEntries(
+      values.map((item) => {
+        const separator = item.indexOf('=');
+        return separator < 0
+          ? [item, '']
+          : [item.slice(0, separator).trim(), item.slice(separator + 1).trim()];
+      })
+    );
+  }
   async function createTask(status = 'active', debug = false) {
     busy = true;
     onError('');
@@ -347,8 +406,8 @@
         target_scope_ids: targetScopeIds,
         target_resource_ids: targetIds,
         target_application_ids: applicationIds,
-        target_labels: JSON.parse(labels),
-        labels: JSON.parse(taskLabels),
+        target_labels: {},
+        labels: taskLabelsObject(taskLabels),
         expert_id: expertId || undefined,
         expert_group_id: expertGroupId || undefined,
         skill_id: skillId || undefined,
@@ -379,7 +438,7 @@
         if (submittedScope !== scopeId) return;
         tasks = [created, ...tasks.filter((task) => task.id !== created.id)];
         resetEditor();
-        onNotice(status === 'draft' ? '草稿已保存。' : '巡检任务已保存。');
+        onNotice(status === 'disabled' ? '巡检任务已暂存并停用。' : '巡检任务已保存。');
         return;
       }
       await load();
@@ -496,7 +555,7 @@
         class="secondary"
         type="button"
         disabled={busy}
-        on:click={() => createTask('draft')}>暂存</button
+        on:click={() => createTask('disabled')}>暂存</button
       >
     </svelte:fragment>
     <form
@@ -504,7 +563,7 @@
       class="stack-form inspection-task-form"
       on:submit|preventDefault={() => createTask()}
     >
-      <div class="form-grid">
+      <div class="form-grid inspection-primary-fields">
         <FormField label="任务名称" required
           ><TextInput bind:value={name} required maxlength={200} /></FormField
         >
@@ -515,36 +574,36 @@
             placeholder="0 * * * *"
           /></FormField
         >
+        <FormField className="inspection-task-label-field" label="任务标签（通知规则匹配）">
+          <DropdownSelect
+            value={taskLabels}
+            options={taskLabels.map((value) => ({ value, label: value }))}
+            multiple
+            allowCustom
+            taggedSelection
+            compactTags
+            placeholder="输入标签或 key=value 后按回车"
+            ariaLabel="任务标签"
+            on:change={(event) => (taskLabels = event.detail as string[])}
+          />
+        </FormField>
       </div>
       <FormField label="巡检目标" required
         ><DropdownSelect
           value={selectedTargets}
           options={targetOptions}
           multiple
+          selectionBehavior="add-only"
           searchable
+          fieldSearchable
+          fieldOptions={targetSearchFields}
           taggedSelection
           placeholder="选择团队、项目、资源或应用，可多选"
           ariaLabel="巡检目标"
           on:change={(event) => updateTargets(event.detail as string[])}
         /></FormField
       >
-      <div class="form-grid">
-        <FormField label="标签筛选（JSON 对象）"
-          ><TextArea
-            rows={2}
-            bind:value={labels}
-            ariaLabel="目标标签筛选"
-          /></FormField
-        >
-        <FormField label="任务标签（通知规则匹配）"
-          ><TextArea
-            rows={2}
-            bind:value={taskLabels}
-            ariaLabel="任务标签"
-          /></FormField
-        >
-      </div>
-      <div class="form-grid">
+      <div class="form-grid inspection-assignment-fields">
         <FormField label="使用技能"
           ><DropdownSelect
             bind:value={skillId}
@@ -567,7 +626,7 @@
       </div>
       <FormField label="任务描述（可选）" asLabel={false}
         ><MarkdownEditor
-          rows={8}
+          rows={12}
           bind:value={description}
           ariaLabel="任务描述"
           disabled={busy}
@@ -577,7 +636,7 @@
         <small class="muted">描述、技能、专家或专家组至少填写一项。</small>
         <button
           type="button"
-          class="quiet-button"
+          class="inspection-template-link"
           disabled={busy}
           on:click={() =>
             (description = description
@@ -609,16 +668,13 @@
               max="100"
               bind:value={maxToolCalls}
             /></FormField
-          ><FormField label="Token 总预算"
+          ><FormField label="Token 预算"
             ><TextInput
               type="number"
               min="1"
-              max="200000"
+              max="1000000"
               bind:value={maxTokens}
             />
-            <small class="muted"
-              >整次执行输入与输出 Token 的累计上限，不是上下文窗口大小。</small
-            >
           </FormField>
         </div>
       </details>
@@ -675,10 +731,15 @@
                 disabled={busy || task.status !== 'active'}
                 on:click|stopPropagation={() => runTask(task)}>立即运行</button
               ><button
-                class="quiet-button"
+                class="icon-button"
                 disabled={busy}
                 on:click|stopPropagation={() => setStatus(task)}
-                >{task.status === 'active' ? '停用' : '启用'}</button
+                data-tooltip={task.status === 'active' ? '停用任务' : '启用任务'}
+                aria-label={task.status === 'active' ? '停用任务' : '启用任务'}
+                ><svelte:component
+                  this={task.status === 'active' ? PowerOff : Power}
+                  size={15}
+                /></button
               ><button
                 class="secondary"
                 disabled={busy}
@@ -864,12 +925,29 @@
   .inspection-task-form {
     gap: 14px;
   }
+  .inspection-primary-fields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .inspection-task-label-field {
+    grid-column: span 2;
+  }
+  .inspection-assignment-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .inspection-description-actions,
   .inspection-task-heading-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+  }
+  .inspection-template-link {
+    padding: 0;
+    border: 0;
+    color: var(--theme-accent);
+    background: transparent;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .inspection-debug-button {
     justify-self: start;
@@ -880,6 +958,12 @@
     max-height: min(800px, calc(100vh - 32px));
   }
   @media (max-width: 760px) {
+    .inspection-primary-fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .inspection-assignment-fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
     .advanced-fields {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -904,6 +988,15 @@
     }
   }
   @media (max-width: 640px) {
+    .inspection-primary-fields {
+      grid-template-columns: 1fr;
+    }
+    .inspection-task-label-field {
+      grid-column: auto;
+    }
+    .inspection-assignment-fields {
+      grid-template-columns: 1fr;
+    }
     .inspection-metrics {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

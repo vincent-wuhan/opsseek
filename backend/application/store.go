@@ -838,8 +838,8 @@ func (s *store) DiagnosticContext(ctx context.Context, scopeID, applicationID st
 			continue
 		}
 		resources = append(resources, DiagnosticResource{
-			ID: instance.TargetResourceID, Type: diagnosticResourceType(resource.Kind, resource.DisplayName), Name: resource.Name, Kind: resource.Kind,
-			Domain: diagnosticResourceDomain(resource.Kind), Tags: diagnosticResourceTags(resource.Kind, resource.DisplayName),
+			ID: instance.TargetResourceID, Type: diagnosticResourceType(resource.Kind, resource.SchemaName), Name: resource.Name, Kind: resource.Kind,
+			Domain: diagnosticResourceDomain(resource.Kind), Tags: diagnosticResourceTags(resource.Kind, resource.SchemaName),
 			Relation: "runtime", RuntimeKind: instance.RuntimeKind, Status: instance.Status,
 			Binding: sanitizeInstanceSelector(instance.RuntimeKind, instance.Selector), LogBinding: sanitizeInstanceLogBinding(instance.LogBinding),
 		})
@@ -850,8 +850,8 @@ func (s *store) DiagnosticContext(ctx context.Context, scopeID, applicationID st
 			continue
 		}
 		resources = append(resources, DiagnosticResource{
-			ID: dependency.TargetResourceID, Type: diagnosticResourceType(resource.Kind, resource.DisplayName), Name: resource.Name, Kind: resource.Kind,
-			Domain: diagnosticResourceDomain(resource.Kind), Tags: diagnosticResourceTags(resource.Kind, resource.DisplayName),
+			ID: dependency.TargetResourceID, Type: diagnosticResourceType(resource.Kind, resource.SchemaName), Name: resource.Name, Kind: resource.Kind,
+			Domain: diagnosticResourceDomain(resource.Kind), Tags: diagnosticResourceTags(resource.Kind, resource.SchemaName),
 			Relation: "association", Status: dependency.Status, Binding: sanitizeBinding(dependency.DependencyKind, dependency.Binding),
 		})
 	}
@@ -882,9 +882,9 @@ func diagnosticInstances(items []Instance, allowed map[string]diagnosticResource
 		}
 		result = append(result, DiagnosticInstance{
 			Endpoints: item.Endpoints, EndpointsPending: item.EndpointsPending,
-			ID: item.ID, Type: diagnosticResourceType(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].DisplayName), Name: item.Name, RuntimeKind: item.RuntimeKind, TargetResourceID: item.TargetResourceID,
+			ID: item.ID, Type: diagnosticResourceType(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].SchemaName), Name: item.Name, RuntimeKind: item.RuntimeKind, TargetResourceID: item.TargetResourceID,
 			TargetResourceName: item.TargetResourceName, TargetResourceKind: item.TargetResourceKind,
-			TargetResourceDomain: diagnosticResourceDomain(allowed[item.TargetResourceID].Kind), TargetResourceTags: diagnosticResourceTags(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].DisplayName),
+			TargetResourceDomain: diagnosticResourceDomain(allowed[item.TargetResourceID].Kind), TargetResourceTags: diagnosticResourceTags(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].SchemaName),
 			Selector: sanitizeInstanceSelector(item.RuntimeKind, item.Selector), LogBinding: sanitizeInstanceLogBinding(item.LogBinding), Status: item.Status,
 		})
 	}
@@ -898,8 +898,8 @@ func diagnosticDependencies(items []Dependency, allowed map[string]diagnosticRes
 			continue
 		}
 		result = append(result, DiagnosticDependency{
-			ID: item.ID, Type: diagnosticResourceType(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].DisplayName), TargetResourceID: item.TargetResourceID, TargetResourceName: item.TargetResourceName,
-			TargetResourceKind: item.TargetResourceKind, TargetResourceDomain: diagnosticResourceDomain(allowed[item.TargetResourceID].Kind), TargetResourceTags: diagnosticResourceTags(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].DisplayName), DependencyKind: item.DependencyKind,
+			ID: item.ID, Type: diagnosticResourceType(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].SchemaName), TargetResourceID: item.TargetResourceID, TargetResourceName: item.TargetResourceName,
+			TargetResourceKind: item.TargetResourceKind, TargetResourceDomain: diagnosticResourceDomain(allowed[item.TargetResourceID].Kind), TargetResourceTags: diagnosticResourceTags(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].SchemaName), DependencyKind: item.DependencyKind,
 			Binding: sanitizeBinding(item.DependencyKind, item.Binding), Required: item.Required, Status: item.Status,
 		})
 	}
@@ -907,9 +907,9 @@ func diagnosticDependencies(items []Dependency, allowed map[string]diagnosticRes
 }
 
 type diagnosticResourceMetadata struct {
-	Name        string
-	Kind        string
-	DisplayName string
+	Name       string
+	Kind       string
+	SchemaName string
 }
 
 func (s *store) diagnosticResources(ctx context.Context, scopeID string, item Application) (map[string]diagnosticResourceMetadata, error) {
@@ -932,7 +932,7 @@ func (s *store) diagnosticResources(ctx context.Context, scopeID string, item Ap
 		return result, nil
 	}
 	query, args := appendResourceScopeVisibility(
-		`SELECT r.id::text,r.name,r.kind,COALESCE(NULLIF(rs.display_name,''),r.kind) FROM resources r LEFT JOIN resource_schemas rs ON rs.kind=r.kind AND rs.version=r.schema_version WHERE r.id=ANY($1::text[]) AND resource_scope_contains(r.scope_id,$2::text) AND r.deleted_at IS NULL`,
+		`SELECT r.id::text,r.name,r.kind,COALESCE(NULLIF(rs.name,''),r.kind) FROM resources r LEFT JOIN resource_schemas rs ON rs.kind=r.kind AND rs.version=r.schema_version WHERE r.id=ANY($1::text[]) AND resource_scope_contains(r.scope_id,$2::text) AND r.deleted_at IS NULL`,
 		[]any{ids, scopeID}, ctx, "r",
 	)
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -943,7 +943,7 @@ func (s *store) diagnosticResources(ctx context.Context, scopeID string, item Ap
 	for rows.Next() {
 		var id string
 		var metadata diagnosticResourceMetadata
-		if err := rows.Scan(&id, &metadata.Name, &metadata.Kind, &metadata.DisplayName); err != nil {
+		if err := rows.Scan(&id, &metadata.Name, &metadata.Kind, &metadata.SchemaName); err != nil {
 			return nil, fmt.Errorf("scan diagnostic application resource: %w", err)
 		}
 		result[id] = metadata

@@ -18,6 +18,7 @@ type Runtime struct {
 	plans              PlanResolver
 	gateway            *PolicyGateway
 	store              EventStore
+	retriever          KnowledgeRetriever
 	active             sync.Map
 	executionSlotsOnce sync.Once
 	executionSlots     chan struct{}
@@ -85,6 +86,11 @@ func (r *Runtime) ResolveExpertGroupVersion(ctx context.Context, scopeID, groupI
 // the only model and tool execution.
 func (r *Runtime) WithPlanResolver(resolver PlanResolver) *Runtime {
 	r.plans = resolver
+	return r
+}
+
+func (r *Runtime) WithKnowledgeRetriever(retriever KnowledgeRetriever) *Runtime {
+	r.retriever = retriever
 	return r
 }
 
@@ -247,11 +253,11 @@ func (r *Runtime) activateSkills(ctx context.Context, request *Request, sink Eve
 			}
 		}
 	}
-	if request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
-		sections = append(sections, "## 执行专家\n"+strings.TrimSpace(request.ResolvedExpert.Instruction))
+	if request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Description) != "" {
+		sections = append(sections, "## 专家描述\n"+strings.TrimSpace(request.ResolvedExpert.Description))
 	}
-	if request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Instruction) != "" {
-		sections = append(sections, "## 执行专家组\n"+strings.TrimSpace(request.ResolvedExpertGroup.Instruction))
+	if request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Description) != "" {
+		sections = append(sections, "## 专家组描述\n"+strings.TrimSpace(request.ResolvedExpertGroup.Description))
 	}
 	for _, item := range activated {
 		if item.source == "expert" {
@@ -475,11 +481,11 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		}
 		request.ResolvedExpertGroup = &group
 	}
-	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Instruction) != "" {
-		request.Instruction = joinInstructions(request.ResolvedExpertGroup.Instruction, request.Instruction)
+	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Description) != "" {
+		request.Instruction = joinInstructions(request.ResolvedExpertGroup.Description, request.Instruction)
 	}
-	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
-		request.Instruction = joinInstructions(request.ResolvedExpert.Instruction, request.Instruction)
+	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Description) != "" {
+		request.Instruction = joinInstructions(request.ResolvedExpert.Description, request.Instruction)
 	}
 	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection {
 		bindings := []SkillBinding(nil)
@@ -520,11 +526,39 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 			return failedRuntimeError(request, sink, "capability_reference", err)
 		}
 	}
-	if request.ResolvedExpert != nil && request.ResolvedExpert.ScopeMode == "selected" {
-		request.Context.ResourceIDs = intersectResourceIDs(request.Context.ResourceIDs, request.ResolvedExpert.ResolvedResourceIDs)
+	appendAuxiliaryResources := func(resourceIDs, knowledgeBaseIDs []string) {
+		seenResources := make(map[string]struct{}, len(request.Context.ResourceIDs)+len(resourceIDs))
+		for _, id := range request.Context.ResourceIDs {
+			seenResources[id] = struct{}{}
+		}
+		for _, id := range resourceIDs {
+			if _, exists := seenResources[id]; !exists {
+				request.Context.ResourceIDs = append(request.Context.ResourceIDs, id)
+				seenResources[id] = struct{}{}
+			}
+		}
+		seenKnowledgeBases := make(map[string]struct{}, len(request.Context.KnowledgeBaseIDs)+len(knowledgeBaseIDs))
+		for _, id := range request.Context.KnowledgeBaseIDs {
+			seenKnowledgeBases[id] = struct{}{}
+		}
+		for _, id := range knowledgeBaseIDs {
+			if _, exists := seenKnowledgeBases[id]; !exists {
+				request.Context.KnowledgeBaseIDs = append(request.Context.KnowledgeBaseIDs, id)
+				seenKnowledgeBases[id] = struct{}{}
+			}
+		}
 	}
-	if request.ResolvedExpertGroup != nil && request.ResolvedExpertGroup.ScopeMode == "selected" {
-		request.Context.ResourceIDs = intersectResourceIDs(request.Context.ResourceIDs, request.ResolvedExpertGroup.ResolvedResourceIDs)
+	if request.ResolvedExpert != nil {
+		appendAuxiliaryResources(request.ResolvedExpert.AuxiliaryResourceIDs, request.ResolvedExpert.KnowledgeBaseIDs)
+	}
+	if request.ResolvedExpertGroup != nil {
+		appendAuxiliaryResources(request.ResolvedExpertGroup.AuxiliaryResourceIDs, request.ResolvedExpertGroup.KnowledgeBaseIDs)
+		for _, member := range request.ResolvedExpertGroup.Members {
+			appendAuxiliaryResources(member.Expert.AuxiliaryResourceIDs, member.Expert.KnowledgeBaseIDs)
+		}
+	}
+	if len(request.Context.KnowledgeBaseIDs) > 0 && r.retriever != nil {
+		request.InternalTools = append(request.InternalTools, knowledgeSearchTool(r.retriever, request.ScopeID, request.Context.KnowledgeBaseIDs))
 	}
 	if request.Purpose == PurposeDiagnosis || request.Purpose == PurposeInspection {
 		if err := r.activateSkills(ctx, &request, sink); err != nil {

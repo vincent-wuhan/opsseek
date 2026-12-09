@@ -68,21 +68,18 @@ func (r ExpertResolver) resolveGroup(ctx context.Context, scopeID, groupID, vers
 		return engine.ExpertGroup{}, err
 	}
 	if validator, ok := r.Catalog.(expertReferenceValidator); ok {
-		if err := validator.ValidateExpertReferences(ctx, scopeID, expertConfig{Instruction: config.Instruction, Version: 1, Enabled: config.Enabled, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}); err != nil {
+		if err := validator.ValidateExpertReferences(ctx, scopeID, expertConfig{Description: config.Description, Version: 1, Enabled: config.Enabled, AuxiliaryResourceIDs: config.AuxiliaryResourceIDs}); err != nil {
 			return engine.ExpertGroup{}, err
 		}
 	}
-	resolved := engine.ExpertGroup{GroupID: item.ID, ExpertGroupVersionID: published.ID, ScopeID: item.ScopeID, Name: item.Name, Version: published.Version, Instruction: config.Instruction, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}
-	if config.ScopeMode == "selected" {
-		validator, ok := r.Catalog.(expertReferenceCatalog)
-		if !ok {
-			return engine.ExpertGroup{}, invalid("Expert group reference catalog is unavailable")
-		}
-		resolved.ResolvedResourceIDs, err = validator.ResolveExpertResources(ctx, scopeID, expertConfig{ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs})
-		if err != nil {
-			return engine.ExpertGroup{}, err
-		}
+	if config.Version != published.Version {
+		return engine.ExpertGroup{}, invalid("expert group version metadata does not match its published version")
 	}
+	mcpResourceIDs, knowledgeBaseIDs, err := classifyAuxiliaryResources(ctx, r.Catalog, scopeID, config.AuxiliaryResourceIDs)
+	if err != nil {
+		return engine.ExpertGroup{}, err
+	}
+	resolved := engine.ExpertGroup{GroupID: item.ID, ExpertGroupVersionID: published.ID, ScopeID: item.ScopeID, Name: item.Name, Version: published.Version, Description: config.Description, AuxiliaryResourceIDs: mcpResourceIDs, KnowledgeBaseIDs: knowledgeBaseIDs}
 	resolved.Revision = published.Revision
 	resolved.Members = make([]engine.ExpertGroupMember, 0, len(published.Members))
 	for _, member := range published.Members {
@@ -142,6 +139,7 @@ type ExpertGroupInput struct {
 type ExpertGroupPatch struct {
 	Description *string
 	Tags        *[]string
+	Status      *string
 }
 
 type ExpertGroupCatalog interface {
@@ -159,12 +157,10 @@ type ExpertGroupCatalog interface {
 func NewExpertGroupCatalog(pool *pgxpool.Pool) ExpertGroupCatalog { return &expertCatalog{pool: pool} }
 
 type expertGroupConfig struct {
-	Instruction    string   `json:"instruction"`
-	Enabled        bool     `json:"enabled"`
-	ScopeMode      string   `json:"scope_mode"`
-	ProjectIDs     []string `json:"project_ids"`
-	ApplicationIDs []string `json:"application_ids"`
-	ResourceIDs    []string `json:"resource_ids"`
+	Version              int      `json:"version"`
+	Description          string   `json:"description"`
+	Enabled              bool     `json:"enabled"`
+	AuxiliaryResourceIDs []string `json:"auxiliary_resource_ids"`
 }
 
 func (s *ExpertService) ListExpertGroups(ctx context.Context, scopeID string) ([]ExpertGroup, error) {
@@ -202,7 +198,7 @@ func (s *ExpertService) CreateExpertGroup(ctx context.Context, input ExpertGroup
 		return ExpertGroup{}, err
 	}
 	if validator, ok := s.Catalog.(expertReferenceCatalog); ok {
-		if err := validator.ValidateExpertReferences(ctx, input.ScopeID, expertConfig{Instruction: config.Instruction, Version: 1, Enabled: config.Enabled, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}); err != nil {
+		if err := validator.ValidateExpertReferences(ctx, input.ScopeID, expertConfig{Description: config.Description, Version: 1, Enabled: config.Enabled, AuxiliaryResourceIDs: config.AuxiliaryResourceIDs}); err != nil {
 			return ExpertGroup{}, err
 		}
 	}
@@ -235,6 +231,13 @@ func (s *ExpertService) UpdateExpertGroup(ctx context.Context, id string, patch 
 		}
 		patch.Tags = &tags
 	}
+	if patch.Status != nil {
+		status := strings.TrimSpace(*patch.Status)
+		if status != "active" && status != "disabled" {
+			return ExpertGroup{}, invalid("Expert group status is invalid")
+		}
+		patch.Status = &status
+	}
 	return groups.UpdateExpertGroup(ctx, item.ID, patch)
 }
 
@@ -260,7 +263,7 @@ func (s *ExpertService) saveGroupVersion(ctx context.Context, actorID, groupID, 
 		return ExpertGroupVersion{}, err
 	}
 	if validator, ok := s.Catalog.(expertReferenceCatalog); ok {
-		if err := validator.ValidateExpertReferences(ctx, item.ScopeID, expertConfig{Instruction: configValue.Instruction, Version: 1, Enabled: configValue.Enabled, ScopeMode: configValue.ScopeMode, ProjectIDs: configValue.ProjectIDs, ApplicationIDs: configValue.ApplicationIDs, ResourceIDs: configValue.ResourceIDs}); err != nil {
+		if err := validator.ValidateExpertReferences(ctx, item.ScopeID, expertConfig{Description: configValue.Description, Version: 1, Enabled: configValue.Enabled, AuxiliaryResourceIDs: configValue.AuxiliaryResourceIDs}); err != nil {
 			return ExpertGroupVersion{}, err
 		}
 	}
@@ -332,18 +335,18 @@ func parseExpertGroupConfig(value map[string]any) (expertGroupConfig, error) {
 	if err := json.Unmarshal(encoded, &config); err != nil {
 		return expertGroupConfig{}, invalid("Expert group config is invalid")
 	}
-	if strings.TrimSpace(config.Instruction) == "" || !config.Enabled {
-		return expertGroupConfig{}, invalid("Expert group instruction is required and it must be enabled")
+	if !config.Enabled {
+		return expertGroupConfig{}, invalid("Expert group must be enabled")
 	}
-	normalized := expertConfig{Instruction: config.Instruction, Version: 1, Enabled: config.Enabled, ScopeMode: config.ScopeMode, ProjectIDs: config.ProjectIDs, ApplicationIDs: config.ApplicationIDs, ResourceIDs: config.ResourceIDs}
+	if config.Version < 1 {
+		return expertGroupConfig{}, invalid("Expert group version must be positive")
+	}
+	normalized := expertConfig{Description: config.Description, Version: 1, Enabled: config.Enabled, AuxiliaryResourceIDs: config.AuxiliaryResourceIDs}
 	if err := normalizeExpertConfig(&normalized); err != nil {
 		return expertGroupConfig{}, err
 	}
-	config.Instruction = strings.TrimSpace(normalized.Instruction)
-	config.ScopeMode = normalized.ScopeMode
-	config.ProjectIDs = normalized.ProjectIDs
-	config.ApplicationIDs = normalized.ApplicationIDs
-	config.ResourceIDs = normalized.ResourceIDs
+	config.Description = normalized.Description
+	config.AuxiliaryResourceIDs = normalized.AuxiliaryResourceIDs
 	return config, nil
 }
 

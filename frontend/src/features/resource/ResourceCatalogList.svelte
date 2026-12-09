@@ -2,7 +2,7 @@
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import ConnectionTest from '../../components/ConnectionTest.svelte';
-  import { Pencil, Trash2 } from 'lucide-svelte';
+  import { Pencil, Power, PowerOff, Trash2 } from 'lucide-svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import ResourceTagList from '../../components/ResourceTagList.svelte';
   import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
@@ -38,6 +38,7 @@
   export let onTestConnection: (resource: Resource) => void = () => {};
   export let onEdit: (resource: Resource) => void = () => {};
   export let onDelete: (resource: Resource) => void = () => {};
+  export let onToggleStatus: (resource: Resource) => void = () => {};
 
   const columns: ReadonlyTableColumn[] = [
     { key: 'resource', label: '资源', width: '300px' },
@@ -163,6 +164,18 @@
       >
     {:else if column.key === 'actions'}
       <span class="resource-row-actions" aria-label="资源操作"
+        ><button
+          class="icon-button"
+          type="button"
+          on:click|stopPropagation={() => onToggleStatus(resource)}
+          disabled={busy || !resourceCanManage(resource, 'resource:update')}
+          data-tooltip={resource.status === 'active' ? '停用资源' : '启用资源'}
+          aria-label={resource.status === 'active' ? '停用资源' : '启用资源'}
+          ><svelte:component
+            this={resource.status === 'active' ? PowerOff : Power}
+            size={15}
+            aria-hidden="true"
+          /></button
         ><button
           class="icon-button edit-action"
           type="button"

@@ -4,6 +4,7 @@
     Bold,
     Code2,
     CodeXml,
+    Eraser,
     Eye,
     Heading2,
     Image,
@@ -120,6 +121,19 @@
   function insertMarkdown(before: string, after = '', visualMarkdown = before) {
     if (visual) insertVisual(visualMarkdown);
     else void insertSource(before, after);
+  }
+
+  function clearEditor() {
+    if (visual && visualEditor && visualReady) {
+      visualEditor.setValue('');
+      frontmatter = '';
+      value = '';
+      lastValue = '';
+      lastVisualBody = '';
+      queueMicrotask(renderCodeBlocks);
+      return;
+    }
+    value = '';
   }
 
   function codeBlockFrom(target: EventTarget | null) {
@@ -346,7 +360,7 @@
   }
 
   function mountVisual() {
-    if (!visual || visualEditor || !visualHost) return;
+    if (visualEditor || !visualHost) return;
     const parsed = splitFrontmatter(value);
     frontmatter = parsed.frontmatter;
     const instance = new Vditor(visualHost, {
@@ -427,15 +441,19 @@
   }
 
   function showSource() {
-    destroyVisual();
+    if (visualEditor && visualReady) {
+      const markdown = visualEditor.getValue();
+      value = joinFrontmatter(markdown);
+      lastValue = value;
+      lastVisualBody = markdown;
+    }
     visual = false;
   }
 
   // Preserve constructs that are not safe to round-trip through a visual editor.
-  $: sourceOnly =
-    /<\/?(?!(?:u|sup|sub)\b)[A-Za-z][^>]*>|<!--|^\[\^[^\]]+\]:/m.test(
-      splitFrontmatter(value).body
-    );
+  $: sourceOnly = /<\/?(?!(?:u|sup|sub)\b)[A-Za-z][^>]*>|^\[\^[^\]]+\]:/m.test(
+    splitFrontmatter(value).body
+  );
   $: if (sourceOnly && visual) showSource();
   $: if (visualEditor && visualReady && value !== lastValue) {
     const parsed = splitFrontmatter(value);
@@ -606,6 +624,14 @@
         {disabled}
         on:click={() => insertMarkdown('\n---\n')}><Minus size={15} /></button
       >
+      <button
+        type="button"
+        class="editor-toolbar-button"
+        aria-label="清空内容"
+        data-tooltip="清空内容"
+        {disabled}
+        on:click={clearEditor}><Eraser size={15} /></button
+      >
       <span class="editor-toolbar-separator"></span>
       <button
         type="button"
@@ -632,16 +658,21 @@
     {#if sourceOnly && !visual}<small class="editor-source-warning"
         >内容含原始 HTML 或脚注，请使用 Markdown 模式编辑，以保留原始内容。</small
       >{/if}
-    {#if !visual}<TextArea
-        bind:value
-        bind:element={sourceElement}
-        className="markdown-editor-source"
-        {rows}
-        {ariaLabel}
-        {placeholder}
-        {disabled}
-        {required}
-      />{:else}<div class="vditor-editor" bind:this={visualHost}></div>{/if}
+    <TextArea
+      bind:value
+      bind:element={sourceElement}
+      className={`markdown-editor-source ${visual ? 'editor-mode-hidden' : ''}`}
+      {rows}
+      {ariaLabel}
+      {placeholder}
+      {disabled}
+      {required}
+    />
+    <div
+      class="vditor-editor"
+      class:editor-mode-hidden={!visual}
+      bind:this={visualHost}
+    ></div>
     {#if activeCodeBlock}<label
         class="code-language-picker"
         bind:this={codeLanguagePicker}
@@ -666,6 +697,10 @@
   .markdown-editor {
     min-width: 0;
     width: 100%;
+    min-height: 12rem;
+    max-height: calc(100vh - 180px);
+    overflow: auto;
+    resize: vertical;
   }
   .editor-surface {
     position: relative;
@@ -774,6 +809,10 @@
     border-radius: 0 0 4px 4px;
     background: var(--theme-bg-input);
   }
+  .editor-mode-hidden,
+  .markdown-editor :global(.editor-mode-hidden) {
+    display: none !important;
+  }
   .markdown-editor.expanded .vditor-editor {
     height: calc(100vh - 250px);
     max-height: none;
@@ -791,7 +830,7 @@
     box-sizing: border-box;
     min-height: 0;
     overflow: hidden;
-    padding: 10px;
+    padding: 6px 4px;
     color: var(--theme-fg);
     background: var(--theme-bg-input);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -810,6 +849,7 @@
     line-height: 1.45 !important;
     color: inherit;
     background: transparent;
+    padding: 0 4px !important;
   }
   .vditor-editor :global(.vditor-wysiwyg strong) {
     color: var(--theme-fg-strong);
@@ -934,6 +974,7 @@
   .markdown-editor.fill-height {
     display: flex;
     flex-direction: column;
+    min-height: 0;
   }
   .markdown-editor.fill-height .editor-surface {
     flex: 1 1 auto;

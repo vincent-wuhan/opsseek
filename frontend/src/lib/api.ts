@@ -221,6 +221,7 @@ export interface Resource {
   agent_ref?: string;
   schema_version: number;
   name: string;
+  status: 'active' | 'disabled';
   external_uid?: string;
   source_resource_id?: string;
   labels: Record<string, string>;
@@ -261,7 +262,7 @@ export interface ResourceSchema {
     >;
   };
   status: string;
-  display_name: string;
+  name: string;
   description: string;
   icon: string;
 }
@@ -336,6 +337,7 @@ export interface ProviderModel {
   tags?: string[];
   capabilities?: string[];
   enabled: boolean;
+  status?: 'active' | 'disabled';
   priority?: number;
 }
 
@@ -592,6 +594,7 @@ export interface InspectionAlert {
 }
 
 export interface InspectionRuleCondition {
+  join_with_previous?: 'all' | 'any';
   field: 'scope_type' | 'result_level' | 'task_label';
   label_key?: string;
   operator:
@@ -607,12 +610,32 @@ export interface InspectionNotificationRule {
   status: 'active' | 'disabled';
   conditions: InspectionRuleCondition[];
   condition_match: 'all' | 'any';
+  active_days: ('workday' | 'non_workday' | 'holiday' | 'specific_date')[];
+  active_dates: string[];
   active_start?: string;
   active_end?: string;
   priority: number;
   subject_template: string;
   body_template: string;
   channel_ids: string[];
+  channel_templates: {
+    channel_id: string;
+    subject_template: string;
+    body_template: string;
+    body_format: 'plain' | 'markdown' | 'html';
+  }[];
+}
+export interface NotificationRecord {
+  id: string;
+  run_id: string;
+  channel_id: string;
+  channel_name: string;
+  status: string;
+  subject: string;
+  message: string;
+  error_message?: string;
+  created_at: string;
+  completed_at?: string;
 }
 export interface InspectionSummary {
   task_count: number;
@@ -1797,7 +1820,7 @@ export const api = {
   }) => request<ExpertCatalogItem>('api/v1/experts', json(body)),
   updateExpert: (
     expertId: string,
-    body: { description?: string; tags?: string[] }
+    body: { description?: string; tags?: string[]; status?: string }
   ) =>
     request<ExpertCatalogItem>(
       `api/v1/experts/${encodeURIComponent(expertId)}`,
@@ -1838,7 +1861,7 @@ export const api = {
   }) => request<ExpertGroupCatalogItem>('api/v1/expert-groups', json(body)),
   updateExpertGroup: (
     groupId: string,
-    body: { description?: string; tags?: string[] }
+    body: { description?: string; tags?: string[]; status?: string }
   ) =>
     request<ExpertGroupCatalogItem>(
       `api/v1/expert-groups/${encodeURIComponent(groupId)}`,
@@ -2014,6 +2037,10 @@ export const api = {
   inspectionNotificationRules: (scopeId: string) =>
     request<InspectionNotificationRule[]>(
       `api/v1/inspection-notification-rules?scope_id=${encodeURIComponent(scopeId)}`
+    ),
+  inspectionNotificationRecords: (ruleId: string, scopeId: string) =>
+    request<NotificationRecord[]>(
+      `api/v1/inspection-notification-rules/${encodeURIComponent(ruleId)}/notifications?scope_id=${encodeURIComponent(scopeId)}`
     ),
   createInspectionNotificationRule: (body: Record<string, unknown>) =>
     request<InspectionNotificationRule>(

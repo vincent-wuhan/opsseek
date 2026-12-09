@@ -112,6 +112,7 @@ type notificationRuleStore interface {
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
+	ListNotificationRecords(context.Context, string, string) ([]NotificationRecord, error)
 	DeleteNotificationRule(context.Context, string, string) error
 }
 
@@ -136,6 +137,7 @@ func (s *Service) WithNotificationSecurity(cipher secret.Cipher, providers notif
 }
 
 func (s *Service) CreateTask(ctx context.Context, input Task, actorID string) (Task, error) {
+	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
 	task, err := s.prepareTask(ctx, input)
 	if err != nil {
 		return Task{}, err
@@ -258,6 +260,36 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 }
 
 func (s *Service) UpdateTask(ctx context.Context, input Task, actorID string) (Task, error) {
+	existingTasks, err := s.store.ListTasks(ctx, input.ScopeID)
+	if err != nil {
+		return Task{}, err
+	}
+	found := false
+	for _, existing := range existingTasks {
+		if existing.ID != input.ID {
+			continue
+		}
+		found = true
+		if input.SkillID == existing.SkillID {
+			input.SkillVersionID = existing.SkillVersionID
+		} else {
+			input.SkillVersionID = ""
+		}
+		if input.ExpertID == existing.ExpertID {
+			input.ExpertVersionID = existing.ExpertVersionID
+		} else {
+			input.ExpertVersionID = ""
+		}
+		if input.ExpertGroupID == existing.ExpertGroupID {
+			input.ExpertGroupVersionID = existing.ExpertGroupVersionID
+		} else {
+			input.ExpertGroupVersionID = ""
+		}
+		break
+	}
+	if !found {
+		return Task{}, ErrNotFound
+	}
 	task, err := s.prepareTask(ctx, input)
 	if err != nil {
 		return Task{}, err
@@ -274,6 +306,7 @@ func (s *Service) UpdateTask(ctx context.Context, input Task, actorID string) (T
 // DebugTask freezes the submitted form without saving or scheduling it.
 func (s *Service) DebugTask(ctx context.Context, input Task, actorID string, now time.Time) (string, error) {
 	input.ID, input.Status, input.CreatedBy = "", TaskActive, actorID
+	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
 	input.Retries = 0
 	input.Cron = "0 * * * *"
 	task, err := s.prepareTask(ctx, input)
@@ -441,6 +474,17 @@ func (s *Service) ListNotificationRules(ctx context.Context, scopeID string) ([]
 		return nil, invalid("notification rule store is unavailable")
 	}
 	return store.ListNotificationRules(ctx, scopeID)
+}
+
+func (s *Service) ListNotificationRecords(ctx context.Context, scopeID, ruleID string) ([]NotificationRecord, error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return nil, err
+	}
+	store, ok := s.store.(notificationRuleStore)
+	if !ok {
+		return nil, invalid("notification rule store is unavailable")
+	}
+	return store.ListNotificationRecords(ctx, scopeID, ruleID)
 }
 
 func (s *Service) DeleteNotificationRule(ctx context.Context, scopeID, id string) error {

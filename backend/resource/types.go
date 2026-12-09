@@ -15,6 +15,7 @@ type Resource struct {
 	AgentRef             *string           `json:"agent_ref,omitempty"`
 	SchemaVersion        int               `json:"schema_version"`
 	Name                 string            `json:"name"`
+	Status               string            `json:"status"`
 	ExternalUID          string            `json:"external_uid,omitempty"`
 	SourceResourceID     string            `json:"source_resource_id,omitempty"`
 	Labels               map[string]string `json:"labels"`
@@ -41,7 +42,7 @@ type Schema struct {
 	Version     int            `json:"version"`
 	Schema      map[string]any `json:"schema"`
 	Status      string         `json:"status"`
-	DisplayName string         `json:"display_name"`
+	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Icon        string         `json:"icon"`
 	CreatedAt   time.Time      `json:"created_at"`
@@ -86,6 +87,7 @@ type CreateInput struct {
 	AgentRef         *string
 	SchemaVersion    int
 	Name             string
+	Status           string
 	ExternalUID      string
 	SourceResourceID string
 	Labels           map[string]string
@@ -100,6 +102,7 @@ type UpdateInput struct {
 	Subtype          *string
 	AgentRef         **string
 	Name             *string
+	Status           *string
 	ExternalUID      *string
 	SourceResourceID *string
 	Labels           *map[string]string

@@ -651,6 +651,7 @@
         JSON.stringify([
           {
             root: '.',
+            status: action === 'draft' ? 'disabled' : 'active',
             name: createDisplayName || '',
             description: createDescription,
             compatibility: createCompatibility,

@@ -19,3 +19,17 @@ func TestDefaultCapabilitySelectionResolvesAgain(t *testing.T) {
 		t.Fatal("explicit expert version lost")
 	}
 }
+
+func TestReselectingSameCapabilityUsesLatest(t *testing.T) {
+	messages := []Message{
+		{Role: "user", SkillID: "skill", SkillVersionID: "old", ExpertID: "expert", ExpertVersionID: "old-expert"},
+		{Role: "assistant"},
+		{Role: "user", SkillID: "skill", SkillVersionDefault: true, ExpertID: "expert", ExpertVersionDefault: true},
+	}
+	if id, version := effectiveUserSkillSelection(messages); id != "skill" || version != "" {
+		t.Fatalf("reselected skill should resolve latest, got %q/%q", id, version)
+	}
+	if id, version, _, _ := effectiveExpertSelection(messages); id != "expert" || version != "" {
+		t.Fatalf("reselected expert should resolve latest, got %q/%q", id, version)
+	}
+}

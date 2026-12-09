@@ -141,7 +141,7 @@ func TestServiceAskMessagePersistsComposerMetadata(t *testing.T) {
 		Attachments:    []Attachment{{Name: "app.log", MediaType: "text/plain", Content: "failed to connect"}},
 	}
 	message, err := service.AskMessage(ctx, "session-1", input)
-	if err != nil || message.Content != input.Content || store.appended.SkillID != input.SkillID || store.appended.SkillVersionID != input.SkillVersionID || store.appended.ExpertID != input.ExpertID || len(store.appended.Links) != 1 || len(store.appended.Attachments) != 1 {
+	if err != nil || message.Content != input.Content || store.appended.SkillID != input.SkillID || store.appended.SkillVersionID != "" || !store.appended.SkillVersionDefault || store.appended.ExpertID != input.ExpertID || store.appended.ExpertVersionID != "" || !store.appended.ExpertVersionDefault || len(store.appended.Links) != 1 || len(store.appended.Attachments) != 1 {
 		t.Fatalf("AskMessage() = %#v, %v; stored=%#v", message, err, store.appended)
 	}
 }

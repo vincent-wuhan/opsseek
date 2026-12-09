@@ -16,6 +16,7 @@ type Store interface {
 	UpsertImported(context.Context, ImportedInput) (Resource, error)
 	List(context.Context, Pagination, string, map[string]string) (Page[Resource], error)
 	Get(context.Context, string) (Resource, error)
+	IsReferenced(context.Context, string) (bool, error)
 	ListApplicationReferences(context.Context, string) ([]ApplicationReference, error)
 	Secret(context.Context, string) ([]byte, string, error)
 	Update(context.Context, string, UpdateInput) (Resource, error)
@@ -41,6 +42,12 @@ func NewService(store Store, encryptor secret.Encryptor) *Service {
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (Resource, error) {
+	if input.Status == "" {
+		input.Status = "active"
+	}
+	if input.Status != "active" && input.Status != "disabled" {
+		return Resource{}, invalid("resource status must be active or disabled")
+	}
 	input, err := s.prepareCreateInput(ctx, input, false)
 	if err != nil {
 		return Resource{}, err
@@ -225,6 +232,22 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	current, err := s.store.Get(ctx, id)
 	if err != nil {
 		return Resource{}, UpdateInput{}, err
+	}
+	if input.Status != nil {
+		value := strings.TrimSpace(*input.Status)
+		if value != "active" && value != "disabled" {
+			return Resource{}, UpdateInput{}, invalid("resource status must be active or disabled")
+		}
+		if value == "disabled" && current.Status != "disabled" {
+			referenced, refErr := s.store.IsReferenced(ctx, id)
+			if refErr != nil {
+				return Resource{}, UpdateInput{}, refErr
+			}
+			if referenced {
+				return Resource{}, UpdateInput{}, invalid("resource is referenced and cannot be disabled")
+			}
+		}
+		input.Status = &value
 	}
 	if input.ScopeID != nil {
 		value := strings.TrimSpace(*input.ScopeID)

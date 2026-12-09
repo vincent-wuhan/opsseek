@@ -154,25 +154,21 @@ type AutomaticSkill struct {
 // narrows the tools and model capabilities an execution may use; it never
 // carries provider credentials or an upstream URL.
 type Expert struct {
-	ExpertID            string          `json:"expert_id"`
-	ExpertVersionID     string          `json:"expert_version_id,omitempty"`
-	Revision            int64           `json:"-"`
-	ScopeID             string          `json:"scope_id"`
-	Name                string          `json:"name"`
-	Description         string          `json:"description,omitempty"`
-	Version             int             `json:"version"`
-	Instruction         string          `json:"instruction"`
-	Capabilities        []string        `json:"capabilities,omitempty"`
-	AllowedTools        []string        `json:"allowed_tools,omitempty"`
-	InputSchema         json.RawMessage `json:"input_schema,omitempty"`
-	OutputSchema        json.RawMessage `json:"output_schema,omitempty"`
-	Enabled             bool            `json:"enabled"`
-	ScopeMode           string          `json:"scope_mode,omitempty"`
-	SkillBindings       []SkillBinding  `json:"skill_bindings,omitempty"`
-	ProjectIDs          []string        `json:"project_ids,omitempty"`
-	ApplicationIDs      []string        `json:"application_ids,omitempty"`
-	ResourceIDs         []string        `json:"resource_ids,omitempty"`
-	ResolvedResourceIDs []string        `json:"-"`
+	ExpertID             string          `json:"expert_id"`
+	ExpertVersionID      string          `json:"expert_version_id,omitempty"`
+	Revision             int64           `json:"-"`
+	ScopeID              string          `json:"scope_id"`
+	Name                 string          `json:"name"`
+	Version              int             `json:"version"`
+	Description          string          `json:"description"`
+	Capabilities         []string        `json:"capabilities,omitempty"`
+	AllowedTools         []string        `json:"allowed_tools,omitempty"`
+	InputSchema          json.RawMessage `json:"input_schema,omitempty"`
+	OutputSchema         json.RawMessage `json:"output_schema,omitempty"`
+	Enabled              bool            `json:"enabled"`
+	SkillBindings        []SkillBinding  `json:"skill_bindings,omitempty"`
+	AuxiliaryResourceIDs []string        `json:"auxiliary_resource_ids,omitempty"`
+	KnowledgeBaseIDs     []string        `json:"knowledge_base_ids,omitempty"`
 }
 
 // SkillBinding pins the exact published skill revision an expert was reviewed
@@ -205,12 +201,9 @@ type ExpertGroup struct {
 	ScopeID              string              `json:"scope_id"`
 	Name                 string              `json:"name"`
 	Version              int                 `json:"version"`
-	Instruction          string              `json:"instruction"`
-	ScopeMode            string              `json:"scope_mode,omitempty"`
-	ProjectIDs           []string            `json:"project_ids,omitempty"`
-	ApplicationIDs       []string            `json:"application_ids,omitempty"`
-	ResourceIDs          []string            `json:"resource_ids,omitempty"`
-	ResolvedResourceIDs  []string            `json:"-"`
+	Description          string              `json:"description"`
+	AuxiliaryResourceIDs []string            `json:"auxiliary_resource_ids,omitempty"`
+	KnowledgeBaseIDs     []string            `json:"knowledge_base_ids,omitempty"`
 	Members              []ExpertGroupMember `json:"members"`
 }
 

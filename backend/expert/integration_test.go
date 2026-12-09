@@ -54,23 +54,24 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	versions := NewVersionStore(pool)
 	catalog := NewExpertCatalog(pool)
 	service := NewService(versions, catalog)
-	input := ExpertInput{ScopeID: scopeID, ID: "i008-expert", Name: "诊断专家", Tags: []string{}, Config: map[string]any{"version": 1, "instruction": "核实证据后解释结果。", "enabled": true}}
+	input := ExpertInput{ScopeID: scopeID, ID: "i008-expert", Name: "诊断专家", Tags: []string{}, Config: map[string]any{"version": 1, "description": "核实证据后解释结果。", "enabled": true}}
 	item, err := service.CreateExpert(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	version, err := service.CreateVersion(ctx, "", item.ID, input.Config)
+	versions, err := service.ListVersions(ctx, item.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	version := versions[0]
 	if _, err := service.PublishVersion(ctx, item.ID, version.ID); err != nil {
 		t.Fatal(err)
 	}
-	group, err := service.CreateExpertGroup(ctx, ExpertGroupInput{ScopeID: scopeID, ID: "i008-group", Name: "诊断专家组", Tags: []string{}, Config: map[string]any{"instruction": "汇总成员专家的受限结论。", "enabled": true}})
+	group, err := service.CreateExpertGroup(ctx, ExpertGroupInput{ScopeID: scopeID, ID: "i008-group", Name: "诊断专家组", Tags: []string{}, Config: map[string]any{"version": 1, "description": "汇总成员专家的结论。", "enabled": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	groupVersion, err := service.CreateExpertGroupVersion(ctx, "", group.ID, map[string]any{"instruction": "汇总成员专家的受限结论。", "enabled": true}, []ExpertGroupMember{{ExpertID: item.ID, ExpertVersionID: version.ID, Responsibility: "核验数据库证据"}})
+	groupVersion, err := service.CreateExpertGroupVersion(ctx, "", group.ID, map[string]any{"version": 1, "description": "汇总成员专家的结论。", "enabled": true}, []ExpertGroupMember{{ExpertID: item.ID, ExpertVersionID: version.ID, Responsibility: "核验数据库证据"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 		t.Fatal("published expert group members were mutable")
 	}
 	resolved, err := NewResolver(catalog, versions).Resolve(ctx, scopeID, item.ID)
-	if err != nil || resolved.ExpertID != item.ID || resolved.Instruction != input.Config["instruction"] {
+	if err != nil || resolved.ExpertID != item.ID || resolved.Description != input.Config["description"] {
 		t.Fatalf("resolve published expert: %#v, %v", resolved, err)
 	}
 	items, err := service.ListExperts(ctx, scopeID)

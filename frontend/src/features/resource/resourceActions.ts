@@ -47,10 +47,7 @@ export function schemaSecret(
     Object.entries(values).filter(([, value]) => value.trim() !== '')
   );
   if (!schema || Object.keys(secret).length === 0) return null;
-  return secretPayload(
-    `${schema.display_name} 敏感连接信息`,
-    JSON.stringify(secret)
-  );
+  return secretPayload(`${schema.name} 敏感连接信息`, JSON.stringify(secret));
 }
 
 export function mcpSecret(
@@ -300,13 +297,13 @@ export function testDraftAgentResourceHealth(
   credential: Record<string, unknown> = {},
   resourceId = ''
 ) {
-	return api.testDraftAgentResourceHealth({
-		kind,
-		mcp_resource_id: mcpResourceId,
-		resource_id: resourceId || undefined,
-		config,
-		credential
-	});
+  return api.testDraftAgentResourceHealth({
+    kind,
+    mcp_resource_id: mcpResourceId,
+    resource_id: resourceId || undefined,
+    config,
+    credential
+  });
 }
 
 export function createResourceRecord(body: Record<string, unknown>) {

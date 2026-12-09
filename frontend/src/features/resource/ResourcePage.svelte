@@ -87,7 +87,7 @@
     testDraftMinIO,
     testDraftAgentResourceHealth,
     loadMCPSnapshots as loadMCPSnapshotsAction,
-    createResourceRecord,
+    createResourceRecord as createResourceRecordRequest,
     updateResourceRecord
   } from './resourceActions';
   import {
@@ -273,6 +273,7 @@
   let resourceAddCategory = '';
   let resourceAddSubtype = '';
   let resourceCreateScopeId = '';
+  let resourceCreateStatus: 'active' | 'disabled' = 'active';
   let resourceName = '';
   let resourceLabels = '';
   let resourceConfig = '{}';
@@ -1466,6 +1467,7 @@
   }
 
   function cancelResourceWorkflow() {
+    resourceCreateStatus = 'active';
     if (mcpServerReturnContext && resourceKind === 'MCP') {
       restoreMCPReturnContext();
       return;
@@ -1475,6 +1477,25 @@
     resourceAddStep = 1;
     clearResourceWorkflowEditingState();
     completeRequestedWorkflow();
+  }
+
+  async function createResourceRecord(body: Record<string, unknown>) {
+    const status = resourceCreateStatus;
+    const created = await createResourceRecordRequest({ ...body, status });
+    resourceCreateStatus = 'active';
+    return created;
+  }
+
+  async function toggleResourceStatus(resource: Resource) {
+    const status = resource.status === 'active' ? 'disabled' : 'active';
+    await runResourceAction(async () => {
+      const updated = await updateResourceRecord(resource.id, { status });
+      resources = resources.map((item) =>
+        item.id === updated.id ? updated : item
+      );
+      if (selectedResourceId === updated.id) selectedResource = updated;
+      onNotice(status === 'active' ? '资源已启用。' : '资源已停用。');
+    });
   }
 
   function clearResourceWorkflowEditingState() {
@@ -5751,6 +5772,7 @@
           void testResourceRowConnection(resource)}
         onEdit={openResourceEditor}
         onDelete={requestResourceDelete}
+        onToggleStatus={toggleResourceStatus}
       >
         <svelte:fragment slot="details" let:resource let:resourceCheck>
           <ResourceCatalogDetails
@@ -5821,6 +5843,17 @@
         }}
         onConfirm={confirmResourceWorkflow}
       >
+        <svelte:fragment slot="actions">
+          {#if !resourceWorkflowEditing() && resourceAddStep === 3}<button
+              class="secondary"
+              type="button"
+              disabled={busy}
+              on:click={() => {
+                resourceCreateStatus = 'disabled';
+                confirmResourceWorkflow();
+              }}>暂存</button
+            >{/if}
+        </svelte:fragment>
         <ResourceWorkflowPanel
           step={resourceAddStep}
           kind={resourceKind}

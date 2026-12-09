@@ -104,7 +104,7 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 			return Session{}, mapStoreError(err)
 		}
 	}
-	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, SkillVersionID: input.SkillVersionID, ExpertID: input.ExpertID, ExpertVersionID: input.ExpertVersionID, ExpertGroupID: input.ExpertGroupID, ExpertGroupVersionID: input.ExpertGroupVersionID, Links: input.Links, Attachments: input.Attachments})
+	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, SkillVersionID: input.SkillVersionID, ExpertID: input.ExpertID, ExpertVersionID: input.ExpertVersionID, ExpertGroupID: input.ExpertGroupID, ExpertGroupVersionID: input.ExpertGroupVersionID, SkillVersionDefault: input.SkillVersionDefault, ExpertVersionDefault: input.ExpertVersionDefault, ExpertGroupVersionDefault: input.ExpertGroupVersionDefault, Links: input.Links, Attachments: input.Attachments})
 	if err != nil {
 		return Session{}, fmt.Errorf("encode diagnosis message metadata: %w", err)
 	}
@@ -286,6 +286,7 @@ func (s *store) PinSessionSkillSnapshot(ctx context.Context, sessionID string, v
 func marshalMessageMetadata(input AppendMessageInput) ([]byte, error) {
 	return json.Marshal(map[string]any{
 		"skill_id": input.SkillID, "skill_version_id": input.SkillVersionID, "expert_id": input.ExpertID, "expert_version_id": input.ExpertVersionID, "expert_group_id": input.ExpertGroupID, "expert_group_version_id": input.ExpertGroupVersionID,
+		"skill_version_default": input.SkillVersionDefault, "expert_version_default": input.ExpertVersionDefault, "expert_group_version_default": input.ExpertGroupVersionDefault,
 		"links": input.Links, "attachments": input.Attachments,
 	})
 }

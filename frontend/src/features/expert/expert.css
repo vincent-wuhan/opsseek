@@ -4,7 +4,7 @@
   margin-top: 20px;
   color: var(--theme-fg);
 }
-.expert-page-header,
+.expert-directory-toolbar,
 .expert-card-heading,
 .expert-card-meta,
 .expert-detail-header,
@@ -12,50 +12,65 @@
   display: flex;
   align-items: center;
 }
-.expert-page-header {
-  justify-content: space-between;
-  gap: 18px;
-}
-.expert-title {
-  display: flex;
+.expert-directory-toolbar {
+  display: grid;
+  grid-template-columns: minmax(170px, 1fr) minmax(260px, 1.4fr) minmax(260px, 1fr);
   align-items: center;
-  gap: 9px;
-}
-.expert-title svg {
-  color: var(--theme-accent);
-}
-.expert-title h1 {
-  margin: 0;
-  font-size: 21px;
-}
-.expert-page-header p {
-  margin: 6px 0 0;
-  color: var(--theme-fg-muted);
-  font-size: 12px;
+  gap: 14px;
 }
 .expert-header-actions {
   display: flex;
   gap: 8px;
+  justify-content: flex-end;
 }
 .expert-header-actions button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-.expert-tabs {
-  border-bottom: 1px solid var(--theme-divider);
+.expert-kind-filters {
+  display: inline-flex;
+  width: fit-content;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--theme-border);
+  border-radius: 5px;
+  background: var(--theme-bg-subtle);
 }
-.expert-tabs button {
-  min-width: 92px;
+.expert-kind-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 29px;
+  padding: 0 9px;
+  color: var(--theme-fg-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 11px;
+}
+.expert-kind-filters button.active {
+  color: var(--theme-accent-contrast);
+  background: var(--color-primary);
+}
+.expert-kind-filters button span {
+  color: var(--theme-fg-subtle);
+  font-size: 10px;
+}
+.expert-kind-filters button.active span {
+  color: inherit;
+  opacity: 0.78;
 }
 .expert-toolbar {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
-  padding: 4px 0 12px;
+  min-width: 0;
 }
 .expert-toolbar-count {
-  margin-left: auto;
+  flex: 0 0 auto;
   color: var(--theme-fg-muted);
   font-size: 11px;
 }
@@ -87,6 +102,19 @@
   min-width: 0;
   color: var(--theme-accent);
 }
+.expert-kind-tag {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border-radius: 3px;
+  color: var(--theme-fg-strong);
+  background: var(--theme-bg-accent-soft);
+  font-size: 9px;
+  line-height: 1.2;
+}
+.expert-kind-tag-group {
+  color: var(--theme-info);
+  background: var(--theme-bg-info-soft);
+}
 .expert-card-heading > div {
   min-width: 0;
   flex: 1;
@@ -110,7 +138,35 @@
     monospace;
 }
 .source-tag {
-  display: none;
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border-radius: 3px;
+  color: var(--theme-fg-muted);
+  background: var(--theme-bg-subtle);
+  font-size: 9px;
+}
+.source-tag.source-built-in {
+  color: var(--theme-accent-contrast);
+  background: var(--color-primary);
+}
+.expert-version-badge {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border-radius: 3px;
+  color: var(--theme-fg-strong);
+  background: var(--theme-bg-selected);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.expert-version-select {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--theme-border);
+  border-radius: 4px;
+  color: var(--theme-fg);
+  background: var(--theme-bg-surface);
+  font-size: 11px;
 }
 .expert-card p {
   min-height: 30px;
@@ -279,6 +335,28 @@
   gap: 13px;
   padding: 0 !important;
 }
+.expert-create-kind {
+  display: inline-flex;
+  width: fit-content;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--theme-border);
+  border-radius: 5px;
+  background: var(--theme-bg-subtle);
+}
+.expert-create-kind button {
+  min-height: 28px;
+  padding: 0 10px;
+  color: var(--theme-fg-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.expert-create-kind button.active {
+  color: var(--theme-accent-contrast);
+  background: var(--color-primary);
+}
 .expert-editor-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -290,13 +368,15 @@
   }
 }
 @media (max-width: 700px) {
-  .expert-page-header {
-    align-items: stretch;
-    flex-direction: column;
+  .expert-directory-toolbar {
+    grid-template-columns: 1fr;
+    justify-items: stretch;
+  }
+  .expert-kind-filters {
+    justify-self: start;
   }
   .expert-toolbar {
-    align-items: stretch;
-    flex-direction: column;
+    justify-content: flex-start;
   }
   .expert-toolbar-count {
     margin-left: 0;

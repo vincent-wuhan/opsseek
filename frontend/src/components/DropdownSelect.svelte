@@ -4,6 +4,13 @@
   import IconValue from './IconValue.svelte';
   import SearchInput from './SearchInput.svelte';
 
+  type SearchField = {
+    key: string;
+    label: string;
+    placeholder?: string;
+    values?: { value: string; label: string }[];
+  };
+
   type DropdownOption = {
     value: string;
     label: string;
@@ -13,6 +20,7 @@
     description?: string;
     tooltip?: string;
     disabled?: boolean;
+    searchFields?: Record<string, string>;
   };
 
   export let options: DropdownOption[] = [];
@@ -24,12 +32,15 @@
   export let invalidMode: 'border' | 'bubble' = 'border';
   export let invalidMessage = '请选择一项';
   export let searchable = false;
+  export let fieldSearchable = false;
+  export let fieldOptions: SearchField[] = [];
   export let showIcons = false;
   export let allowCustom = false;
   export let allowAll = false;
   export let allLabel = '全部';
   export let allValue = '__all__';
   export let multiple = false;
+  export let selectionBehavior: 'toggle' | 'add-only' = 'toggle';
   export let taggedSelection = false;
   export let compactTags = false;
   export let reorderableSelection = false;
@@ -44,6 +55,7 @@
 
   let open = false;
   let query = '';
+  let queryFields: Record<string, string> = {};
   let root: HTMLDivElement;
   let trigger: HTMLDivElement;
   let customValue = '';
@@ -75,17 +87,48 @@
       : (selected?.label ??
         (allowCustom && typeof value === 'string' && value ? value : ''));
   $: normalizedQuery = query.trim().toLocaleLowerCase();
-  $: filteredOptions = normalizedQuery
-    ? options.filter((option) =>
-        `${option.label} ${option.value} ${option.description ?? ''}`
-          .toLocaleLowerCase()
-          .includes(normalizedQuery)
-      )
-    : options;
+  $: searchFieldPattern = fieldOptions
+    .map((field) => field.key)
+    .join('|');
+  $: freeQuery = fieldSearchable && searchFieldPattern
+    ? query
+        .replace(
+          new RegExp(
+            `(?:^|\\s)(?:${searchFieldPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
+            'g'
+          ),
+          ' '
+        )
+        .trim()
+        .toLocaleLowerCase()
+    : normalizedQuery;
+  $: filteredOptions = options.filter((option) => {
+    if (
+      multiple &&
+      selectionBehavior === 'add-only' &&
+      selectedValues.includes(option.value)
+    )
+      return false;
+    const searchableText = [
+      option.label,
+      option.value,
+      option.description,
+      ...Object.values(option.searchFields ?? {})
+    ]
+      .join(' ')
+      .toLocaleLowerCase();
+    if (freeQuery && !searchableText.includes(freeQuery)) return false;
+    return Object.entries(queryFields).every(([key, filterValue]) =>
+      (option.searchFields?.[key] ?? '')
+        .toLocaleLowerCase()
+        .includes(filterValue.toLocaleLowerCase())
+    );
+  });
 
   function emit(next: string) {
     if (multiple) {
       const current = Array.isArray(value) ? value : [];
+      if (selectionBehavior === 'add-only' && current.includes(next)) return;
       value = current.includes(next)
         ? current.filter((item) => item !== next)
         : [...current.filter((item) => item !== allValue), next];
@@ -105,6 +148,7 @@
       dispatch('value', value);
       dispatch('change', value);
       query = '';
+      queryFields = {};
       return;
     }
     emit(next);
@@ -112,7 +156,7 @@
       open = false;
       menuStyle = '';
     }
-    query = '';
+    if (!multiple) query = '';
   }
 
   function toggle() {
@@ -120,6 +164,7 @@
     open = !open;
     if (open) {
       query = '';
+      queryFields = {};
       positionMenu();
     } else {
       menuStyle = '';
@@ -363,6 +408,7 @@
   {#if open}
     <div
       class={`dropdown-select-menu ${menuClass}`.trim()}
+      class:field-searchable={fieldSearchable}
       style={menuStyle}
       role="listbox"
       tabindex="-1"
@@ -374,6 +420,9 @@
           height="30px"
           placeholder="搜索"
           ariaLabel={`搜索${ariaLabel}`}
+          fieldSearchable={fieldSearchable}
+          fieldOptions={fieldOptions}
+          on:fields={(event) => (queryFields = event.detail)}
         />{/if}
       <div class="dropdown-select-options">
         {#if allowAll}<button
@@ -633,6 +682,9 @@
     border: 1px solid var(--theme-border-strong);
     border-radius: 5px;
     box-shadow: var(--theme-shadow);
+  }
+  .dropdown-select-menu.field-searchable {
+    overflow: visible;
   }
   .dropdown-select-menu :global(.search-input) {
     margin-bottom: 5px;

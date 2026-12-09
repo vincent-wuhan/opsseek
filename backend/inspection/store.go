@@ -37,6 +37,7 @@ type Store interface {
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
+	ListNotificationRecords(context.Context, string, string) ([]NotificationRecord, error)
 	DeleteNotificationRule(context.Context, string, string) error
 	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 	ClaimNotification(context.Context, string, time.Duration) (NotificationJob, bool, error)
@@ -466,15 +467,18 @@ func (s *store) CompleteRun(ctx context.Context, runID, jobID, owner string, res
 		}
 	}
 	if result.NotificationRequested {
-		rule, channelIDs, scopeType, err := s.matchNotificationRule(ctx, tx, task, result.ResultLevel)
+		rule, channelTemplates, scopeType, err := s.matchNotificationRule(ctx, tx, task, result.ResultLevel)
 		if err != nil {
 			return err
 		}
 		if rule.ID != "" {
 			run := Run{ID: runID, TaskID: task.ID, ScopeID: task.ScopeID, Trigger: trigger, Status: status, WindowStart: windowStart, WindowEnd: windowEnd, ReportMarkdown: result.ReportMarkdown, ResultLevel: result.ResultLevel, NotificationRequested: true, NotificationReason: result.NotificationReason, ToolCallCount: result.ToolCallCount, TotalTokens: result.TotalTokens, Partial: partial, ErrorCode: errorCode(runErr), ErrorMessage: errorText(runErr), StartedAt: startedAt, CompletedAt: completedAt}
-			subject, message := renderNotificationTemplate(rule, task, run, scopeType, targets, alerts)
-			for _, channelID := range channelIDs {
-				if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,3) ON CONFLICT(run_id,channel_id) DO NOTHING`, runID, task.ScopeID, rule.ID, channelID, subject, message); err != nil {
+			for _, channel := range channelTemplates {
+				channelRule := rule
+				channelRule.SubjectTemplate = channel.SubjectTemplate
+				channelRule.BodyTemplate = channel.BodyTemplate
+				subject, message := renderNotificationTemplate(channelRule, task, run, scopeType, targets, alerts)
+				if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,$7,3) ON CONFLICT(run_id,channel_id) DO NOTHING`, runID, task.ScopeID, rule.ID, channel.ChannelID, subject, message, channel.BodyFormat); err != nil {
 					return mapError(err)
 				}
 			}
@@ -563,7 +567,7 @@ func (s *store) ClaimNotification(ctx context.Context, owner string, lease time.
 	) UPDATE inspection_run_notifications job
 	SET status='leased',attempt=attempt+1,lease_owner=$1,lease_expires_at=now()+$2::interval,updated_at=now()
 	FROM next WHERE job.id=next.id
-	RETURNING job.id::text,job.run_id::text,job.scope_id::text,job.channel_id::text,job.subject,job.message,job.attempt,job.max_attempts`, owner, lease.String()).Scan(&item.ID, &item.RunID, &item.ScopeID, &item.ChannelID, &item.Subject, &item.Message, &item.Attempt, &item.MaxAttempts)
+	RETURNING job.id::text,job.run_id::text,job.scope_id::text,job.channel_id::text,job.subject,job.message,job.body_format,job.attempt,job.max_attempts`, owner, lease.String()).Scan(&item.ID, &item.RunID, &item.ScopeID, &item.ChannelID, &item.Subject, &item.Message, &item.BodyFormat, &item.Attempt, &item.MaxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationJob{}, false, tx.Commit(ctx)
 	}

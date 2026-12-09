@@ -83,6 +83,7 @@ type FileInput struct {
 type ImportSelection struct {
 	Root              string   `json:"root"`
 	SkillID           string   `json:"skill_id,omitempty"`
+	Status            string   `json:"status,omitempty"`
 	Name              *string  `json:"name,omitempty"`
 	Description       *string  `json:"description,omitempty"`
 	License           *string  `json:"license,omitempty"`
@@ -106,6 +107,7 @@ type packageImport struct {
 	Source          string
 	SourceVersionID string
 	ReleaseNote     string
+	Status          string
 }
 
 type Default struct {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/capability"
 )
 
 // ExpertVersion is a publishable snapshot, immutable once referenced by an
@@ -63,7 +64,7 @@ func (s *expertCatalog) GetExpert(ctx context.Context, id string) (Expert, error
 
 func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expert, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id::text, p.scope_id::text, p.source, p.name, p.description, p.tags,
+		SELECT p.id::text, p.scope_id::text, p.source, p.name, COALESCE(published.config->>'description',p.description), p.tags,
 			COALESCE(published.config, p.config), p.status
 		FROM experts p
 		LEFT JOIN LATERAL (
@@ -116,25 +117,13 @@ func (s *expertCatalog) CreateExpert(ctx context.Context, input ExpertInput) (Ex
 }
 
 func (s *expertCatalog) ValidateExpertReferences(ctx context.Context, scopeID string, config expertConfig) error {
-	checks := []struct {
-		name  string
-		ids   []string
-		query string
-	}{
-		{"project", config.ProjectIDs, `SELECT count(*) FROM projects p WHERE p.id=ANY($1::text[]) AND p.deleted_at IS NULL AND resource_scope_contains($2::text,p.scope_id)`},
-		{"application", config.ApplicationIDs, `SELECT count(*) FROM applications a JOIN projects p ON p.id=a.project_id WHERE a.id=ANY($1::text[]) AND a.deleted_at IS NULL AND p.deleted_at IS NULL AND resource_scope_contains($2::text,p.scope_id)`},
-		{"resource", config.ResourceIDs, `SELECT count(*) FROM resources r WHERE r.id=ANY($1::text[]) AND r.deleted_at IS NULL AND resource_scope_contains($2::text,r.scope_id)`},
-	}
-	for _, check := range checks {
-		if len(check.ids) == 0 {
-			continue
-		}
+	if len(config.AuxiliaryResourceIDs) > 0 {
 		var count int
-		if err := s.pool.QueryRow(ctx, check.query, check.ids, scopeID).Scan(&count); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM resources r WHERE r.id=ANY($1::text[]) AND r.deleted_at IS NULL AND r.status='active' AND r.kind IN ('MCP','KnowledgeBase') AND resource_scope_contains($2::text,r.scope_id)`, config.AuxiliaryResourceIDs, scopeID).Scan(&count); err != nil {
 			return mapStoreError(err)
 		}
-		if count != len(check.ids) {
-			return invalid("Expert " + check.name + " selection is unavailable in its scope")
+		if count != len(config.AuxiliaryResourceIDs) {
+			return invalid("Expert auxiliary resources must be active MCP or knowledge base resources in its scope")
 		}
 	}
 	for _, binding := range config.SkillBindings {
@@ -153,45 +142,32 @@ func (s *expertCatalog) ValidateExpertReferences(ctx context.Context, scopeID st
 	return nil
 }
 
-func (s *expertCatalog) ResolveExpertResources(ctx context.Context, scopeID string, config expertConfig) ([]string, error) {
-	if err := s.ValidateExpertReferences(ctx, scopeID, config); err != nil {
-		return nil, err
+func (s *expertCatalog) ClassifyAuxiliaryResources(ctx context.Context, scopeID string, ids []string) ([]string, []string, error) {
+	if len(ids) == 0 {
+		return nil, nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `WITH selected_project_scopes AS (
- SELECT p.scope_id FROM projects p WHERE p.id=ANY($1::text[]) AND p.deleted_at IS NULL
-), selected_apps AS (
- SELECT a.id FROM applications a JOIN projects p ON p.id=a.project_id
- WHERE (a.id=ANY($2::text[]) OR a.project_id=ANY($1::text[])) AND a.deleted_at IS NULL AND p.deleted_at IS NULL
-), selected_resources AS (
- SELECT unnest($3::text[]) AS id
- UNION
- SELECT r.id FROM resources r WHERE r.deleted_at IS NULL AND EXISTS (
-   SELECT 1 FROM selected_project_scopes project_scope WHERE resource_scope_contains(r.scope_id,project_scope.scope_id)
- )
- UNION
- SELECT instance.target_resource_id FROM application_instances instance JOIN selected_apps app ON app.id=instance.application_id
- UNION
- SELECT dependency.target_resource_id FROM application_dependencies dependency JOIN selected_apps app ON app.id=dependency.application_id
-)
-SELECT DISTINCT r.id::text FROM resources r JOIN selected_resources selected ON selected.id=r.id
-WHERE r.deleted_at IS NULL ORDER BY r.id::text`, config.ProjectIDs, config.ApplicationIDs, config.ResourceIDs)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,kind FROM resources WHERE id=ANY($1::text[]) AND deleted_at IS NULL AND status='active' AND kind IN ('MCP','KnowledgeBase') AND resource_scope_contains($2::text,scope_id)`, ids, scopeID)
 	if err != nil {
-		return nil, mapStoreError(err)
+		return nil, nil, mapStoreError(err)
 	}
 	defer rows.Close()
-	ids := make([]string, 0)
+	mcpIDs, knowledgeBaseIDs := make([]string, 0), make([]string, 0)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+		var id, kind string
+		if err := rows.Scan(&id, &kind); err != nil {
+			return nil, nil, err
 		}
-		ids = append(ids, id)
+		if kind == "KnowledgeBase" {
+			knowledgeBaseIDs = append(knowledgeBaseIDs, id)
+		} else {
+			mcpIDs = append(mcpIDs, id)
+		}
 	}
-	return ids, rows.Err()
+	return mcpIDs, knowledgeBaseIDs, rows.Err()
 }
 
 func (s *expertCatalog) UpdateExpert(ctx context.Context, id string, patch ExpertPatch) (Expert, error) {
-	set := make([]string, 0, 2)
+	set := make([]string, 0, 3)
 	args := make([]any, 0, 3)
 	arg := 1
 	if patch.Description != nil {
@@ -208,17 +184,48 @@ func (s *expertCatalog) UpdateExpert(ctx context.Context, id string, patch Exper
 		args = append(args, encoded)
 		arg++
 	}
+	if patch.Status != nil {
+		set = append(set, fmt.Sprintf("status = $%d", arg))
+		args = append(args, *patch.Status)
+		arg++
+	}
 	if len(set) == 0 {
 		return s.GetExpert(ctx, id)
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Expert{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err = capability.Lock(ctx, tx); err != nil {
+		return Expert{}, err
+	}
+	if patch.Status != nil && *patch.Status == "disabled" {
+		var currentStatus string
+		if err = tx.QueryRow(ctx, `SELECT status FROM experts WHERE id=$1::text AND deleted_at IS NULL FOR UPDATE`, id).Scan(&currentStatus); err != nil {
+			return Expert{}, mapStoreError(err)
+		}
+		if currentStatus != "disabled" {
+			var referenced bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM capability_reference_sources WHERE target_kind='expert' AND object_id=$1::text AND kind<>'execution')`, id).Scan(&referenced); err != nil {
+				return Expert{}, err
+			}
+			if referenced {
+				return Expert{}, &capability.ReferencedError{}
+			}
+		}
+	}
 	args = append(args, id)
 	query := `UPDATE experts SET ` + strings.Join(set, ", ") + `, updated_at = now() WHERE id = $` + fmt.Sprint(arg) + `::text AND deleted_at IS NULL`
-	result, err := s.pool.Exec(ctx, query, args...)
+	result, err := tx.Exec(ctx, query, args...)
 	if err != nil {
 		return Expert{}, mapStoreError(err)
 	}
 	if result.RowsAffected() == 0 {
 		return Expert{}, ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Expert{}, err
 	}
 	return s.GetExpert(ctx, id)
 }
@@ -244,12 +251,21 @@ func (s *expertVersionStore) CreateExpertVersion(ctx context.Context, expertID s
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, expertID); err != nil {
 		return ExpertVersion{}, fmt.Errorf("lock Expert versions: %w", err)
 	}
+	var version int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(version),0)+1 FROM expert_versions WHERE expert_id=$1::text`, expertID).Scan(&version); err != nil {
+		return ExpertVersion{}, err
+	}
+	var requested struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(encoded, &requested); err != nil || requested.Version != version {
+		return ExpertVersion{}, invalid("expert version must be the next sequential version")
+	}
 	var id string
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO expert_versions (expert_id, version, config, status, created_by)
-		SELECT $1::text, COALESCE(max(version), 0) + 1, $2::jsonb, 'draft', NULLIF($3, '')::text
-		FROM expert_versions WHERE expert_id = $1::text
-		RETURNING id::text`, expertID, encoded, actorID).Scan(&id); err != nil {
+		VALUES ($1::text, $2, $3::jsonb, 'draft', NULLIF($4, '')::text)
+		RETURNING id::text`, expertID, version, encoded, actorID).Scan(&id); err != nil {
 		return ExpertVersion{}, mapStoreError(err)
 	}
 	item, err := getExpertVersion(ctx, tx, id)
@@ -303,6 +319,20 @@ func (s *expertVersionStore) PublishExpertVersion(ctx context.Context, expertID,
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, expertID); err != nil {
 		return ExpertVersion{}, err
+	}
+	var latestID string
+	var latestVersion, publishedVersion int
+	if err := tx.QueryRow(ctx, `SELECT id::text,version FROM expert_versions WHERE expert_id=$1::text AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`, expertID).Scan(&latestID, &latestVersion); err != nil {
+		return ExpertVersion{}, mapStoreError(err)
+	}
+	if latestID != versionID {
+		return ExpertVersion{}, invalid("only the newest expert version can be published")
+	}
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(version),0) FROM expert_versions WHERE expert_id=$1::text AND status='published' AND deleted_at IS NULL`, expertID).Scan(&publishedVersion); err != nil {
+		return ExpertVersion{}, err
+	}
+	if latestVersion <= publishedVersion {
+		return ExpertVersion{}, invalid("expert version must increase before publishing")
 	}
 	if tag, err := tx.Exec(ctx, `UPDATE expert_versions SET status = 'published', published_at = now() WHERE id = $1::text AND expert_id = $2::text AND status IN ('draft', 'disabled')`, versionID, expertID); err != nil {
 		return ExpertVersion{}, mapStoreError(err)

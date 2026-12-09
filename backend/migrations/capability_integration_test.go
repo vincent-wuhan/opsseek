@@ -179,7 +179,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 
 	catalog := expert.NewExpertCatalog(pool)
 	experts := expert.NewService(expert.NewVersionStore(pool), catalog)
-	e, err := experts.CreateExpert(ctx, expert.ExpertInput{ScopeID: scope, ID: "lifecycle", Name: "测试专家", Tags: []string{}, Config: map[string]any{"version": 1, "instruction": "初始", "enabled": true}})
+	e, err := experts.CreateExpert(ctx, expert.ExpertInput{ScopeID: scope, ID: "lifecycle", Name: "测试专家", Tags: []string{}, Config: map[string]any{"version": 1, "description": "初始", "enabled": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,31 +191,31 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = experts.PublishVersion(ctx, e.ID, ev.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "instruction": "修改", "enabled": true}); err != nil {
-		t.Fatal(err)
+	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "description": "修改", "enabled": true}); err == nil {
+		t.Fatal("published expert version was mutable")
 	}
-	group, err := experts.CreateExpertGroup(ctx, expert.ExpertGroupInput{ScopeID: scope, ID: "group", Name: "测试组", Tags: []string{}, Config: map[string]any{"instruction": "汇总", "enabled": true}})
+	group, err := experts.CreateExpertGroup(ctx, expert.ExpertGroupInput{ScopeID: scope, ID: "group", Name: "测试组", Tags: []string{}, Config: map[string]any{"version": 1, "description": "汇总", "enabled": true}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	members := []expert.ExpertGroupMember{{ExpertID: e.ID, ExpertVersionID: ev.ID, Responsibility: "检查"}}
-	gv, err := experts.CreateExpertGroupVersion(ctx, "", group.ID, map[string]any{"instruction": "汇总", "enabled": true}, members)
+	gv, err := experts.CreateExpertGroupVersion(ctx, "", group.ID, map[string]any{"version": 1, "description": "汇总", "enabled": true}, members)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = experts.PublishExpertGroupVersion(ctx, group.ID, gv.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"instruction": "不能改", "enabled": true}); err == nil {
+	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "description": "不能改", "enabled": true}); err == nil {
 		t.Fatal("edited expert used by group")
 	}
-	if _, err = experts.UpdateGroupVersion(ctx, group.ID, gv.ID, map[string]any{"instruction": "修改组", "enabled": true}, members); err != nil {
-		t.Fatal(err)
+	if _, err = experts.UpdateGroupVersion(ctx, group.ID, gv.ID, map[string]any{"version": 1, "description": "修改组", "enabled": true}, members); err == nil {
+		t.Fatal("published expert group version was mutable")
 	}
 	if err = experts.Delete(denied, "expert_group", group.ID, gv.ID); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("group deletion permission: %v", err)
 	}
-	if _, err = experts.UpdateGroupVersion(denied, group.ID, gv.ID, map[string]any{"instruction": "越权", "enabled": true}, members); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err = experts.UpdateGroupVersion(denied, group.ID, gv.ID, map[string]any{"version": 1, "description": "越权", "enabled": true}, members); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("group update permission: %v", err)
 	}
 	if err = experts.Delete(ctx, "expert_group", group.ID, gv.ID); err != nil {

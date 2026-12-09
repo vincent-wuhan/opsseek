@@ -217,6 +217,7 @@ type StartInput struct {
 	ProviderID, ModelName                                                                   string
 	TargetResourceIDs                                                                       []string
 	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
+	SkillVersionDefault, ExpertVersionDefault, ExpertGroupVersionDefault                    bool
 	Links                                                                                   []string
 	Attachments                                                                             []Attachment
 	ApplicationContext                                                                      json.RawMessage
@@ -226,6 +227,7 @@ type StartInput struct {
 type AppendMessageInput struct {
 	Role, Content                                                                           string
 	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
+	SkillVersionDefault, ExpertVersionDefault, ExpertGroupVersionDefault                    bool
 	Links                                                                                   []string
 	Attachments                                                                             []Attachment
 }

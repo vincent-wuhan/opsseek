@@ -119,12 +119,16 @@ func (s NotifySender) service(kind string, c map[string]string) (notify.Notifier
 		if c["smtp_user"] != "" {
 			n.AuthenticateSMTP("", c["smtp_user"], c["smtp_password"], c["smtp_host"])
 		}
-		n.BodyFormat(notifymail.PlainText)
+		if c["__body_format"] != "html" {
+			n.BodyFormat(notifymail.PlainText)
+		}
 		n.AddReceivers(receivers...)
 		return n, nil
 	case "sendgrid":
 		n := notifysendgrid.New(c["api_key"], c["sender_address"], c["sender_name"])
-		n.BodyFormat(notifysendgrid.PlainText)
+		if c["__body_format"] != "html" {
+			n.BodyFormat(notifysendgrid.PlainText)
+		}
 		n.AddReceivers(receivers...)
 		return n, nil
 	case "mailgun":
@@ -133,6 +137,9 @@ func (s NotifySender) service(kind string, c map[string]string) (notify.Notifier
 		return n, nil
 	case "mailtrap":
 		n := notifymailtrap.New(c["api_key"], c["sender_address"])
+		if c["__body_format"] != "html" {
+			n.BodyFormat(notifymailtrap.PlainText)
+		}
 		n.AddReceivers(receivers...)
 		return n, nil
 	case "bark":
@@ -251,7 +258,7 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 		if json.Valid([]byte(msg)) {
 			return json.RawMessage(msg)
 		}
-		return map[string]string{"title": title, "message": msg}
+		return map[string]string{"title": title, "message": msg, "format": c["__body_format"]}
 	}})
 	service.PreSend(func(req *http.Request) error {
 		raw, err := io.ReadAll(req.Body)

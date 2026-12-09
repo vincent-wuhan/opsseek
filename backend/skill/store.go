@@ -136,8 +136,12 @@ func (s *store) Import(ctx context.Context, scopeID, actorID, origin string, imp
 			if displayName == "" {
 				displayName = fm.Name
 			}
-			err = tx.QueryRow(ctx, `INSERT INTO skills(id,scope_id,name,description,source,maintainer,tags)
-    VALUES($1,$2::text,$3,$4,$5,$6,$7::jsonb) RETURNING id::text`, fm.Name, scopeID, displayName, fm.Description, source, actorID, tags).Scan(&id)
+			status := input.Status
+			if status == "" {
+				status = "active"
+			}
+			err = tx.QueryRow(ctx, `INSERT INTO skills(id,scope_id,name,description,source,maintainer,tags,status)
+				VALUES($1,$2::text,$3,$4,$5,$6,$7::jsonb,$8) RETURNING id::text`, fm.Name, scopeID, displayName, fm.Description, source, actorID, tags, status).Scan(&id)
 		} else {
 			var source, owner string
 			err = tx.QueryRow(ctx, `SELECT source,scope_id::text FROM skills WHERE id=$1::text AND deleted_at IS NULL FOR UPDATE`, id).Scan(&source, &owner)
@@ -606,21 +610,34 @@ func (s *store) DeleteSkill(ctx context.Context, id string) error {
 	return s.DeleteVersion(ctx, id, "")
 }
 func (s *store) UpdateSkill(ctx context.Context, id string, patch SkillPatch) (Skill, error) {
-	current, err := s.GetSkill(ctx, id)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Skill{}, err
 	}
+	defer tx.Rollback(ctx)
+	if err = capability.Lock(ctx, tx); err != nil {
+		return Skill{}, err
+	}
 	if patch.Status != nil {
-		current.Status = *patch.Status
+		var currentStatus string
+		if err = tx.QueryRow(ctx, `SELECT status FROM skills WHERE id=$1::text AND deleted_at IS NULL FOR UPDATE`, id).Scan(&currentStatus); err != nil {
+			return Skill{}, mapStoreError(err)
+		}
+		if *patch.Status == "disabled" && currentStatus != "disabled" {
+			var referenced bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM capability_reference_sources WHERE target_kind='skill' AND object_id=$1::text AND kind<>'execution')`, id).Scan(&referenced); err != nil {
+				return Skill{}, err
+			}
+			if referenced {
+				return Skill{}, &capability.ReferencedError{}
+			}
+		}
+		if _, err = tx.Exec(ctx, `UPDATE skills SET status=$2,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, *patch.Status); err != nil {
+			return Skill{}, mapStoreError(err)
+		}
 	}
-	result, err := s.pool.Exec(ctx, `UPDATE skills
-SET status=$2,updated_at=now()
-WHERE id=$1::text AND deleted_at IS NULL`, id, current.Status)
-	if err != nil {
-		return Skill{}, mapStoreError(err)
-	}
-	if result.RowsAffected() == 0 {
-		return Skill{}, ErrNotFound
+	if err = tx.Commit(ctx); err != nil {
+		return Skill{}, err
 	}
 	return s.GetSkill(ctx, id)
 }

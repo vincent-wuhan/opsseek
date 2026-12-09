@@ -259,7 +259,8 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	}
 	engineRuntime := engine.NewWithContextAndStore(engine.NewAgentRunner(modelBuilder), contextTooling.Resolver, contextTooling.Gateway, aiStore).
 		WithExpertResolver(expertResolver).
-		WithPlanResolver(skillService)
+		WithPlanResolver(skillService).
+		WithKnowledgeRetriever(workflowRetriever)
 	if cfg.HasRole("worker") {
 		host, _ := os.Hostname()
 		owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())

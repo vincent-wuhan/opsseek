@@ -201,9 +201,9 @@ func (o *Orchestrator) investigationTools(ctx context.Context, session Session, 
 	toolDescription := "并行调查明确且独立的任务，返回证据和边界而非最终答案。只接受 diagnosis_investigation_targets 中的 target ref；expert 可省略以使用内置资源调查能力，或选择 investigation_experts 中的 ref。可在审阅结果后再次调用；任务限额按整个诊断轮次累计。"
 	tool := engine.ToolFunc{Def: engine.ToolDefinition{
 		Name: "diagnosis_investigate", Source: "diagnosis-investigation", ReadOnly: true,
-			ShortDescription: toolDescription,
-			Description:      resourcetool.StandardDescription(toolDescription),
-		InputSchema: toolSchema,
+		ShortDescription: toolDescription,
+		Description:      resourcetool.StandardDescription(toolDescription),
+		InputSchema:      toolSchema,
 	}, Fn: func(toolCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 		toolCtx = withAuthorizationContext(toolCtx, ctx)
 		encoded, err := json.Marshal(args)

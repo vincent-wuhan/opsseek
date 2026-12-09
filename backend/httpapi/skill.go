@@ -152,6 +152,7 @@ type createExpertRequest struct {
 type updateExpertRequest struct {
 	Description *string   `json:"description"`
 	Tags        *[]string `json:"tags"`
+	Status      *string   `json:"status"`
 }
 type createExpertGroupRequest struct {
 	ScopeID     string         `json:"scope_id"`
@@ -165,6 +166,7 @@ type createExpertGroupRequest struct {
 type updateExpertGroupRequest struct {
 	Description *string   `json:"description"`
 	Tags        *[]string `json:"tags"`
+	Status      *string   `json:"status"`
 }
 type createExpertGroupVersionRequest struct {
 	Config  map[string]any             `json:"config"`
@@ -316,6 +318,7 @@ func (h aiHandler) updateExpert(w http.ResponseWriter, r *http.Request) {
 	item, err := h.experts.UpdateExpert(r.Context(), chi.URLParam(r, "expertID"), expert.ExpertPatch{
 		Description: body.Description,
 		Tags:        body.Tags,
+		Status:      body.Status,
 	})
 	if err != nil {
 		writeAIError(w, r, err)
@@ -353,7 +356,7 @@ func (h aiHandler) updateExpertGroup(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.experts.UpdateExpertGroup(r.Context(), chi.URLParam(r, "groupID"), expert.ExpertGroupPatch{Description: body.Description, Tags: body.Tags})
+	item, err := h.experts.UpdateExpertGroup(r.Context(), chi.URLParam(r, "groupID"), expert.ExpertGroupPatch{Description: body.Description, Tags: body.Tags, Status: body.Status})
 	if err != nil {
 		writeAIError(w, r, err)
 		return

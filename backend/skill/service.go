@@ -86,7 +86,11 @@ func (s *Service) Import(ctx context.Context, actorID string, input ImportInput)
 		if _, err = packageSkillVersion(p); err != nil {
 			return nil, err
 		}
-		selected = append(selected, packageImport{Package: p, SkillID: selection.SkillID})
+		status := strings.TrimSpace(selection.Status)
+		if status != "" && status != "active" && status != "disabled" {
+			return nil, invalid("skill status must be active or disabled")
+		}
+		selected = append(selected, packageImport{Package: p, SkillID: selection.SkillID, Status: status})
 	}
 	return s.store.Import(ctx, input.ScopeID, actorID, path.Base(input.Filename), selected)
 }

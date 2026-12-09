@@ -13,7 +13,7 @@
   export let value = '';
   export let placeholder = '搜索';
   export let ariaLabel = '';
-  export let width = '100%';
+  export let width = 'min(320px, 100%)';
   export let height = '35px';
   export let iconSize = 14;
   export let className = '';
@@ -68,7 +68,9 @@
   function selectField(key: string) {
     const prefix = value.trim();
     value = `${prefix}${prefix ? ' ' : ''}${key}:`;
+    fieldValues = parseFields(value);
     dispatch('value', value);
+    dispatch('fields', fieldValues);
     inputElement?.focus();
     fieldOpen = false;
   }
@@ -111,16 +113,17 @@
       on:keydown={handleKeydown}
     />
     <span class="search-input-suffix">
-      {#if value}
-        <button
-          class="search-input-clear"
-          type="button"
-          aria-label="清空搜索"
-          data-tooltip="清空搜索"
-          on:click|preventDefault|stopPropagation={clearValue}
-          ><X size={iconSize} aria-hidden="true" /></button
-        >
-      {/if}
+      <button
+        class="search-input-clear"
+        class:invisible={!value}
+        type="button"
+        aria-label="清空搜索"
+        aria-hidden={!value}
+        tabindex={value ? 0 : -1}
+        data-tooltip="清空搜索"
+        on:click|preventDefault|stopPropagation={clearValue}
+        ><X size={iconSize} aria-hidden="true" /></button
+      >
       {#if fieldSearchable && fieldOptions.length > 0}
         <button
           class:active={fieldOpen}
@@ -151,7 +154,7 @@
           type="button"
           role="option"
           aria-selected="false"
-          on:click={() => selectField(field.key)}
+          on:click|stopPropagation={() => selectField(field.key)}
           ><span>{field.label}</span><code>{field.key}:</code></button
         >
       {/each}
@@ -190,7 +193,7 @@
     display: flex;
     align-items: center;
     flex: 0 0 auto;
-    gap: 4px;
+    gap: 2px;
     min-width: 0;
   }
   .search-input input {
@@ -241,6 +244,10 @@
   .search-input-clear:hover {
     color: var(--theme-fg);
     background: var(--theme-bg-hover);
+  }
+  .search-input-clear.invisible {
+    visibility: hidden;
+    pointer-events: none;
   }
   .search-input-fields {
     display: grid;

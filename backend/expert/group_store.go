@@ -8,10 +8,11 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"opsseek/backend/capability"
 )
 
 func (s *expertCatalog) ListExpertGroups(ctx context.Context, scopeID string) ([]ExpertGroup, error) {
-	rows, err := s.pool.Query(ctx, `SELECT g.id::text,g.scope_id::text,g.source,g.name,g.description,g.tags,COALESCE(v.config,g.config),g.status
+	rows, err := s.pool.Query(ctx, `SELECT g.id::text,g.scope_id::text,g.source,g.name,COALESCE(v.config->>'description',g.description),g.tags,COALESCE(v.config,g.config),g.status
  FROM expert_groups g LEFT JOIN LATERAL (
    SELECT config FROM expert_group_versions WHERE group_id=g.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1
  ) v ON true WHERE g.deleted_at IS NULL AND resource_scope_contains(g.scope_id,$1::text) ORDER BY g.name`, scopeID)
@@ -52,7 +53,7 @@ func (s *expertCatalog) CreateExpertGroup(ctx context.Context, input ExpertGroup
 }
 
 func (s *expertCatalog) UpdateExpertGroup(ctx context.Context, id string, patch ExpertGroupPatch) (ExpertGroup, error) {
-	set, args := make([]string, 0, 2), make([]any, 0, 3)
+	set, args := make([]string, 0, 3), make([]any, 0, 4)
 	if patch.Description != nil {
 		set, args = append(set, "description=$1"), append(args, *patch.Description)
 	}
@@ -63,17 +64,46 @@ func (s *expertCatalog) UpdateExpertGroup(ctx context.Context, id string, patch 
 		}
 		set, args = append(set, fmt.Sprintf("tags=$%d::jsonb", len(args)+1)), append(args, encoded)
 	}
+	if patch.Status != nil {
+		set, args = append(set, fmt.Sprintf("status=$%d", len(args)+1)), append(args, *patch.Status)
+	}
 	if len(set) == 0 {
 		return s.GetExpertGroup(ctx, id)
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ExpertGroup{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err = capability.Lock(ctx, tx); err != nil {
+		return ExpertGroup{}, err
+	}
+	if patch.Status != nil && *patch.Status == "disabled" {
+		var currentStatus string
+		if err = tx.QueryRow(ctx, `SELECT status FROM expert_groups WHERE id=$1::text AND deleted_at IS NULL FOR UPDATE`, id).Scan(&currentStatus); err != nil {
+			return ExpertGroup{}, mapStoreError(err)
+		}
+		if currentStatus != "disabled" {
+			var referenced bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM capability_reference_sources WHERE target_kind='expert_group' AND object_id=$1::text AND kind<>'execution')`, id).Scan(&referenced); err != nil {
+				return ExpertGroup{}, err
+			}
+			if referenced {
+				return ExpertGroup{}, &capability.ReferencedError{}
+			}
+		}
+	}
 	args = append(args, id)
 	query := `UPDATE expert_groups SET ` + strings.Join(set, ", ") + `,updated_at=now() WHERE id=$` + fmt.Sprint(len(args)) + `::text AND source<>'built-in' AND deleted_at IS NULL`
-	tag, err := s.pool.Exec(ctx, query, args...)
+	tag, err := tx.Exec(ctx, query, args...)
 	if err != nil {
 		return ExpertGroup{}, mapStoreError(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ExpertGroup{}, ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ExpertGroup{}, err
 	}
 	return s.GetExpertGroup(ctx, id)
 }
@@ -108,10 +138,20 @@ func (s *expertCatalog) CreateExpertGroupVersion(ctx context.Context, groupID st
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, groupID); err != nil {
 		return ExpertGroupVersion{}, fmt.Errorf("lock expert group versions: %w", err)
 	}
+	var version int
+	if err = tx.QueryRow(ctx, `SELECT COALESCE(max(version),0)+1 FROM expert_group_versions WHERE group_id=$1::text`, groupID).Scan(&version); err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	var requested struct {
+		Version int `json:"version"`
+	}
+	if err = json.Unmarshal(encoded, &requested); err != nil || requested.Version != version {
+		return ExpertGroupVersion{}, invalid("expert group version must be the next sequential version")
+	}
 	var versionID string
 	if err = tx.QueryRow(ctx, `INSERT INTO expert_group_versions(group_id,version,config,status,created_by)
- SELECT $1::text,COALESCE(max(version),0)+1,$2::jsonb,'draft',NULLIF($3,'')::text FROM expert_group_versions WHERE group_id=$1::text
- RETURNING id::text`, groupID, encoded, actorID).Scan(&versionID); err != nil {
+	VALUES($1::text,$2,$3::jsonb,'draft',NULLIF($4,'')::text)
+	RETURNING id::text`, groupID, version, encoded, actorID).Scan(&versionID); err != nil {
 		return ExpertGroupVersion{}, mapStoreError(err)
 	}
 	for _, member := range members {
@@ -159,6 +199,20 @@ func (s *expertCatalog) PublishExpertGroupVersion(ctx context.Context, groupID, 
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, groupID); err != nil {
 		return ExpertGroupVersion{}, err
+	}
+	var latestID string
+	var latestVersion, publishedVersion int
+	if err = tx.QueryRow(ctx, `SELECT id::text,version FROM expert_group_versions WHERE group_id=$1::text AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`, groupID).Scan(&latestID, &latestVersion); err != nil {
+		return ExpertGroupVersion{}, mapStoreError(err)
+	}
+	if latestID != versionID {
+		return ExpertGroupVersion{}, invalid("only the newest expert group version can be published")
+	}
+	if err = tx.QueryRow(ctx, `SELECT COALESCE(max(version),0) FROM expert_group_versions WHERE group_id=$1::text AND status='published' AND deleted_at IS NULL`, groupID).Scan(&publishedVersion); err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	if latestVersion <= publishedVersion {
+		return ExpertGroupVersion{}, invalid("expert group version must increase before publishing")
 	}
 	var members int
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM expert_group_members WHERE group_version_id=$1::text`, versionID).Scan(&members); err != nil {

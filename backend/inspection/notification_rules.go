@@ -24,6 +24,14 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 	if err != nil {
 		return NotificationRule{}, err
 	}
+	activeDays, err := json.Marshal(input.ActiveDays)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	activeDates, err := json.Marshal(input.ActiveDates)
+	if err != nil {
+		return NotificationRule{}, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return NotificationRule{}, err
@@ -31,9 +39,9 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
 	if update {
-		err = tx.QueryRow(ctx, `UPDATE inspection_notification_rules SET name=$3,status=$4,conditions=$5::jsonb,condition_match=$6,active_start=$7,active_end=$8,priority=$9,subject_template=$10,body_template=$11,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
+		err = tx.QueryRow(ctx, `UPDATE inspection_notification_rules SET name=$3,status=$4,conditions=$5::jsonb,condition_match=$6,active_start=$7,active_end=$8,active_days=$9::jsonb,active_dates=$10::jsonb,priority=$11,subject_template=$12,body_template=$13,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
 	} else {
-		err = tx.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,condition_match,active_start,active_end,priority,subject_template,body_template) VALUES($1::text,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10) RETURNING id::text`, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,condition_match,active_start,active_end,active_days,active_dates,priority,subject_template,body_template) VALUES($1::text,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12) RETURNING id::text`, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
 	}
 	if err != nil {
 		return NotificationRule{}, mapError(err)
@@ -43,8 +51,8 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 			return NotificationRule{}, err
 		}
 	}
-	for _, channelID := range input.ChannelIDs {
-		if _, err = tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id) VALUES($1::text,$2::text)`, id, channelID); err != nil {
+	for _, channel := range input.ChannelTemplates {
+		if _, err = tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template,body_format) VALUES($1::text,$2::text,$3,$4,$5)`, id, channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat); err != nil {
 			return NotificationRule{}, mapError(err)
 		}
 	}
@@ -56,7 +64,7 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 }
 
 func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]NotificationRule, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,status,conditions,condition_match,active_start,active_end,priority,subject_template,body_template FROM inspection_notification_rules WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY priority DESC,created_at,id`, scopeID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,status,conditions,condition_match,active_start,active_end,active_days,active_dates,priority,subject_template,body_template FROM inspection_notification_rules WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY priority DESC,created_at,id`, scopeID)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -67,7 +75,39 @@ func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]No
 		if err != nil {
 			return nil, err
 		}
-		if err = s.pool.QueryRow(ctx, `SELECT COALESCE(array_agg(channel_id::text ORDER BY channel_id::text),'{}') FROM inspection_notification_rule_channels WHERE rule_id=$1::text`, item.ID).Scan(&item.ChannelIDs); err != nil {
+		channelRows, queryErr := s.pool.Query(ctx, `SELECT channel_id::text,subject_template,body_template,body_format FROM inspection_notification_rule_channels WHERE rule_id=$1::text ORDER BY channel_id`, item.ID)
+		if queryErr != nil {
+			return nil, queryErr
+		}
+		for channelRows.Next() {
+			var channel RuleChannelTemplate
+			if queryErr = channelRows.Scan(&channel.ChannelID, &channel.SubjectTemplate, &channel.BodyTemplate, &channel.BodyFormat); queryErr != nil {
+				channelRows.Close()
+				return nil, queryErr
+			}
+			item.ChannelIDs = append(item.ChannelIDs, channel.ChannelID)
+			item.ChannelTemplates = append(item.ChannelTemplates, channel)
+		}
+		queryErr = channelRows.Err()
+		channelRows.Close()
+		if queryErr != nil {
+			return nil, queryErr
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *store) ListNotificationRecords(ctx context.Context, scopeID, ruleID string) ([]NotificationRecord, error) {
+	rows, err := s.pool.Query(ctx, `SELECT notification.id::text,notification.run_id::text,notification.channel_id::text,channel.name,notification.status,notification.subject,notification.message,NULLIF(notification.error_message,''),notification.created_at,notification.completed_at FROM inspection_run_notifications notification JOIN notification_channels channel ON channel.id=notification.channel_id JOIN inspection_notification_rules rule ON rule.id=notification.rule_id WHERE notification.rule_id=$1::text AND resource_scope_contains($2::text,notification.scope_id) AND resource_scope_contains($2::text,rule.scope_id) ORDER BY notification.created_at DESC LIMIT 100`, ruleID, scopeID)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	defer rows.Close()
+	items := []NotificationRecord{}
+	for rows.Next() {
+		var item NotificationRecord
+		if err := rows.Scan(&item.ID, &item.RunID, &item.ChannelID, &item.ChannelName, &item.Status, &item.Subject, &item.Message, &item.ErrorMessage, &item.CreatedAt, &item.CompletedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -91,20 +131,27 @@ type notificationRuleScanner interface{ Scan(...any) error }
 func scanNotificationRule(row notificationRuleScanner) (NotificationRule, error) {
 	var item NotificationRule
 	var conditions []byte
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate); err != nil {
+	var activeDays, activeDates []byte
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate); err != nil {
 		return NotificationRule{}, err
 	}
 	if err := json.Unmarshal(conditions, &item.Conditions); err != nil {
 		return NotificationRule{}, err
 	}
+	if err := json.Unmarshal(activeDays, &item.ActiveDays); err != nil {
+		return NotificationRule{}, err
+	}
+	if err := json.Unmarshal(activeDates, &item.ActiveDates); err != nil {
+		return NotificationRule{}, err
+	}
 	return item, nil
 }
 
-func (s *store) matchNotificationRule(ctx context.Context, tx pgx.Tx, task Task, level string) (NotificationRule, []string, string, error) {
+func (s *store) matchNotificationRule(ctx context.Context, tx pgx.Tx, task Task, level string) (NotificationRule, []RuleChannelTemplate, string, error) {
 	rows, err := tx.Query(ctx, `WITH RECURSIVE ancestors(scope_id,distance) AS (
 		SELECT $1::text,0
 		UNION ALL SELECT scope.parent_scope_id,ancestors.distance+1 FROM scopes scope JOIN ancestors ON scope.id=ancestors.scope_id WHERE scope.parent_scope_id IS NOT NULL
-	) SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.priority,rule.subject_template,rule.body_template,task_scope.scope_type,ancestors.distance
+	) SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,rule.priority,rule.subject_template,rule.body_template,task_scope.scope_type,ancestors.distance
 	FROM inspection_notification_rules rule JOIN ancestors ON ancestors.scope_id=rule.scope_id JOIN scopes task_scope ON task_scope.id=$1::text
 	WHERE rule.status='active' AND rule.deleted_at IS NULL
 	AND EXISTS (SELECT 1 FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=rule.id AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$1::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$1::text))))
@@ -116,34 +163,42 @@ func (s *store) matchNotificationRule(ctx context.Context, tx pgx.Tx, task Task,
 	for rows.Next() {
 		var item NotificationRule
 		var conditions []byte
+		var activeDays, activeDates []byte
 		var scopeType string
 		var distance int
-		if err = rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate, &scopeType, &distance); err != nil {
+		if err = rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate, &scopeType, &distance); err != nil {
 			return NotificationRule{}, nil, "", err
 		}
 		if err = json.Unmarshal(conditions, &item.Conditions); err != nil {
 			return NotificationRule{}, nil, "", err
 		}
+		if err = json.Unmarshal(activeDays, &item.ActiveDays); err != nil {
+			return NotificationRule{}, nil, "", err
+		}
+		if err = json.Unmarshal(activeDates, &item.ActiveDates); err != nil {
+			return NotificationRule{}, nil, "", err
+		}
 		if !ruleIsActiveAt(item, time.Now()) || !ruleMatches(item, task, level, scopeType) {
 			continue
 		}
-		channelRows, queryErr := tx.Query(ctx, `SELECT route.channel_id::text FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=$1::text AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$2::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$2::text))) ORDER BY route.channel_id`, item.ID, task.ScopeID)
+		channelRows, queryErr := tx.Query(ctx, `SELECT route.channel_id::text,route.subject_template,route.body_template,route.body_format FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=$1::text AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$2::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$2::text))) ORDER BY route.channel_id`, item.ID, task.ScopeID)
 		if queryErr != nil {
 			return NotificationRule{}, nil, "", mapError(queryErr)
 		}
 		for channelRows.Next() {
-			var channelID string
-			if err = channelRows.Scan(&channelID); err != nil {
+			var channel RuleChannelTemplate
+			if err = channelRows.Scan(&channel.ChannelID, &channel.SubjectTemplate, &channel.BodyTemplate, &channel.BodyFormat); err != nil {
 				channelRows.Close()
 				return NotificationRule{}, nil, "", err
 			}
-			item.ChannelIDs = append(item.ChannelIDs, channelID)
+			item.ChannelIDs = append(item.ChannelIDs, channel.ChannelID)
+			item.ChannelTemplates = append(item.ChannelTemplates, channel)
 		}
 		channelRows.Close()
 		if err = channelRows.Err(); err != nil {
 			return NotificationRule{}, nil, "", err
 		}
-		return item, item.ChannelIDs, scopeType, nil
+		return item, item.ChannelTemplates, scopeType, nil
 	}
 	return NotificationRule{}, nil, "", rows.Err()
 }
@@ -152,8 +207,8 @@ func ruleMatches(rule NotificationRule, task Task, level, scopeType string) bool
 	if len(rule.Conditions) == 0 {
 		return true
 	}
-	matched := rule.ConditionMatch == "all"
-	for _, condition := range rule.Conditions {
+	matched := false
+	for index, condition := range rule.Conditions {
 		value := level
 		switch condition.Field {
 		case "scope_type":
@@ -162,7 +217,9 @@ func ruleMatches(rule NotificationRule, task Task, level, scopeType string) bool
 			value = task.Labels[condition.LabelKey]
 		}
 		conditionMatched := conditionMatches(value, condition)
-		if rule.ConditionMatch == "all" {
+		if index == 0 {
+			matched = conditionMatched
+		} else if condition.JoinWithPrevious == "all" || (condition.JoinWithPrevious == "" && rule.ConditionMatch == "all") {
 			matched = matched && conditionMatched
 		} else {
 			matched = matched || conditionMatched
@@ -207,10 +264,35 @@ func conditionMatches(actual string, condition RuleCondition) bool {
 }
 
 func ruleIsActiveAt(rule NotificationRule, now time.Time) bool {
+	now = now.In(time.Local)
+	if len(rule.ActiveDays) > 0 {
+		isWeekend := now.Weekday() == time.Saturday || now.Weekday() == time.Sunday
+		today := now.Format("2006-01-02")
+		isSpecialDate := false
+		for _, date := range rule.ActiveDates {
+			if date == today {
+				isSpecialDate = true
+				break
+			}
+		}
+		dayMatches := false
+		for _, day := range rule.ActiveDays {
+			switch day {
+			case "workday":
+				dayMatches = dayMatches || (!isWeekend && !isSpecialDate)
+			case "non_workday":
+				dayMatches = dayMatches || isWeekend
+			case "holiday", "specific_date":
+				dayMatches = dayMatches || isSpecialDate
+			}
+		}
+		if !dayMatches {
+			return false
+		}
+	}
 	if rule.ActiveStart == "" {
 		return true
 	}
-	now = now.In(time.Local)
 	current := now.Hour()*60 + now.Minute()
 	parse := func(value string) int {
 		parsed, _ := time.Parse("15:04", value)

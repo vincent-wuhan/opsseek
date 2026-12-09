@@ -20,6 +20,33 @@ func TestRuleConditionsUseExplicitValueAndConditionRelations(t *testing.T) {
 	}
 }
 
+func TestRuleConditionsCanMixAndAndOr(t *testing.T) {
+	rule := NotificationRule{Conditions: []RuleCondition{
+		{Field: "result_level", Operator: "equals", Values: []string{ResultCritical}, ValueMatch: "any"},
+		{JoinWithPrevious: "any", Field: "scope_type", Operator: "equals", Values: []string{"project"}, ValueMatch: "any"},
+		{JoinWithPrevious: "all", Field: "task_label", LabelKey: "env", Operator: "equals", Values: []string{"prod"}, ValueMatch: "any"},
+	}}
+	if !ruleMatches(rule, Task{Labels: map[string]string{"env": "prod"}}, ResultWarning, "project") {
+		t.Fatal("expected (critical OR project) AND prod to match")
+	}
+	if ruleMatches(rule, Task{Labels: map[string]string{"env": "dev"}}, ResultWarning, "project") {
+		t.Fatal("expected AND-connected label condition to reject dev")
+	}
+}
+
+func TestRuleActiveCalendarUsesRuntimeLocalDate(t *testing.T) {
+	previousLocal := time.Local
+	time.Local = time.FixedZone("UTC+8", 8*60*60)
+	defer func() { time.Local = previousLocal }()
+	rule := NotificationRule{ActiveDays: []string{"holiday"}, ActiveDates: []string{"2026-10-01"}}
+	if !ruleIsActiveAt(rule, time.Date(2026, 10, 1, 4, 0, 0, 0, time.UTC)) {
+		t.Fatal("expected holiday date in runtime timezone to match")
+	}
+	if ruleIsActiveAt(rule, time.Date(2026, 10, 2, 4, 0, 0, 0, time.UTC)) {
+		t.Fatal("unexpected match outside configured holiday date")
+	}
+}
+
 func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
 	previousLocal := time.Local
 	time.Local = time.FixedZone("UTC+8", 8*60*60)

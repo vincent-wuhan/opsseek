@@ -90,6 +90,10 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	input.ExpertVersionID = strings.TrimSpace(input.ExpertVersionID)
 	input.ExpertGroupID = strings.TrimSpace(input.ExpertGroupID)
 	input.ExpertGroupVersionID = strings.TrimSpace(input.ExpertGroupVersionID)
+	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
+	input.SkillVersionDefault = input.SkillID != ""
+	input.ExpertVersionDefault = input.ExpertID != ""
+	input.ExpertGroupVersionDefault = input.ExpertGroupID != ""
 	if input.ExpertID != "" && input.ExpertGroupID != "" {
 		return Session{}, invalid("expert_id and expert_group_id are mutually exclusive")
 	}
@@ -343,6 +347,10 @@ func (s *Service) AskMessage(ctx context.Context, sessionID string, input Append
 	input.ExpertVersionID = strings.TrimSpace(input.ExpertVersionID)
 	input.ExpertGroupID = strings.TrimSpace(input.ExpertGroupID)
 	input.ExpertGroupVersionID = strings.TrimSpace(input.ExpertGroupVersionID)
+	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
+	input.SkillVersionDefault = input.SkillID != ""
+	input.ExpertVersionDefault = input.ExpertID != ""
+	input.ExpertGroupVersionDefault = input.ExpertGroupID != ""
 	if input.ExpertID != "" && input.ExpertGroupID != "" {
 		return Message{}, invalid("expert_id and expert_group_id are mutually exclusive")
 	}

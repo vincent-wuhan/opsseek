@@ -47,13 +47,6 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 	selection.ObjectKinds = slices.Clone(selection.ObjectKinds)
 	selection.Versions = versions
 	selection.Catalog = slices.Clone(catalog)
-	var restrictions [][]string
-	if request.ResolvedExpert != nil && request.ResolvedExpert.ScopeMode == "selected" {
-		restrictions = append(restrictions, slices.Clone(request.ResolvedExpert.ResolvedResourceIDs))
-	}
-	if request.ResolvedExpertGroup != nil && request.ResolvedExpertGroup.ScopeMode == "selected" {
-		restrictions = append(restrictions, slices.Clone(request.ResolvedExpertGroup.ResolvedResourceIDs))
-	}
 	var mu sync.Mutex
 	observedIDs := []string{}
 	for index, original := range request.InternalTools {
@@ -112,13 +105,6 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 				break
 			}
 			if _, restricted := authorization.ResourceUseFilterFromContext(authCtx); !restricted {
-				continue
-			}
-			allowed := true
-			for _, ids := range restrictions {
-				allowed = allowed && slices.Contains(ids, id)
-			}
-			if !allowed {
 				continue
 			}
 			input.ResourceIDs, input.ObjectKinds = []string{id}, nil

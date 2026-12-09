@@ -27,6 +27,7 @@ type ProviderModel struct {
 	// New catalog payloads use Tags, which is the user-facing fixed capability list.
 	Capabilities []string `json:"capabilities,omitempty"`
 	Enabled      bool     `json:"enabled"`
+	Status       string   `json:"status,omitempty"`
 	Priority     int      `json:"priority,omitempty"`
 }
 

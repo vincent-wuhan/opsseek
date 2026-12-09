@@ -8,6 +8,8 @@
     Download,
     Copy,
     Pencil,
+    Power,
+    PowerOff,
     Plus,
     RefreshCw,
     Trash2
@@ -44,6 +46,11 @@
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
   let query = '';
+  let selectedUsageTags: string[] = [];
+  const usageTags = ['诊断', '巡检', '监控', '维护', '优化'];
+  $: usageTagCounts = Object.fromEntries(
+    usageTags.map((tag) => [tag, skills.filter((skill) => skill.tags.includes(tag)).length])
+  );
   let searchFields: Record<string, string> = {};
   let selectedSkillId = '';
   let selectedVersion: SkillVersion | null = null;
@@ -126,6 +133,9 @@
     };
     return (
       matchesFree &&
+      (!selectedUsageTags.length ||
+        selectedUsageTags.length === usageTags.length ||
+        selectedUsageTags.some((tag) => s.tags.includes(tag))) &&
       Object.entries(searchFields).every(
         ([key, value]) =>
           !value ||
@@ -209,6 +219,20 @@
     if (action === 'copy') openDialog('copy');
     else if (action === 'edit') await startEdit();
     else if (action === 'delete') openDialog('delete');
+  }
+  async function toggleSkillStatus(item: SkillCatalogItem) {
+    if (busy || !canManageRow(item) || (item.reference_count ?? 0) > 0) return;
+    busy = true;
+    const status = item.status === 'active' ? 'disabled' : 'active';
+    try {
+      await api.updateSkill(item.id, { status });
+      await onReload();
+      onNotice(status === 'active' ? '技能已启用。' : '技能已停用。');
+    } catch (error) {
+      onError(errorMessage(error, '更新技能状态失败'));
+    } finally {
+      busy = false;
+    }
   }
   function closeDetail() {
     generation++;
@@ -632,6 +656,9 @@
         <small>{filteredSkills.length} 个可见技能</small>
       </div>
       <div class="skill-list-toolbar-actions">
+        <div class="skill-usage-filters" role="group" aria-label="技能用途筛选">
+          {#each usageTags as tag}<button class:active={selectedUsageTags.includes(tag)} type="button" aria-pressed={selectedUsageTags.includes(tag)} on:click={() => selectedUsageTags = selectedUsageTags.includes(tag) ? selectedUsageTags.filter((value) => value !== tag) : [...selectedUsageTags, tag]}>{tag} <span>{usageTagCounts[tag]}</span></button>{/each}
+        </div>
         <SearchInput
           className="skill-search"
           bind:value={query}
@@ -711,6 +738,13 @@
             >{:else}{row.reference_count ?? 0}{/if}
         {:else}<div class="skill-list-actions">
             <button
+              class="icon-button"
+              disabled={busy || !canManageRow(row) || (row.reference_count ?? 0) > 0}
+              aria-label={row.status === 'active' ? `停用 ${skillLabel(row)}` : `启用 ${skillLabel(row)}`}
+              data-tooltip={row.status === 'active' ? '停用' : '启用'}
+              on:click|stopPropagation={() => void toggleSkillStatus(row)}
+              ><svelte:component this={row.status === 'active' ? PowerOff : Power} size={15} /></button
+            ><button
               class="icon-button"
               disabled={busy}
               aria-label={`查看 ${skillLabel(row)}`}

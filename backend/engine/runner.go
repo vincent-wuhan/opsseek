@@ -349,8 +349,8 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 
 	instruction := request.Instruction
 	if strings.TrimSpace(instruction) == "" {
-		if request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Instruction) != "" {
-			instruction = request.ResolvedExpert.Instruction
+		if request.ResolvedExpert != nil && strings.TrimSpace(request.ResolvedExpert.Description) != "" {
+			instruction = request.ResolvedExpert.Description
 		} else {
 			instruction = "你是一个受控的 OpsSeek AI 助手。只基于授权上下文回答问题，不执行未授权的写操作。"
 		}

@@ -39,6 +39,7 @@ type notificationAdminService interface {
 	CreateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
 	UpdateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]inspection.NotificationRule, error)
+	ListNotificationRecords(context.Context, string, string) ([]inspection.NotificationRecord, error)
 	DeleteNotificationRule(context.Context, string, string) error
 }
 
@@ -81,17 +82,20 @@ type channelRequest struct {
 	ShareWithChildren  *bool             `json:"share_with_children,omitempty"`
 }
 type notificationRuleRequest struct {
-	ScopeID         string                     `json:"scope_id"`
-	Name            string                     `json:"name"`
-	Status          string                     `json:"status"`
-	Conditions      []inspection.RuleCondition `json:"conditions"`
-	ConditionMatch  string                     `json:"condition_match"`
-	ActiveStart     string                     `json:"active_start"`
-	ActiveEnd       string                     `json:"active_end"`
-	Priority        int                        `json:"priority"`
-	SubjectTemplate string                     `json:"subject_template"`
-	BodyTemplate    string                     `json:"body_template"`
-	ChannelIDs      []string                   `json:"channel_ids"`
+	ScopeID          string                           `json:"scope_id"`
+	Name             string                           `json:"name"`
+	Status           string                           `json:"status"`
+	Conditions       []inspection.RuleCondition       `json:"conditions"`
+	ConditionMatch   string                           `json:"condition_match"`
+	ActiveDays       []string                         `json:"active_days"`
+	ActiveDates      []string                         `json:"active_dates"`
+	ActiveStart      string                           `json:"active_start"`
+	ActiveEnd        string                           `json:"active_end"`
+	Priority         int                              `json:"priority"`
+	SubjectTemplate  string                           `json:"subject_template"`
+	BodyTemplate     string                           `json:"body_template"`
+	ChannelIDs       []string                         `json:"channel_ids"`
+	ChannelTemplates []inspection.RuleChannelTemplate `json:"channel_templates"`
 }
 
 func registerInspectionRoutes(router chi.Router, service inspectionService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler, authorizationServices ...authorizationService) {
@@ -143,6 +147,7 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 		router.With(guard(authorization.NotificationManage)).Delete("/notification-channels/{channelID}", h.deleteConfiguredChannel)
 		router.With(guard(authorization.NotificationTest)).Post("/notification-channels/{channelID}/test", h.testConfiguredChannel)
 		router.With(guard(authorization.NotificationRead)).Get("/inspection-notification-rules", h.listNotificationRules)
+		router.With(guard(authorization.NotificationRead)).Get("/inspection-notification-rules/{ruleID}/notifications", h.listNotificationRecords)
 		router.With(guard(authorization.NotificationManage)).Post("/inspection-notification-rules", h.createNotificationRule)
 		router.With(guard(authorization.NotificationManage)).Put("/inspection-notification-rules/{ruleID}", h.updateNotificationRule)
 		router.With(guard(authorization.NotificationManage)).Delete("/inspection-notification-rules/{ruleID}", h.deleteNotificationRule)
@@ -345,12 +350,21 @@ func (h inspectionHandler) listNotificationRules(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, items)
 }
 
+func (h inspectionHandler) listNotificationRecords(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.(notificationAdminService).ListNotificationRecords(r.Context(), r.URL.Query().Get("scope_id"), chi.URLParam(r, "ruleID"))
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
 func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http.Request) {
 	var body notificationRuleRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.(notificationAdminService).CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
+	item, err := h.service.(notificationAdminService).CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs, ChannelTemplates: body.ChannelTemplates})
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -364,7 +378,7 @@ func (h inspectionHandler) updateNotificationRule(w http.ResponseWriter, r *http
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.(notificationAdminService).UpdateNotificationRule(r.Context(), inspection.NotificationRule{ID: chi.URLParam(r, "ruleID"), ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs})
+	item, err := h.service.(notificationAdminService).UpdateNotificationRule(r.Context(), inspection.NotificationRule{ID: chi.URLParam(r, "ruleID"), ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs, ChannelTemplates: body.ChannelTemplates})
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

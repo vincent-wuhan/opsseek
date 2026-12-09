@@ -81,6 +81,12 @@ func (s *ProviderStore) GetProvider(ctx context.Context, id string) (Provider, e
 	return item, nil
 }
 
+func (s *ProviderStore) IsProviderReferenced(ctx context.Context, id string) (bool, error) {
+	var referenced bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM provider_scope_bindings WHERE provider_id=$1::text)`, id).Scan(&referenced)
+	return referenced, err
+}
+
 func (s *ProviderStore) ListProviders(ctx context.Context, scopeID string) ([]Provider, error) {
 	rows, err := s.pool.Query(ctx, `
 WITH RECURSIVE chain(id, depth) AS (
@@ -231,6 +237,13 @@ func normalizeProviderConfig(config *ProviderConfig) {
 		config.Icon = "lucide:Bot"
 	}
 	for i := range config.Models {
+		if config.Models[i].Status == "" {
+			config.Models[i].Status = "active"
+			if !config.Models[i].Enabled {
+				config.Models[i].Status = "disabled"
+			}
+		}
+		config.Models[i].Enabled = config.Models[i].Status != "disabled"
 		config.Models[i].Tags = normalizeModelTags(config.Models[i].Tags)
 		config.Models[i].Capabilities = normalizeModelTags(config.Models[i].Capabilities)
 		if len(config.Models[i].Tags) == 0 {

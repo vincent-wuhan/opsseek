@@ -149,7 +149,7 @@ type fakeRuntimeExpertResolver struct{}
 func (fakeRuntimeExpertResolver) Resolve(context.Context, string, string) (Expert, error) {
 	return Expert{
 		ExpertID: "expert-1", ScopeID: "scope-1", Name: "diagnosis", Version: 1,
-		Instruction: "expert instruction", Enabled: true,
+		Description: "expert instruction", Enabled: true,
 		SkillBindings: []SkillBinding{{SkillID: "skill-1", SkillVersionID: "skill-version-2"}},
 	}, nil
 }
@@ -193,7 +193,7 @@ func TestRuntimeActivatesPreResolvedExpertSkillsForInspection(t *testing.T) {
 	}}
 	profile := Expert{
 		ExpertID: "expert-1", ExpertVersionID: "expert-v3", ScopeID: "scope-1", Name: "inspector", Version: 3,
-		Instruction: "expert instruction", Enabled: true,
+		Description: "expert instruction", Enabled: true,
 		SkillBindings: []SkillBinding{{SkillID: "skill", SkillVersionID: "skill-v2"}},
 	}
 	var received Request
@@ -225,7 +225,7 @@ func TestRuntimeActivatesPreResolvedExpertGroupSkillsForInspection(t *testing.T)
 	}}
 	group := ExpertGroup{
 		GroupID: "group-1", ExpertGroupVersionID: "group-v4", ScopeID: "scope-1", Name: "group", Version: 4,
-		Instruction: "group instruction",
+		Description: "group instruction",
 		Members:     []ExpertGroupMember{{Expert: Expert{ExpertID: "expert-1", SkillBindings: []SkillBinding{{SkillID: "skill", SkillVersionID: "skill-v2"}}}}},
 	}
 	var received Request
@@ -292,7 +292,7 @@ func TestRuntimeRoutesDiagnosisSkillsWithoutLettingExpertReplaceContextSkills(t 
 			"specialist:v1": {SourceSkillID: "specialist", SourceVersionID: "specialist-v1", Name: "specialist-skill", Instruction: "specialist workflow"},
 		},
 	}
-	expertProfile := Expert{ExpertID: "expert-1", ScopeID: "scope-1", Name: "custom", Enabled: true, Instruction: "expert strategy", SkillBindings: []SkillBinding{{SkillID: "shared", SkillVersionID: "v1"}, {SkillID: "specialist", SkillVersionID: "v1"}}}
+	expertProfile := Expert{ExpertID: "expert-1", ScopeID: "scope-1", Name: "custom", Enabled: true, Description: "expert strategy", SkillBindings: []SkillBinding{{SkillID: "shared", SkillVersionID: "v1"}, {SkillID: "specialist", SkillVersionID: "v1"}}}
 	var received Request
 	var events []Event
 	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
@@ -572,7 +572,7 @@ func TestRuntimePreservesRequestToolGatewayWhenRuntimeHasNone(t *testing.T) {
 }
 
 func TestRuntimeResolvesExpertBeforeRunner(t *testing.T) {
-	profile := Expert{ExpertID: "profile-1", ScopeID: "scope-1", Name: "diagnostic expert", Version: 3, Instruction: "Use evidence.", Capabilities: []string{"tool_calling"}, Enabled: true}
+	profile := Expert{ExpertID: "profile-1", ScopeID: "scope-1", Name: "diagnostic expert", Version: 3, Description: "Use evidence.", Capabilities: []string{"tool_calling"}, Enabled: true}
 	var events []Event
 	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
 		if request.ResolvedExpert == nil || request.ResolvedExpert.ExpertID != profile.ExpertID || request.ResolvedExpert.Version != 3 {
@@ -592,7 +592,7 @@ func TestRuntimeResolvesExpertBeforeRunner(t *testing.T) {
 }
 
 func TestExpertKeepsRequestedResourcesWithoutDomainFiltering(t *testing.T) {
-	expert := Expert{ExpertID: "expert", ScopeID: "scope-1", Name: "Operations Expert", Enabled: true, Instruction: "Inspect evidence."}
+	expert := Expert{ExpertID: "expert", ScopeID: "scope-1", Name: "Operations Expert", Enabled: true, Description: "Inspect evidence."}
 	var lastContextRequest ContextRequest
 	contextResolver := fakeRuntimeContextResolver{request: &lastContextRequest, resolved: ResolvedContext{Resources: []ContextResource{
 		{ID: "db-1", ScopeID: "scope-1", Kind: "postgres", Name: "orders"},

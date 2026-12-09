@@ -91,7 +91,7 @@ export function resourceHasConnector(resource: Resource) {
 
 export function resourceSchemaName(kind: string, schemas: ResourceSchema[]) {
   const schema = schemas.find((item) => item.kind === kind);
-  return schema?.display_name || schema?.kind || kind;
+  return schema?.name || schema?.kind || kind;
 }
 
 export function resourceIcon(kind: string, schemas: ResourceSchema[]) {

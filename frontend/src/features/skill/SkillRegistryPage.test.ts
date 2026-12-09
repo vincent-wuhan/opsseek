@@ -74,6 +74,101 @@ it.each([undefined, '', 'Existing skill description.'])(
   }
 );
 
+it('filters skills by any selected quick tag and restores all when cleared', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  component = mount(SkillRegistryPage, {
+    target: document.body,
+    props: {
+      skills: [
+        {
+          id: 'diagnostic-skill',
+          scope_id: 'scope',
+          name: '诊断技能',
+          description: '诊断',
+          source: 'user',
+          status: 'active',
+          default_version_id: '',
+          maintainer: '',
+          tags: ['诊断']
+        },
+        {
+          id: 'maintenance-skill',
+          scope_id: 'scope',
+          name: '维护技能',
+          description: '维护',
+          source: 'user',
+          status: 'active',
+          default_version_id: '',
+          maintainer: '',
+          tags: ['维护']
+        },
+        {
+          id: 'report-skill',
+          scope_id: 'scope',
+          name: '报告技能',
+          description: '报告',
+          source: 'user',
+          status: 'active',
+          default_version_id: '',
+          maintainer: '',
+          tags: ['报告']
+        }
+      ] as SkillCatalogItem[],
+      scopeId: 'scope',
+      scopeName: () => '平台',
+      manageScopes: [],
+      onNotice: () => {},
+      onError: () => {}
+    }
+  });
+  flushSync();
+
+  const filter = (tag: string) =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '.skill-usage-filters button'
+      )
+    ].find((button) => button.textContent?.trim().startsWith(tag))!;
+  const visibleRows = () =>
+    [
+      ...document.querySelectorAll(
+        'tbody tr:not(.expandable-table-details-row)'
+      )
+    ].map((row) => row.textContent ?? '');
+
+  expect(visibleRows()).toHaveLength(3);
+  expect(filter('诊断').textContent).toContain('1');
+  expect(filter('巡检').textContent).toContain('0');
+  filter('诊断').click();
+  filter('维护').click();
+  filter('巡检').click();
+  filter('监控').click();
+  filter('优化').click();
+  flushSync();
+  expect(visibleRows()).toHaveLength(3);
+
+  filter('巡检').click();
+  filter('监控').click();
+  filter('优化').click();
+  flushSync();
+  expect(visibleRows()).toHaveLength(2);
+  expect(visibleRows().join(' ')).toContain('诊断技能');
+  expect(visibleRows().join(' ')).toContain('维护技能');
+  expect(visibleRows().join(' ')).not.toContain('报告技能');
+
+  filter('诊断').click();
+  filter('维护').click();
+  flushSync();
+  expect(visibleRows()).toHaveLength(3);
+});
+
 it('keeps imported package tags when selecting an existing skill target', async () => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -357,6 +452,7 @@ it('loads object-grouped tool documentation while editing a skill', async () => 
           kind: 'MCP',
           schema_version: 1,
           name: '订单 MCP',
+          status: 'active',
           labels: {},
           config: {},
           created_at: '2026-11-25T00:00:00Z',

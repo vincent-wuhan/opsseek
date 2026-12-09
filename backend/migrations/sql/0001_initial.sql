@@ -932,7 +932,7 @@ CREATE TABLE inspection_tasks (
     timeout_seconds integer DEFAULT 120 NOT NULL,
     retries integer DEFAULT 1 NOT NULL,
     max_tool_calls integer DEFAULT 12 NOT NULL,
-    max_tokens bigint DEFAULT 20000 NOT NULL,
+    max_tokens bigint DEFAULT 1000000 NOT NULL,
     created_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -944,7 +944,7 @@ CREATE TABLE inspection_tasks (
     skill_id text,
     skill_version_id text,
     CONSTRAINT inspection_tasks_cron_check CHECK (((status = 'draft' OR length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
-    CONSTRAINT inspection_tasks_max_tokens_check CHECK (((max_tokens >= 1) AND (max_tokens <= 200000))),
+    CONSTRAINT inspection_tasks_max_tokens_check CHECK (((max_tokens >= 1) AND (max_tokens <= 1000000))),
     CONSTRAINT inspection_tasks_max_tool_calls_check CHECK (((max_tool_calls >= 1) AND (max_tool_calls <= 100))),
     CONSTRAINT inspection_tasks_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT inspection_tasks_retries_check CHECK (((retries >= 0) AND (retries <= 10))),
@@ -1075,6 +1075,8 @@ CREATE TABLE inspection_notification_rules (
     condition_match text DEFAULT 'all'::text NOT NULL,
     active_start text DEFAULT ''::text NOT NULL,
     active_end text DEFAULT ''::text NOT NULL,
+    active_days jsonb DEFAULT '["workday","non_workday","holiday","specific_date"]'::jsonb NOT NULL,
+    active_dates jsonb DEFAULT '[]'::jsonb NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
     subject_template text NOT NULL,
     body_template text NOT NULL,
@@ -1083,6 +1085,8 @@ CREATE TABLE inspection_notification_rules (
     deleted_at timestamp with time zone,
     CONSTRAINT inspection_notification_rules_active_window_check CHECK ((active_start = ''::text AND active_end = ''::text) OR (active_start ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text AND active_end ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text)),
     CONSTRAINT inspection_notification_rules_conditions_check CHECK ((jsonb_typeof(conditions) = 'array'::text)),
+    CONSTRAINT inspection_notification_rules_active_days_check CHECK ((jsonb_typeof(active_days) = 'array'::text)),
+    CONSTRAINT inspection_notification_rules_active_dates_check CHECK ((jsonb_typeof(active_dates) = 'array'::text)),
     CONSTRAINT inspection_notification_rules_condition_match_check CHECK ((condition_match = ANY (ARRAY['all'::text, 'any'::text]))),
     CONSTRAINT inspection_notification_rules_name_check CHECK (((length(btrim(name)) >= 1) AND (length(name) <= 120))),
     CONSTRAINT inspection_notification_rules_priority_check CHECK (((priority >= '-1000'::integer) AND (priority <= 1000))),
@@ -1093,7 +1097,11 @@ CREATE TABLE inspection_notification_rules (
 
 CREATE TABLE inspection_notification_rule_channels (
     rule_id text NOT NULL,
-    channel_id text NOT NULL
+    channel_id text NOT NULL,
+    subject_template text NOT NULL,
+    body_template text NOT NULL,
+    body_format text DEFAULT 'markdown'::text NOT NULL,
+    CONSTRAINT inspection_notification_rule_channels_format_check CHECK ((body_format = ANY (ARRAY['plain'::text, 'markdown'::text, 'html'::text])))
 );
 
 CREATE TABLE inspection_run_notifications (
@@ -1104,6 +1112,7 @@ CREATE TABLE inspection_run_notifications (
     channel_id text NOT NULL,
     subject text DEFAULT ''::text NOT NULL,
     message text DEFAULT ''::text NOT NULL,
+    body_format text DEFAULT 'plain'::text NOT NULL,
     status text DEFAULT 'queued'::text NOT NULL,
     attempt integer DEFAULT 0 NOT NULL,
     max_attempts integer DEFAULT 3 NOT NULL,
@@ -1116,6 +1125,7 @@ CREATE TABLE inspection_run_notifications (
     completed_at timestamp with time zone,
     CONSTRAINT inspection_run_notifications_attempt_check CHECK (attempt >= 0),
     CONSTRAINT inspection_run_notifications_max_attempts_check CHECK (max_attempts >= 1 AND max_attempts <= 10),
+    CONSTRAINT inspection_run_notifications_body_format_check CHECK (body_format = ANY (ARRAY['plain'::text, 'markdown'::text, 'html'::text])),
     CONSTRAINT inspection_run_notifications_status_check CHECK (status = ANY (ARRAY['queued'::text, 'leased'::text, 'succeeded'::text, 'failed'::text]))
 );
 
@@ -1400,6 +1410,7 @@ CREATE TABLE resources (
     kind text NOT NULL,
     schema_version integer DEFAULT 1 NOT NULL,
     name text NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
     external_uid text DEFAULT ''::text NOT NULL,
     source_resource_id text DEFAULT ''::text NOT NULL,
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -1420,6 +1431,7 @@ CREATE TABLE resources (
     CONSTRAINT resources_kind_check CHECK (((length(btrim(kind)) >= 1) AND (length(btrim(kind)) <= 120))),
     CONSTRAINT resources_labels_check CHECK ((jsonb_typeof(labels) = 'object'::text)),
     CONSTRAINT resources_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
+    CONSTRAINT resources_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
     CONSTRAINT resources_schema_version_check CHECK ((schema_version > 0)),
     CONSTRAINT resources_source_resource_id_check CHECK ((length(source_resource_id) <= 512)),
     CONSTRAINT resources_subtype_check CHECK ((length(btrim(subtype)) <= 120))
@@ -2897,8 +2909,6 @@ CREATE VIEW capability_reference_sources AS
       WHERE g.deleted_at IS NULL AND v.deleted_at IS NULL
     UNION ALL SELECT b.kind,b.object_id,b.version_id,'inspection_task',t.id::text,t.name,t.scope_id::text,NULL::text FROM inspection_tasks t
       CROSS JOIN LATERAL capability_bindings(to_jsonb(t)) b WHERE t.deleted_at IS NULL
-    UNION ALL SELECT b.kind,b.object_id,b.version_id,'inspection_run',r.id::text,COALESCE(r.task_snapshot->>'name','巡检执行'),r.scope_id::text,NULL::text
-      FROM inspection_runs r CROSS JOIN LATERAL capability_bindings(r.task_snapshot) b
     UNION ALL SELECT b.kind,b.object_id,b.version_id,'diagnosis_session',s.id::text,s.title,s.scope_id::text,CASE WHEN s.scope_shared THEN NULL::text ELSE COALESCE(s.actor_user_id::text,'') END FROM diagnosis_messages m
       JOIN diagnosis_sessions s ON s.id=m.session_id CROSS JOIN LATERAL capability_bindings(m.metadata) b
     UNION ALL SELECT 'skill',d.skill_id::text,d.skill_version_id::text,'scope_default',d.scope_id::text,'范围默认技能',d.scope_id::text,NULL::text
@@ -3046,12 +3056,26 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION prevent_disabling_referenced_notification_channel() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status='disabled' AND OLD.status<>'disabled' AND EXISTS (
+        SELECT 1 FROM inspection_notification_rule_channels route
+        JOIN inspection_notification_rules rule ON rule.id=route.rule_id
+        WHERE route.channel_id=OLD.id AND rule.deleted_at IS NULL
+    ) THEN
+        RAISE EXCEPTION 'notification channel is referenced' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
 CREATE TRIGGER skills_delete_guard BEFORE UPDATE ON skills FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('skill');
 CREATE TRIGGER skill_versions_delete_guard BEFORE UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('skill','skill_id');
 CREATE TRIGGER experts_delete_guard BEFORE UPDATE ON experts FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert');
 CREATE TRIGGER expert_versions_delete_guard BEFORE UPDATE ON expert_versions FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert','expert_id');
 CREATE TRIGGER expert_groups_delete_guard BEFORE UPDATE ON expert_groups FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert_group');
 CREATE TRIGGER expert_group_versions_delete_guard BEFORE UPDATE ON expert_group_versions FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('expert_group','group_id');
+CREATE TRIGGER notification_channel_reference_guard BEFORE UPDATE OF status ON notification_channels FOR EACH ROW EXECUTE FUNCTION prevent_disabling_referenced_notification_channel();
 
 DO $$
 DECLARE t text;

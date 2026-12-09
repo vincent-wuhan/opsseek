@@ -153,6 +153,7 @@
       tags: [...defaultModelTags],
       capabilities: [...defaultModelTags],
       enabled: true,
+      status: 'active',
       priority: 1
     };
   }
@@ -440,6 +441,7 @@
         const effectiveTags = tags.length ? tags : [...defaultModelTags];
         return {
           ...model,
+          status: model.status ?? (model.enabled === false ? 'disabled' : 'active'),
           tags: effectiveTags,
           capabilities: model.capabilities?.length
             ? model.capabilities
@@ -631,6 +633,7 @@
       icon: providerDraft.icon,
       models: providerDraft.models.map(({ tags, ...model }) => ({
         ...model,
+        enabled: model.status !== 'disabled',
         tags,
         capabilities: tags
       }))
@@ -838,6 +841,17 @@
     ]);
     engines = engineResult.items;
     bindings = bindingResult;
+  }
+  async function toggleProviderStatus(provider: Provider) {
+    const status = provider.status === 'active' ? 'disabled' : 'active';
+    try {
+      const updated = await api.updateProvider(provider.id, { status });
+      sourceProviders = sourceProviders.map((item) => item.id === updated.id ? updated : item);
+      onProvidersChanged(sourceProviders);
+      onNotice(status === 'active' ? 'AI 渠道已启用。' : 'AI 渠道已停用。');
+    } catch (error) {
+      onError(describeError(error, '更新 AI 渠道状态失败'));
+    }
   }
   async function saveEngine() {
     engineErrors = validateEngineDraft();
@@ -1194,12 +1208,14 @@
             {@const isTesting = Boolean(testingProviders[provider.id])}
             {@const test = provider.last_connection_test}
             {@const modelSummary = providerModelSummary(provider)}
-            <button
+            <div
               class="provider-row"
               class:selected={provider.id === selectedProviderId}
               class:provider-disabled={provider.status !== 'active'}
-              type="button"
+              tabindex="0"
+              role="button"
               on:click={() => selectProvider(provider)}
+              on:keydown={(event) => event.key === 'Enter' && selectProvider(provider)}
             >
               <span class="provider-row-head">
                 <span class="provider-title">
@@ -1230,6 +1246,15 @@
                     >
                   </span>
                 </span>
+              </span>
+              <span class="provider-row-card-status">
+                <FieldLabel text="状态" />
+                <Switch
+                  checked={provider.status === 'active'}
+                  disabled={!canManageProvider}
+                  ariaLabel={provider.status === 'active' ? '停用 AI 渠道' : '启用 AI 渠道'}
+                  on:change={() => void toggleProviderStatus(provider)}
+                />
               </span>
               <span class="provider-row-meta">
                 <span>
@@ -1309,7 +1334,7 @@
                     }}><Trash2 size={14} /></span
                   >{/if}
               </span>
-            </button>{:else}<EmptyState
+            </div>{:else}<EmptyState
               >{#if providerSearch.trim()}没有匹配的渠道。{:else}当前级别暂无渠道，添加一个渠道开始配置。{/if}</EmptyState
             >{/each}
         </div>
@@ -1678,10 +1703,11 @@
                             /></label
                           ><label class="model-enabled-control"
                             ><FieldLabel text="状态" /><Switch
-                              checked={model.enabled !== false}
+                              checked={model.status !== 'disabled' && model.enabled !== false}
                               ariaLabel="启用模型"
                               on:change={(event) => {
                                 model.enabled = event.detail;
+                                model.status = event.detail ? 'active' : 'disabled';
                                 providerDraft.models = providerDraft.models;
                               }}
                             /></label
@@ -1930,7 +1956,7 @@
                         </div>
                         <div class="model-enabled-control">
                           <FieldLabel text="状态" /><Switch
-                            checked={model.enabled !== false}
+                            checked={model.status !== 'disabled' && model.enabled !== false}
                             disabled
                             ariaLabel="模型状态"
                           />
@@ -2347,6 +2373,12 @@
   .provider-row.provider-disabled .entity-icon {
     filter: grayscale(1);
     opacity: 0.58;
+  }
+  .provider-row-card-status {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
   }
   .provider-row .entity-icon {
     width: 40px;

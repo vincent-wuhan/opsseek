@@ -44,6 +44,7 @@ type createResourceRequest struct {
 	AgentRef         *string                    `json:"agent_ref,omitempty"`
 	SchemaVersion    int                        `json:"schema_version,omitempty"`
 	Name             string                     `json:"name"`
+	Status           string                     `json:"status"`
 	ExternalUID      string                     `json:"external_uid,omitempty"`
 	SourceResourceID string                     `json:"source_resource_id,omitempty"`
 	Labels           map[string]string          `json:"labels"`
@@ -56,6 +57,7 @@ type updateResourceRequest struct {
 	Subtype          *string                 `json:"subtype"`
 	AgentRef         **string                `json:"agent_ref"`
 	Name             *string                 `json:"name"`
+	Status           *string                 `json:"status"`
 	ExternalUID      *string                 `json:"external_uid"`
 	SourceResourceID *string                 `json:"source_resource_id"`
 	Labels           *map[string]string      `json:"labels"`
@@ -170,7 +172,7 @@ func (h resourceHandler) createResource(writer http.ResponseWriter, request *htt
 }
 
 func resourceCreateInput(body createResourceRequest) resource.CreateInput {
-	input := resource.CreateInput{ScopeID: body.ScopeID, Kind: body.Kind, Subtype: body.Subtype, AgentRef: body.AgentRef, SchemaVersion: body.SchemaVersion, Name: body.Name, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
+	input := resource.CreateInput{ScopeID: body.ScopeID, Kind: body.Kind, Subtype: body.Subtype, AgentRef: body.AgentRef, SchemaVersion: body.SchemaVersion, Name: body.Name, Status: body.Status, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
 	if body.Credential != nil {
 		input.Credential = &resource.CredentialInput{Purpose: valueOrEmpty(body.Credential.Purpose), Secret: body.Credential.Secret}
 	}
@@ -200,7 +202,7 @@ func (h resourceHandler) updateResource(writer http.ResponseWriter, request *htt
 	if !decodeRequest(writer, request, &body) {
 		return
 	}
-	input := resource.UpdateInput{ScopeID: body.ScopeID, Subtype: body.Subtype, AgentRef: body.AgentRef, Name: body.Name, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
+	input := resource.UpdateInput{ScopeID: body.ScopeID, Subtype: body.Subtype, AgentRef: body.AgentRef, Name: body.Name, Status: body.Status, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
 	if body.Credential.Set {
 		if body.Credential.Value == nil {
 			input.ClearCredential = true

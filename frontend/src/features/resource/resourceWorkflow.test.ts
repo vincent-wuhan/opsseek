@@ -50,7 +50,7 @@ describe('resource workflow helpers', () => {
           kind: 'Example',
           version: 1,
           status: 'active',
-          display_name: 'Example',
+          name: 'Example',
           description: 'Example schema',
           icon: 'lucide:Circle',
           schema: {
