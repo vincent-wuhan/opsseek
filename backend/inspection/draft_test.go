@@ -6,11 +6,14 @@ import (
 	"time"
 
 	"opsseek/backend/authorization"
+	"opsseek/backend/resource"
 )
 
 type draftStore struct {
 	task        Task
 	saved, runs int
+	listReads   int
+	getReads    int
 }
 
 func (s *draftStore) ContainsScope(_ context.Context, root, target string) (bool, error) {
@@ -27,7 +30,17 @@ func (s *draftStore) UpdateTask(_ context.Context, task Task, _ string) (Task, e
 	s.task = task
 	return task, nil
 }
-func (s *draftStore) ListTasks(context.Context, string) ([]Task, error) { return []Task{s.task}, nil }
+func (s *draftStore) GetTask(_ context.Context, _, id string) (Task, error) {
+	s.getReads++
+	if s.task.ID != id {
+		return Task{}, ErrNotFound
+	}
+	return s.task, nil
+}
+func (s *draftStore) ListTasks(context.Context, string) ([]Task, error) {
+	s.listReads++
+	return []Task{s.task}, nil
+}
 func (s *draftStore) ResolveTargets(context.Context, Task) ([]string, error) {
 	return []string{"resource"}, nil
 }
@@ -87,6 +100,30 @@ func TestCronIsValidatedBeforeScheduling(t *testing.T) {
 	if _, err := normalizeTask(task); err == nil {
 		t.Fatal("invalid cron accepted")
 	}
+}
+
+func TestUpdateTaskReadsOnlyTheTaskBeingUpdated(t *testing.T) {
+	existing := validTask()
+	existing.ID = "task-1"
+	existing.Status = TaskActive
+	store := &draftStore{task: existing}
+	task := existing
+	task.Name = "更新后的任务"
+	service := NewService(store, draftResources{})
+
+	updated, err := service.UpdateTask(context.Background(), task, "actor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Name != task.Name || store.getReads != 1 || store.listReads != 0 {
+		t.Fatalf("updated=%+v direct reads=%d list reads=%d", updated, store.getReads, store.listReads)
+	}
+}
+
+type draftResources struct{}
+
+func (draftResources) Get(_ context.Context, id string) (resource.Resource, error) {
+	return resource.Resource{ID: id, ScopeID: "scope-1", Kind: "PostgreSQL"}, nil
 }
 
 func TestTargetsRequireContainmentAndAuthorization(t *testing.T) {

@@ -3,8 +3,8 @@ package connector
 import (
 	"context"
 	"fmt"
-	"time"
 	mt "opsseek/backend/tool/mongodb"
+	"time"
 )
 
 type MongoDBDraftInput struct{ mt.ConnectionInput }

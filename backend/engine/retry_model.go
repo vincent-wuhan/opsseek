@@ -40,6 +40,8 @@ type retryingModel struct {
 
 func (m *retryingModel) Name() string { return m.delegate.Name() }
 
+func (m *retryingModel) Capabilities() model.Capabilities { return m.delegate.Capabilities() }
+
 func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		emptyRetries := 0

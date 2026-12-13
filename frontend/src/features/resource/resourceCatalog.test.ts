@@ -22,9 +22,21 @@ describe('resource catalog types and tags', () => {
   it('registers MongoDB with its brand icon and database endpoint', () => {
     expect(resourceCategoryOptions.MongoDB).toEqual(['Direct', 'Agent']);
     expect(resourceSubtypeFor({ kind: 'MongoDB' })).toBe('Direct');
-    expect(resourceCategoryIcon('MongoDB')).toBe('iconify:simple-icons:mongodb');
-    expect(resourceEndpointFor({ kind: 'MongoDB', config: { host: 'mongo', database: 'orders' } })).toBe('mongo:27017/orders');
-    expect(resourceEndpointFor({ kind: 'MongoDB', config: { host: 'mongo', port: 27018, database: 'orders' } })).toBe('mongo:27018/orders');
+    expect(resourceCategoryIcon('MongoDB')).toBe(
+      'iconify:simple-icons:mongodb'
+    );
+    expect(
+      resourceEndpointFor({
+        kind: 'MongoDB',
+        config: { host: 'mongo', database: 'orders' }
+      })
+    ).toBe('mongo:27017/orders');
+    expect(
+      resourceEndpointFor({
+        kind: 'MongoDB',
+        config: { host: 'mongo', port: 27018, database: 'orders' }
+      })
+    ).toBe('mongo:27018/orders');
   });
   it('formats OceanBase endpoints by compatibility mode and supports connection tests', () => {
     expect(
@@ -64,9 +76,9 @@ describe('resource catalog types and tags', () => {
     expect(resourceCatalogTagsFor('NATS')).toEqual(['消息队列']);
     expect(resourceDomainFor('NATS')).toBe('微服务');
     expect(resourceCategoryOptions.NATS).toEqual(['Direct', 'Agent']);
-    expect(resourceEndpointFor({ kind: 'NATS', config: { url: 'nats://nats:4222' } })).toBe(
-      'nats://nats:4222'
-    );
+    expect(
+      resourceEndpointFor({ kind: 'NATS', config: { url: 'nats://nats:4222' } })
+    ).toBe('nats://nats:4222');
     for (const kind of ['PostgreSQL', 'MySQL', 'Oracle', 'OceanBase']) {
       expect(resourceCatalogTagsFor(kind)).toEqual(['关系库']);
       expect(resourceDomainFor(kind)).toBe('数据库');

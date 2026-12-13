@@ -9,6 +9,7 @@ import (
 
 	appdomain "opsseek/backend/application"
 	"opsseek/backend/authorization"
+	"opsseek/backend/resource"
 )
 
 type scopeToolApplications struct{}
@@ -22,17 +23,17 @@ func (scopeToolApplications) ContextResourceIDs(context.Context, string, string)
 func (scopeToolApplications) DiagnosticContext(context.Context, string, string) (appdomain.DiagnosticContext, error) {
 	return appdomain.DiagnosticContext{}, nil
 }
-func (scopeToolApplications) DiagnosticScopeTeams(context.Context, string) ([]appdomain.DiagnosticScopeTeam, error) {
-	return []appdomain.DiagnosticScopeTeam{{Name: "Payments", Status: "active", ProjectCount: 2}}, nil
+func (scopeToolApplications) DiagnosticScopeTeams(context.Context, string, int, int) (appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeTeam], error) {
+	return appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeTeam]{Items: []appdomain.DiagnosticScopeTeam{{Name: "Payments", Status: "active", ProjectCount: 2}}}, nil
 }
 func (scopeToolApplications) DiagnosticScopeContext(context.Context, string) (appdomain.DiagnosticScopeContext, error) {
 	return appdomain.DiagnosticScopeContext{ScopeType: "project", TeamName: "Commerce Team", ProjectName: "Commerce", ProjectID: "commerce"}, nil
 }
-func (scopeToolApplications) DiagnosticScopeProjects(context.Context, string, string) ([]appdomain.DiagnosticScopeProject, error) {
-	return []appdomain.DiagnosticScopeProject{{ID: "checkout", Name: "Checkout", Status: "active", ApplicationCount: 1}}, nil
+func (scopeToolApplications) DiagnosticScopeProjects(context.Context, string, string, int, int) (appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeProject], error) {
+	return appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeProject]{Items: []appdomain.DiagnosticScopeProject{{ID: "checkout", Name: "Checkout", Status: "active", ApplicationCount: 1}}}, nil
 }
-func (scopeToolApplications) DiagnosticScopeApplications(context.Context, string, string, string, string, int, int) (appdomain.DiagnosticScopeApplicationPage, error) {
-	return appdomain.DiagnosticScopeApplicationPage{Items: []appdomain.DiagnosticScopeApplication{{ID: "orders", Name: "Orders", RuntimeKind: appdomain.RuntimeDocker}}, Total: 1, Limit: 100}, nil
+func (scopeToolApplications) DiagnosticScopeApplications(context.Context, string, string, string, string, int, int) (appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeApplication], error) {
+	return appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeApplication]{Items: []appdomain.DiagnosticScopeApplication{{ID: "orders", Name: "Orders", RuntimeKind: appdomain.RuntimeDocker}}, Total: 1, Limit: 100}, nil
 }
 func (scopeToolApplications) DiagnosticApplicationContextByLocator(context.Context, string, string, string) (appdomain.DiagnosticContext, error) {
 	return appdomain.DiagnosticContext{Application: appdomain.DiagnosticApplication{ID: "internal-app-id", Name: "Orders"}, Resources: []appdomain.DiagnosticResource{{ID: "internal-resource-id", Name: "Postgres", Kind: "postgresql"}}}, nil
@@ -44,16 +45,50 @@ func (missingScopeToolApplications) DiagnosticApplicationContextByLocator(contex
 	return appdomain.DiagnosticContext{}, appdomain.ErrNotFound
 }
 
+type multiScopeToolApplications struct{ scopeToolApplications }
+
+func (multiScopeToolApplications) DiagnosticApplicationContextByLocator(context.Context, string, string, string) (appdomain.DiagnosticContext, error) {
+	return appdomain.DiagnosticContext{Application: appdomain.DiagnosticApplication{ID: "app-1", Name: "Orders"}, Resources: []appdomain.DiagnosticResource{
+		{ID: "resource-1", Name: "visible", Kind: "PostgreSQL", Status: "active"},
+		{ID: "resource-2", Name: "hidden", Kind: "Redis", Status: "active"},
+		{ID: "resource-3", Name: "disabled", Kind: "Host", Status: "disabled"},
+	}}, nil
+}
+
+type scopeToolResources struct {
+	items map[string]resource.Resource
+	calls int
+}
+
+func (r *scopeToolResources) Get(_ context.Context, id string) (resource.Resource, error) {
+	item, ok := r.items[id]
+	if !ok {
+		return resource.Resource{}, resource.ErrNotFound
+	}
+	return item, nil
+}
+
+func (r *scopeToolResources) GetMetadataMany(_ context.Context, ids []string) ([]resource.Resource, error) {
+	r.calls++
+	items := make([]resource.Resource, 0, len(ids))
+	for _, id := range ids {
+		if item, ok := r.items[id]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
 type recordingScopeApplications struct {
 	scopeToolApplications
 	teamName    string
 	projectName string
 }
 
-func (s *recordingScopeApplications) DiagnosticScopeApplications(_ context.Context, _, teamName, projectName, _ string, _, _ int) (appdomain.DiagnosticScopeApplicationPage, error) {
+func (s *recordingScopeApplications) DiagnosticScopeApplications(_ context.Context, _, teamName, projectName, _ string, _, _ int) (appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeApplication], error) {
 	s.teamName = teamName
 	s.projectName = projectName
-	return appdomain.DiagnosticScopeApplicationPage{Limit: 100}, nil
+	return appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeApplication]{Limit: 100}, nil
 }
 
 func TestDiagnosticScopeToolsAreBoundedAndStripInternalIDs(t *testing.T) {
@@ -134,8 +169,28 @@ func TestDiagnosticApplicationContextMissDoesNotTerminateObjectResolution(t *tes
 	}
 }
 
+func TestDiagnosticApplicationContextBatchesAndFiltersResourceMetadata(t *testing.T) {
+	resources := &scopeToolResources{items: map[string]resource.Resource{
+		"resource-1": {ID: "resource-1", ScopeID: "scope-1", Status: "active"},
+		"resource-2": {ID: "resource-2", ScopeID: "scope-2", Status: "active"},
+		"resource-3": {ID: "resource-3", ScopeID: "scope-1", Status: "disabled"},
+	}}
+	service := &Service{applications: multiScopeToolApplications{}, resources: resources}
+	ctx := authorization.WithResourceUseFilter(context.Background(), authorization.ResourceFilter{ScopeIDs: []string{"scope-1"}})
+	result, err := service.diagnosticScopeTools(ctx, "scope-1")[3].Invoke(ctx, map[string]any{"application_id": "app-1"})
+	if err != nil {
+		t.Fatalf("application context tool error = %v", err)
+	}
+	if resources.calls != 1 {
+		t.Fatalf("metadata batch calls = %d, want one", resources.calls)
+	}
+	if len(result.DiscoveredResources) != 1 || result.DiscoveredResources[0].ID != "resource-1" {
+		t.Fatalf("discovered resources = %+v, want only the active authorized resource", result.DiscoveredResources)
+	}
+}
+
 func TestDiagnosticScopeApplicationPageSerializationStaysBounded(t *testing.T) {
-	page := appdomain.DiagnosticScopeApplicationPage{Items: make([]appdomain.DiagnosticScopeApplication, 0, 100), Total: 50000, Limit: 100}
+	page := appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeApplication]{Items: make([]appdomain.DiagnosticScopeApplication, 0, 100), Total: 50000, Limit: 100}
 	for index := 0; index < 100; index++ {
 		page.Items = append(page.Items, appdomain.DiagnosticScopeApplication{
 			TeamName: fmt.Sprintf("team-%d", index%50), ProjectName: fmt.Sprintf("project-%d", index), ProjectID: fmt.Sprintf("project-%d", index),

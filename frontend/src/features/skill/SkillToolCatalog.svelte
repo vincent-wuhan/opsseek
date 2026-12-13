@@ -253,153 +253,153 @@
 </aside>
 
 <style>
-.skill-tool-catalog {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-width: 0;
-  max-height: min(68vh, 600px);
-  padding: 11px;
-  overflow: hidden;
-  border: 1px solid var(--theme-divider);
-  border-radius: 5px;
-  background: var(--theme-bg-subtle);
-}
-.skill-tool-catalog .skill-hint,
-.skill-tool-error {
-  color: var(--theme-fg-muted);
-  font-size: 11px;
-  line-height: 1.5;
-}
-.skill-tool-error {
-  padding: 6px;
-  border-radius: 4px;
-}
-.skill-tool-search {
-  width: 100%;
-  min-width: 0;
-  padding: 7px 9px;
-  border: 1px solid var(--theme-border);
-  border-radius: 4px;
-  color: var(--theme-fg);
-  background: var(--theme-bg-surface);
-  font-size: 11px;
-}
-.skill-tool-groups {
-  display: grid;
-  flex: 1 1 auto;
-  gap: 12px;
-  min-height: 0;
-  overflow: auto;
-}
-.skill-tool-group {
-  border: 1px solid var(--theme-divider);
-}
-.skill-tool-group > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 8px;
-  cursor: pointer;
-}
-.skill-tool-group > summary h4 {
-  margin: 0;
-  color: var(--theme-fg-muted);
-  font-size: 11px;
-  font-weight: 700;
-}
-.skill-tool-group > summary small {
-  color: var(--theme-fg-muted);
-  font-size: 10px;
-}
-.skill-tool-group-content {
-  padding: 0 8px 8px;
-}
-.skill-tool-item {
-  border-top: 1px solid var(--theme-divider);
-}
-.skill-tool-item summary {
-  display: grid;
-  gap: 3px;
-  padding: 7px 1px;
-  cursor: pointer;
-  list-style-position: inside;
-}
-.skill-tool-item summary code,
-.skill-tool-parameters code {
-  overflow-wrap: anywhere;
-  color: var(--theme-fg-strong);
-  font-size: 11px;
-}
-.skill-tool-item summary span {
-  padding-left: 16px;
-  color: var(--theme-fg-muted);
-  font-size: 10px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.skill-tool-details {
-  display: grid;
-  gap: 9px;
-  padding: 0 0 10px 16px;
-}
-.skill-tool-details section,
-.skill-tool-details h5,
-.skill-tool-details p {
-  margin: 0;
-}
-.skill-tool-details h5 {
-  margin-bottom: 3px;
-  color: var(--theme-fg);
-  font-size: 10px;
-}
-.skill-tool-details p,
-.skill-tool-details small,
-.skill-tool-parameters span {
-  color: var(--theme-fg-muted);
-  font-size: 10px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.skill-tool-parameters {
-  display: grid;
-  gap: 7px;
-  margin: 0;
-  padding-left: 15px;
-}
-.skill-tool-parameters li > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px;
-}
-.skill-tool-parameters p {
-  margin: 2px 0;
-}
-.skill-tool-parameters small {
-  display: block;
-}
-.skill-tool-schema-note,
-.skill-tool-readonly {
-  padding-top: 4px;
-}
-.skill-tool-raw-schema summary {
-  color: var(--theme-fg-muted);
-  font-size: 10px;
-  cursor: pointer;
-}
-.skill-tool-raw-schema pre {
-  max-height: 220px;
-  overflow: auto;
-  padding: 7px;
-  border-radius: 4px;
-  color: var(--theme-fg);
-  background: var(--theme-bg-surface);
-  font:
-    9px/1.45 ui-monospace,
-    monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+  .skill-tool-catalog {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-width: 0;
+    max-height: min(68vh, 600px);
+    padding: 11px;
+    overflow: hidden;
+    border: 1px solid var(--theme-divider);
+    border-radius: 5px;
+    background: var(--theme-bg-subtle);
+  }
+  .skill-tool-catalog .skill-hint,
+  .skill-tool-error {
+    color: var(--theme-fg-muted);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  .skill-tool-error {
+    padding: 6px;
+    border-radius: 4px;
+  }
+  .skill-tool-search {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px;
+    border: 1px solid var(--theme-border);
+    border-radius: 4px;
+    color: var(--theme-fg);
+    background: var(--theme-bg-surface);
+    font-size: 11px;
+  }
+  .skill-tool-groups {
+    display: grid;
+    flex: 1 1 auto;
+    gap: 12px;
+    min-height: 0;
+    overflow: auto;
+  }
+  .skill-tool-group {
+    border: 1px solid var(--theme-divider);
+  }
+  .skill-tool-group > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 8px;
+    cursor: pointer;
+  }
+  .skill-tool-group > summary h4 {
+    margin: 0;
+    color: var(--theme-fg-muted);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .skill-tool-group > summary small {
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+  }
+  .skill-tool-group-content {
+    padding: 0 8px 8px;
+  }
+  .skill-tool-item {
+    border-top: 1px solid var(--theme-divider);
+  }
+  .skill-tool-item summary {
+    display: grid;
+    gap: 3px;
+    padding: 7px 1px;
+    cursor: pointer;
+    list-style-position: inside;
+  }
+  .skill-tool-item summary code,
+  .skill-tool-parameters code {
+    overflow-wrap: anywhere;
+    color: var(--theme-fg-strong);
+    font-size: 11px;
+  }
+  .skill-tool-item summary span {
+    padding-left: 16px;
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .skill-tool-details {
+    display: grid;
+    gap: 9px;
+    padding: 0 0 10px 16px;
+  }
+  .skill-tool-details section,
+  .skill-tool-details h5,
+  .skill-tool-details p {
+    margin: 0;
+  }
+  .skill-tool-details h5 {
+    margin-bottom: 3px;
+    color: var(--theme-fg);
+    font-size: 10px;
+  }
+  .skill-tool-details p,
+  .skill-tool-details small,
+  .skill-tool-parameters span {
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .skill-tool-parameters {
+    display: grid;
+    gap: 7px;
+    margin: 0;
+    padding-left: 15px;
+  }
+  .skill-tool-parameters li > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .skill-tool-parameters p {
+    margin: 2px 0;
+  }
+  .skill-tool-parameters small {
+    display: block;
+  }
+  .skill-tool-schema-note,
+  .skill-tool-readonly {
+    padding-top: 4px;
+  }
+  .skill-tool-raw-schema summary {
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .skill-tool-raw-schema pre {
+    max-height: 220px;
+    overflow: auto;
+    padding: 7px;
+    border-radius: 4px;
+    color: var(--theme-fg);
+    background: var(--theme-bg-surface);
+    font:
+      9px/1.45 ui-monospace,
+      monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 </style>

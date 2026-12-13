@@ -66,6 +66,34 @@ describe('resource workflow helpers', () => {
     ).toEqual({ host: 'db.example.com' });
   });
 
+  it('round-trips object arrays in resource schema fields', () => {
+    const schema = {
+      id: 'knowledge-base',
+      kind: 'KnowledgeBase',
+      version: 1,
+      status: 'active',
+      name: 'Knowledge Base',
+      description: '',
+      icon: 'lucide:BookOpen',
+      schema: {
+        properties: { documents: { type: 'array', items: { type: 'object' } } }
+      }
+    };
+    const documents = [
+      { id: 'runbook', title: 'Runbook', content: 'check the service' }
+    ];
+    expect(
+      buildResourceSchemaConfig(
+        schema,
+        { documents: JSON.stringify(documents) },
+        '{}'
+      )
+    ).toEqual({ documents });
+    expect(() =>
+      buildResourceSchemaConfig(schema, { documents: '[invalid]' }, '{}')
+    ).toThrow('请输入有效的 JSON 数组');
+  });
+
   it('parses MCP headers and rejects malformed input', () => {
     expect(
       parseMCPHeaders('X-Tenant: production\nAuthorization: Bearer token')

@@ -11,6 +11,7 @@ type ContextResource struct {
 	ScopeID  string  `json:"scope_id"`
 	Kind     string  `json:"kind"`
 	Name     string  `json:"name"`
+	Status   string  `json:"status,omitempty"`
 	Subtype  string  `json:"subtype,omitempty"`
 	AgentRef *string `json:"agent_ref,omitempty"`
 	// Binding is a server-owned relationship binding for the current execution
@@ -64,6 +65,10 @@ type ContextResourceReader interface {
 	Get(context.Context, string) (ContextResource, error)
 }
 
+type ContextResourceMetadataReader interface {
+	GetMetadataMany(context.Context, []string) ([]ContextResource, error)
+}
+
 type ContextProvider interface {
 	Kinds() []string
 	AccessModes() []string
@@ -92,6 +97,19 @@ func (r ResourceContextResolver) Resolve(ctx context.Context, request ContextReq
 		return ResolvedContext{}, fmt.Errorf("context resource reader is unavailable")
 	}
 	seen := make(map[string]struct{})
+	var batchResources map[string]ContextResource
+	if request.MetadataOnly {
+		if reader, ok := r.Resources.(ContextResourceMetadataReader); ok {
+			items, err := reader.GetMetadataMany(ctx, request.ResourceIDs)
+			if err != nil {
+				return ResolvedContext{}, fmt.Errorf("resolve metadata resources: %w", err)
+			}
+			batchResources = make(map[string]ContextResource, len(items))
+			for _, item := range items {
+				batchResources[item.ID] = item
+			}
+		}
+	}
 	resolved := ResolvedContext{Resources: []ContextResource{}, Tools: []ToolDefinition{}, Facts: []ContextFact{}, implementations: make(map[string]Tool)}
 	completed := false
 	defer func() {
@@ -108,9 +126,16 @@ func (r ResourceContextResolver) Resolve(ctx context.Context, request ContextReq
 			continue
 		}
 		seen[id] = struct{}{}
-		resource, err := r.Resources.Get(ctx, id)
-		if err != nil {
-			return ResolvedContext{}, fmt.Errorf("resolve context resource %s: %w", id, err)
+		resource, found := batchResources[id]
+		if !found {
+			var err error
+			if batchResources != nil && request.MetadataOnly {
+				continue
+			}
+			resource, err = r.Resources.Get(ctx, id)
+			if err != nil {
+				return ResolvedContext{}, fmt.Errorf("resolve context resource %s: %w", id, err)
+			}
 		}
 		if strings.TrimSpace(resource.ID) == "" {
 			resource.ID = id

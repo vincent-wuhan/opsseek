@@ -8,25 +8,20 @@ import (
 
 type timeoutStore struct {
 	Store
-	saved    ExecutionResult
-	saveErr  error
-	finished bool
+	saved   ExecutionResult
+	saveErr error
 }
 
 func (*timeoutStore) ClaimJob(context.Context, string, time.Duration) (Job, bool, error) {
-	return Job{ID: "job", RunID: "run", Attempt: 2}, true, nil
+	return Job{ID: "job", RunID: "run", Attempt: 2, MaxAttempts: 2}, true, nil
 }
 func (*timeoutStore) GetRun(context.Context, string) (Run, Task, []string, error) {
 	return Run{ID: "run"}, Task{Timeout: time.Millisecond}, nil, nil
 }
-func (*timeoutStore) StartRun(context.Context, string) error { return nil }
-func (s *timeoutStore) CompleteRun(ctx context.Context, _, _, _ string, result ExecutionResult, _ error) error {
+func (*timeoutStore) StartRun(context.Context, Job) error { return nil }
+func (s *timeoutStore) CompleteRun(ctx context.Context, _ Job, result ExecutionResult, _ error) error {
 	s.saved = result
 	s.saveErr = ctx.Err()
-	return ctx.Err()
-}
-func (s *timeoutStore) FinishJob(ctx context.Context, _, _ string, _ error) error {
-	s.finished = true
 	return ctx.Err()
 }
 
@@ -43,7 +38,7 @@ func (r timeoutRunner) Run(ctx context.Context, run Run, _ Task, _ []string) (Ex
 func TestTimeoutPersistsPartialOutputWithLiveSaveContext(t *testing.T) {
 	store := &timeoutStore{}
 	claimed, err := NewWorker(store, timeoutRunner{t}, "worker", time.Minute).RunOnce(context.Background())
-	if !claimed || err != nil || store.saveErr != nil || store.saved.ReportMarkdown != "中断前已有输出" || !store.finished {
+	if !claimed || err != nil || store.saveErr != nil || store.saved.ReportMarkdown != "中断前已有输出" {
 		t.Fatalf("claim=%v err=%v saved=%+v", claimed, err, store)
 	}
 }
@@ -56,5 +51,72 @@ func TestRunAvailableDrainsClaimsUntilQueueIsEmpty(t *testing.T) {
 	})
 	if err != nil || calls != 3 {
 		t.Fatalf("err=%v calls=%d, want 3 claims including empty check", err, calls)
+	}
+}
+
+type completedTargetsStore struct {
+	Store
+	completed ExecutionResult
+}
+
+func (*completedTargetsStore) ClaimJob(context.Context, string, time.Duration) (Job, bool, error) {
+	return Job{ID: "job", RunID: "run", Attempt: 2, MaxAttempts: 2}, true, nil
+}
+func (*completedTargetsStore) GetRun(context.Context, string) (Run, Task, []string, error) {
+	return Run{ID: "run", ReportMarkdown: "此前报告", ResultLevel: ResultWarning, NotificationRequested: true, NotificationReason: "发现风险", ToolCallCount: 4, TotalTokens: 120, Partial: true, TargetStates: []TargetState{{ResourceID: "resource-1", Status: "succeeded"}}}, Task{Timeout: time.Second}, []string{"resource-1"}, nil
+}
+func (*completedTargetsStore) StartRun(context.Context, Job) error { return nil }
+func (s *completedTargetsStore) CompleteRun(_ context.Context, _ Job, result ExecutionResult, err error) error {
+	s.completed = result
+	return err
+}
+
+type shouldNotRunInspection struct{ t *testing.T }
+
+func (r shouldNotRunInspection) Run(context.Context, Run, Task, []string) (ExecutionResult, error) {
+	r.t.Fatal("runner called despite all snapshot targets already succeeding")
+	return ExecutionResult{}, nil
+}
+
+func TestRetryWithAllTargetsSucceededDoesNotRegenerateReport(t *testing.T) {
+	store := &completedTargetsStore{}
+	claimed, err := NewWorker(store, shouldNotRunInspection{t}, "worker", time.Minute).RunOnce(context.Background())
+	if !claimed || err != nil {
+		t.Fatalf("claim=%v err=%v", claimed, err)
+	}
+	if store.completed.ReportMarkdown != "" || store.completed.ToolCallCount != 0 {
+		t.Fatalf("retry attempted to replace the persisted report: %+v", store.completed)
+	}
+}
+
+func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
+	previous := ExecutionResult{
+		ReportMarkdown:        "首轮发现数据库连接拥塞。",
+		ResultLevel:           ResultWarning,
+		NotificationRequested: true,
+		NotificationReason:    "连接池拥塞",
+		ToolCallCount:         3,
+		TotalTokens:           120,
+		ExecutionIDs:          []string{"execution-1"},
+		EvidenceIDs:           []string{"evidence-1"},
+	}
+	current := ExecutionResult{
+		ReportMarkdown: "重试检查恢复正常。",
+		ResultLevel:    ResultNormal,
+		ToolCallCount:  2,
+		TotalTokens:    80,
+		ExecutionIDs:   []string{"execution-2", "execution-1"},
+		EvidenceIDs:    []string{"evidence-2", "evidence-1"},
+	}
+
+	merged := mergeExecutionAttempt(previous, current)
+	if merged.ReportMarkdown != "首轮发现数据库连接拥塞。\n\n---\n\n重试检查恢复正常。" {
+		t.Fatalf("merged report = %q", merged.ReportMarkdown)
+	}
+	if merged.ResultLevel != ResultWarning || !merged.NotificationRequested || merged.NotificationReason != "连接池拥塞" {
+		t.Fatalf("merged notification state = %+v", merged)
+	}
+	if merged.ToolCallCount != 5 || merged.TotalTokens != 200 || len(merged.ExecutionIDs) != 2 || len(merged.EvidenceIDs) != 2 {
+		t.Fatalf("merged execution totals and references = %+v", merged)
 	}
 }

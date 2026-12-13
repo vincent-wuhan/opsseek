@@ -174,6 +174,7 @@ func TestRequestLoggingUsesMillisecondTimestamp(t *testing.T) {
 	}
 	_ = session.Close()
 
+	httpServer.Close()
 	output := logs.String()
 	for _, method := range []string{"initialize", "notifications/initialized", "tools/list"} {
 		if !strings.Contains(output, "Method: "+method) {

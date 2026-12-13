@@ -244,7 +244,11 @@ func TestToolRegistryRejectsEmptyResourceAndSupportsRefresh(t *testing.T) {
 	}
 }
 
-type fakeContextResourceReader struct{ resources map[string]ContextResource }
+type fakeContextResourceReader struct {
+	resources       map[string]ContextResource
+	batchReads      *int
+	individualReads *int
+}
 
 type memoryToolCallStore struct{ records []ToolCallRecord }
 
@@ -257,11 +261,27 @@ func (m *memoryToolCallStore) ListToolCalls(_ context.Context, _ string, _ int) 
 }
 
 func (f fakeContextResourceReader) Get(_ context.Context, id string) (ContextResource, error) {
+	if f.individualReads != nil {
+		*f.individualReads++
+	}
 	resource, ok := f.resources[id]
 	if !ok {
 		return ContextResource{}, errors.New("resource not found")
 	}
 	return resource, nil
+}
+
+func (f fakeContextResourceReader) GetMetadataMany(_ context.Context, ids []string) ([]ContextResource, error) {
+	if f.batchReads != nil {
+		*f.batchReads++
+	}
+	items := make([]ContextResource, 0, len(ids))
+	for _, id := range ids {
+		if item, ok := f.resources[id]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
 }
 
 type fakeContextProvider struct{}
@@ -332,6 +352,27 @@ func TestResourceContextResolverMetadataOnlySkipsProviderResolution(t *testing.T
 	}
 }
 
+func TestResourceContextResolverLoadsMetadataInOneBatch(t *testing.T) {
+	batchReads, individualReads := 0, 0
+	resolver := ResourceContextResolver{Resources: fakeContextResourceReader{
+		resources: map[string]ContextResource{
+			"database-1": {ID: "database-1", ScopeID: "scope-1", Kind: "PostgreSQL", Name: "one"},
+			"database-2": {ID: "database-2", ScopeID: "scope-1", Kind: "Redis", Name: "two"},
+		},
+		batchReads: &batchReads, individualReads: &individualReads,
+	}}
+	resolved, err := resolver.Resolve(context.Background(), ContextRequest{
+		ResourceIDs: []string{"database-1", "database-2"}, MetadataOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	defer resolved.close()
+	if batchReads != 1 || individualReads != 0 || len(resolved.Resources) != 2 {
+		t.Fatalf("batch reads=%d individual reads=%d resources=%+v", batchReads, individualReads, resolved.Resources)
+	}
+}
+
 type accessModeContextProvider struct {
 	kinds []string
 	modes []string
@@ -380,7 +421,7 @@ type fixedToolProvider struct {
 }
 
 func (p fixedToolProvider) Resolve(_ context.Context, resource ContextResource) ([]Tool, []ContextFact, error) {
-	return []Tool{ToolFunc{Def: ToolDefinition{Name: "host_processes", Source: "test", ResourceID: resource.ID}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	return []Tool{ToolFunc{Def: ToolDefinition{Name: "host_processes", Source: "test", ResourceID: resource.ID, ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: p.value}, nil
 	}}}, nil, nil
 }

@@ -27,7 +27,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := inspection.NewStore(pool), inspection.NewStore(pool)
-	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, Cron: "* * * * *", Timezone: "UTC", TargetLabels: map[string]string{}, TargetResourceIDs: []string{resource}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
+	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, Cron: "* * * * *", TargetLabels: map[string]string{}, TargetResourceIDs: []string{resource}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if err != nil || !ok || recovered.ID != job.ID || recovered.Attempt != 2 {
 		t.Fatalf("expired lease not recovered: %+v %v %v", recovered, ok, err)
 	}
-	if err := first.FinishJob(ctx, job.ID, job.LeaseOwner, nil); err == nil {
+	if err := first.CompleteRun(ctx, job, inspection.ExecutionResult{}, nil); err == nil {
 		t.Fatal("old lease owner completed a reclaimed job")
 	}
 	runs, err := first.ListRuns(ctx, scope, 10)

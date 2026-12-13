@@ -1540,8 +1540,7 @@
           <TextInput
             value={editingUser ? editingUser.id : newUserID}
             disabled={Boolean(editingUser)}
-            on:value={(event) =>
-              updateNewUserID(String(event.detail ?? ''))}
+            on:value={(event) => updateNewUserID(String(event.detail ?? ''))}
             required
             placeholder="输入用户 ID"
             ariaLabel="用户 ID"

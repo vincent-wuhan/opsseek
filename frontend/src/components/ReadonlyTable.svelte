@@ -7,9 +7,9 @@
   };
 </script>
 
-<script lang="ts">
+<script lang="ts" generics="Row extends object">
   export let columns: ReadonlyTableColumn[] = [];
-  export let rows: any[] = [];
+  export let rows: Row[] = [];
   export let emptyText = '';
 </script>
 

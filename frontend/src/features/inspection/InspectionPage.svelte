@@ -11,6 +11,7 @@
   import {
     api,
     type Application,
+    type ExecutionEvidence,
     type ExpertCatalogItem,
     type ExpertGroupCatalogItem,
     type InspectionAlert,
@@ -39,6 +40,75 @@
 
   let tasks: InspectionTask[] = [];
   let runs: InspectionRun[] = [];
+  let evidenceDetails: Record<string, string> = {};
+  let evidenceBusy = new Set<string>();
+  let runEvidence: Record<string, ExecutionEvidence[]> = {};
+  let evidenceErrors: Record<string, string> = {};
+
+  async function loadRunEvidence(run: InspectionRun) {
+    if (evidenceBusy.has(run.id)) return;
+    const requestedScope = scopeId;
+    evidenceBusy = new Set([...evidenceBusy, run.id]);
+    try {
+      const entries: ExecutionEvidence[] = [];
+      for (const executionId of run.execution_ids ?? []) {
+        for (let offset = 0; ; offset += 50) {
+          const page = await api.executionEvidencePage(executionId, offset);
+          if (scopeId !== requestedScope) return;
+          entries.push(...page);
+          if (page.length < 50) break;
+        }
+      }
+      runEvidence = { ...runEvidence, [run.id]: entries };
+      evidenceErrors = { ...evidenceErrors, [run.id]: '' };
+    } catch {
+      if (scopeId === requestedScope) {
+        evidenceErrors = { ...evidenceErrors, [run.id]: '读取证据目录失败' };
+      }
+    } finally {
+      const next = new Set(evidenceBusy);
+      next.delete(run.id);
+      evidenceBusy = next;
+    }
+  }
+
+  async function readInspectionEvidence(
+    executionId: string,
+    evidenceId: string
+  ) {
+    if (evidenceBusy.has(evidenceId)) return;
+    const requestedScope = scopeId;
+    evidenceBusy = new Set([...evidenceBusy, evidenceId]);
+    try {
+      const [item] = await api.executionEvidence(executionId, evidenceId);
+      if (scopeId !== requestedScope) return;
+      evidenceDetails = {
+        ...evidenceDetails,
+        [evidenceId]: item
+          ? JSON.stringify(item.content ?? item.summary, null, 2)
+          : '证据不可用'
+      };
+    } catch {
+      if (scopeId === requestedScope) {
+        evidenceDetails = { ...evidenceDetails, [evidenceId]: '读取证据失败' };
+      }
+    } finally {
+      const next = new Set(evidenceBusy);
+      next.delete(evidenceId);
+      evidenceBusy = next;
+    }
+  }
+  function inspectionCitationSources(run: InspectionRun) {
+    const citations: Record<string, { title: string; href?: string }> = {};
+    for (const item of runEvidence[run.id] ?? []) {
+      citations[item.id] = {
+        title:
+          item.document_title || item.source || `证据 ${item.id.slice(0, 8)}`,
+        href: item.source_uri
+      };
+    }
+    return citations;
+  }
   let alerts: InspectionAlert[] = [];
   let summary: InspectionSummary = {
     task_count: 0,
@@ -97,7 +167,7 @@
 以实际采集结果和已知业务约束判断；没有明确阈值时不要自造阈值或将猜测当成故障。区分已核实、推测和未覆盖；权限不足或工具失败需说明原因。
 
 ## 报告格式
-使用中文 Markdown：先给状态摘要，再用表格或列表列出关键指标、证据与采集时间，最后列出异常、未覆盖项和建议。仅需状态汇报时，不必强行寻找故障。
+使用中文 Markdown，依次用“事实”“推断”“待核实项”“建议”四个二级标题。事实和推断逐条引用证据，说明采集窗口。仅需状态汇报时，按观察结果汇报。
 
 ## 结果标记
 在报告最后单独添加 \`<!-- inspection-result: normal|reminder|warning|critical; notify|skip; 原因 -->\`。正常表示未发现需关注问题，提醒表示低风险关注或后续检查建议，警告表示需要处理的问题，严重仅用于服务不可用、数据丢失或安全等高影响风险。结果级别与是否请求通知独立，通知由平台规则统一路由。`;
@@ -233,6 +303,9 @@
     resetEditor();
     tasks = [];
     runs = [];
+    evidenceDetails = {};
+    runEvidence = {};
+    evidenceErrors = {};
     alerts = [];
     void load(scopeId);
   }
@@ -255,7 +328,10 @@
           running: '执行中',
           succeeded: '已完成',
           failed: '失败',
-          cancelled: '已取消'
+          cancelled: '已取消',
+          pending: '待检查',
+          not_checked: '未检查',
+          forbidden: '无权限'
         } as Record<string, string>
       )[status] ?? status
     );
@@ -281,6 +357,15 @@
   }
   function taskRuns(taskId: string) {
     return runs.filter((run) => run.task_id === taskId);
+  }
+
+  function handleTaskRowToggle(task: InspectionTask, expanded: boolean) {
+    if (!expanded) return;
+    for (const run of taskRuns(task.id)) {
+      if (run.report_markdown && run.execution_ids?.length) {
+        void loadRunEvidence(run);
+      }
+    }
   }
 
   async function load(targetScopeId = scopeId) {
@@ -438,7 +523,9 @@
         if (submittedScope !== scopeId) return;
         tasks = [created, ...tasks.filter((task) => task.id !== created.id)];
         resetEditor();
-        onNotice(status === 'disabled' ? '巡检任务已暂存并停用。' : '巡检任务已保存。');
+        onNotice(
+          status === 'disabled' ? '巡检任务已暂存并停用。' : '巡检任务已保存。'
+        );
         return;
       }
       await load();
@@ -574,7 +661,10 @@
             placeholder="0 * * * *"
           /></FormField
         >
-        <FormField className="inspection-task-label-field" label="任务标签（通知规则匹配）">
+        <FormField
+          className="inspection-task-label-field"
+          label="任务标签（通知规则匹配）"
+        >
           <DropdownSelect
             value={taskLabels}
             options={taskLabels.map((value) => ({ value, label: value }))}
@@ -707,6 +797,7 @@
         rows={tasks}
         rowKey={(task) => task.id}
         expandable
+        onRowToggle={handleTaskRowToggle}
         emptyText="当前作用域还没有巡检任务。"
       >
         <svelte:fragment slot="cell" let:row={task} let:column>
@@ -734,7 +825,9 @@
                 class="icon-button"
                 disabled={busy}
                 on:click|stopPropagation={() => setStatus(task)}
-                data-tooltip={task.status === 'active' ? '停用任务' : '启用任务'}
+                data-tooltip={task.status === 'active'
+                  ? '停用任务'
+                  : '启用任务'}
                 aria-label={task.status === 'active' ? '停用任务' : '启用任务'}
                 ><svelte:component
                   this={task.status === 'active' ? PowerOff : Power}
@@ -761,15 +854,102 @@
                       : ''}</strong
                   >
                   <p>
-                    {new Date(run.window_start).toLocaleString()} · 工具 {run.tool_call_count ??
+                    {new Date(run.window_start).toLocaleString()} · 工具调用 {run.tool_call_count ??
                       0} 次 · {severityLabel(
                       run.result_level
                     )}{run.notification_requested ? ' · 已请求通知' : ''}
                   </p>
+                  {#if run.target_states?.length}
+                    <p>
+                      {run.target_states.filter(
+                        (target) => target.status === 'succeeded'
+                      ).length}
+                      / {run.target_states.length} 个目标完成
+                    </p>
+                    <details>
+                      <summary>目标与证据</summary>
+                      <ul>
+                        {#each run.target_states as target (target.resource_id)}
+                          <li>
+                            {executableTargets.find(
+                              (resource) => resource.id === target.resource_id
+                            )?.name ?? target.resource_id}
+                            · {statusLabel(target.status)}
+                            {#if target.execution_id}
+                              {#each target.evidence_ids ?? [] as id}
+                                <button
+                                  type="button"
+                                  class="secondary"
+                                  disabled={evidenceBusy.has(id)}
+                                  on:click={() =>
+                                    readInspectionEvidence(
+                                      target.execution_id ?? '',
+                                      id
+                                    )}>查看证据</button
+                                >
+                                {#if evidenceDetails[id]}<pre>{evidenceDetails[
+                                      id
+                                    ]}</pre>{/if}
+                              {/each}
+                            {/if}
+                          </li>
+                        {/each}
+                      </ul>
+                    </details>
+                  {/if}
+                  {#if run.execution_ids?.length}
+                    <details>
+                      <summary>执行证据</summary>
+                      {#if runEvidence[run.id]}
+                        <ul>
+                          {#each runEvidence[run.id] as item (item.id)}
+                            <li>
+                              <button
+                                type="button"
+                                class="secondary"
+                                disabled={evidenceBusy.has(item.id)}
+                                on:click={() =>
+                                  readInspectionEvidence(
+                                    item.execution_id,
+                                    item.id
+                                  )}
+                                >{item.evidence_type === 'knowledge'
+                                  ? '知识检索'
+                                  : `调用工具 ${item.source}`} · {item.document_title ||
+                                  statusLabel(item.status)}</button
+                              >
+                              <small>{item.id}</small>
+                              {#if evidenceDetails[item.id]}<pre>{evidenceDetails[
+                                    item.id
+                                  ]}</pre>{/if}
+                            </li>
+                          {:else}
+                            <li>没有可读取的证据。</li>
+                          {/each}
+                        </ul>
+                      {:else}
+                        {#if evidenceBusy.has(run.id)}<p>
+                            正在加载证据目录…
+                          </p>{:else}<button
+                            type="button"
+                            class="secondary"
+                            on:click={() => loadRunEvidence(run)}
+                            >{evidenceErrors[run.id]
+                              ? '重试加载证据目录'
+                              : '加载证据目录'}</button
+                          >{/if}
+                        {#if evidenceErrors[run.id]}<p class="danger-text">
+                            {evidenceErrors[run.id]}
+                          </p>{/if}
+                      {/if}
+                    </details>
+                  {/if}
                   {#if run.report_markdown}<div
                       class="inspection-report diagnosis-markdown"
                     >
-                      {@html renderDiagnosisMarkdown(run.report_markdown)}
+                      {@html renderDiagnosisMarkdown(run.report_markdown, {
+                        citations: inspectionCitationSources(run)
+                      })}
                     </div>{/if}{#if run.error_message}<p class="danger-text">
                       {run.error_message}
                     </p>{/if}

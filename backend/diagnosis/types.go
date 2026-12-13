@@ -18,6 +18,7 @@ const (
 )
 
 type Session struct {
+	RequireCoverage    bool            `json:"require_coverage,omitempty"`
 	Collaboration      int             `json:"collaboration"`
 	ID                 string          `json:"id"`
 	ScopeID            string          `json:"scope_id"`
@@ -129,14 +130,15 @@ type PriorEvidence struct {
 // Run is one completed answer attempt. A follow-up creates a new run so its
 // evidence and causal conclusion never overwrite an earlier diagnosis.
 type Run struct {
-	Collaboration     int        `json:"collaboration"`
-	ID                string     `json:"id"`
-	SessionID         string     `json:"session_id"`
-	Sequence          int        `json:"sequence"`
-	QuestionMessageID *string    `json:"question_message_id,omitempty"`
-	Status            string     `json:"status"`
-	StartedAt         time.Time  `json:"started_at"`
-	CompletedAt       *time.Time `json:"completed_at,omitempty"`
+	TargetStates      json.RawMessage `json:"target_states,omitempty"`
+	Collaboration     int             `json:"collaboration"`
+	ID                string          `json:"id"`
+	SessionID         string          `json:"session_id"`
+	Sequence          int             `json:"sequence"`
+	QuestionMessageID *string         `json:"question_message_id,omitempty"`
+	Status            string          `json:"status"`
+	StartedAt         time.Time       `json:"started_at"`
+	CompletedAt       *time.Time      `json:"completed_at,omitempty"`
 }
 
 type CausalNode struct {
@@ -175,17 +177,6 @@ type CausalChain struct {
 	CreatedAt time.Time    `json:"created_at"`
 }
 
-type Hypothesis struct {
-	ID          string    `json:"id"`
-	SessionID   string    `json:"session_id"`
-	Statement   string    `json:"statement"`
-	Status      string    `json:"status"`
-	Confidence  float64   `json:"confidence"`
-	EvidenceIDs []string  `json:"evidence_ids"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
 type Report struct {
 	ID              string          `json:"id"`
 	SessionID       string          `json:"session_id"`
@@ -204,12 +195,13 @@ type Snapshot struct {
 	Evidence     []Evidence    `json:"evidence"`
 	Runs         []Run         `json:"runs"`
 	CausalChains []CausalChain `json:"causal_chains"`
-	Hypotheses   []Hypothesis  `json:"hypotheses"`
 	Report       *Report       `json:"report,omitempty"`
 	Events       []Event       `json:"events,omitempty"`
 }
 
 type StartInput struct {
+	coverageKinds                                                                           []string
+	RequireCoverage                                                                         bool
 	Collaboration                                                                           int
 	ScopeID, ActorUserID, Title, Question                                                   string
 	ApplicationID                                                                           string

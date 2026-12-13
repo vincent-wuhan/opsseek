@@ -921,7 +921,9 @@
   color: var(--theme-diagnosis-assistant-fg);
   background: var(--theme-diagnosis-assistant-bg);
 }
-:root:not([data-theme='dark']) .diagnosis-message-f.assistant .diagnosis-message-avatar {
+:root:not([data-theme='dark'])
+  .diagnosis-message-f.assistant
+  .diagnosis-message-avatar {
   color: var(--theme-icon-fg);
   background: var(--theme-icon-bg);
 }
@@ -1202,6 +1204,21 @@
 }
 .diagnosis-markdown a {
   color: var(--diagnosis-teal);
+  text-decoration: underline;
+}
+.diagnosis-markdown .diagnosis-citation {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  margin: 0 2px;
+  padding: 0 5px;
+  border: 1px solid var(--diagnosis-line);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  vertical-align: baseline;
+}
+.diagnosis-markdown .diagnosis-citation:hover {
   text-decoration: underline;
 }
 .diagnosis-streaming-message {
@@ -2482,6 +2499,9 @@
 }
 .diagnosis-evidence-marker.tool {
   background: var(--diagnosis-teal);
+}
+.diagnosis-evidence-marker.knowledge {
+  background: var(--theme-info, var(--diagnosis-accent));
 }
 .diagnosis-evidence-marker.observation {
   background: var(--theme-success);

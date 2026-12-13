@@ -3,6 +3,7 @@ import { Marked, type RendererObject } from 'marked';
 
 export type DiagnosisMarkdownOptions = {
   renderMermaid?: boolean;
+  citations?: Record<string, { title: string; href?: string }>;
 };
 
 function escapeHTML(text: string) {
@@ -63,6 +64,26 @@ export function renderDiagnosisMarkdown(
         : '';
     },
     html: ({ text }) => escapeHTML(text),
+    text({ text }) {
+      const source = String(text ?? '');
+      const pattern = /\[evidence:([A-Za-z0-9_-]+)\]/g;
+      let output = '';
+      let offset = 0;
+      for (const match of source.matchAll(pattern)) {
+        const index = match.index ?? 0;
+        output += escapeHTML(source.slice(offset, index));
+        const id = match[1];
+        const citation = options.citations?.[id];
+        const href =
+          citation?.href && /^(?:https?:|mailto:)/i.test(citation.href)
+            ? citation.href
+            : `#evidence-${encodeURIComponent(id)}`;
+        const title = citation?.title?.trim() || `证据 ${id.slice(0, 8)}`;
+        output += `<a class="diagnosis-citation" href="${escapeHTML(href)}"${citation?.href ? ' target="_blank" rel="noreferrer"' : ''} title="${escapeHTML(title)}">${escapeHTML(title)}</a>`;
+        offset = index + match[0].length;
+      }
+      return output + escapeHTML(source.slice(offset));
+    },
     link({ href, title, tokens }) {
       const safeHref = /^(?:https?:|mailto:)/i.test(href) ? href : '#';
       const label = this.parser.parseInline(tokens);

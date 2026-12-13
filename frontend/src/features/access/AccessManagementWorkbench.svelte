@@ -10,7 +10,7 @@
     Network,
     RefreshCw,
     Trash2,
-    UserX,
+    UserX
   } from 'lucide-svelte';
   import EntityBrandIcon from '../../components/EntityBrandIcon.svelte';
   import ScopeChip from '../../components/ScopeChip.svelte';
@@ -517,9 +517,7 @@
                 <div class="access-user-main">
                   <span class="avatar access-avatar">{initials(user)}</span
                   ><span
-                    ><strong>{user.name}</strong><small
-                      >@{user.id}</small
-                    ></span
+                    ><strong>{user.name}</strong><small>@{user.id}</small></span
                   >
                 </div>
               {:else if column.key === 'contact'}
@@ -606,9 +604,7 @@
                 <div class="access-user-details-grid">
                   <div><span>用户 ID</span><strong>{user.id}</strong></div>
                   <div>
-                    <span>姓名</span><strong
-                      >{user.name || '未填写'}</strong
-                    >
+                    <span>姓名</span><strong>{user.name || '未填写'}</strong>
                   </div>
                   <div>
                     <span>电话</span><strong

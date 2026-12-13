@@ -37,7 +37,7 @@ func TestWorkflowServiceExecutesModelAndRetrievalNodes(t *testing.T) {
 	engine := &workflowServiceEngine{}
 	service := NewWorkflowService(store, engine, nil, workflowServiceRetriever{})
 	wf := Workflow{ID: "wf-1", ScopeID: "scope-1", Name: "test", Version: 1, Enabled: true, Nodes: []WorkflowNode{
-		{ID: "retrieve", Type: WorkflowNodeRetrieval, Name: "retrieve", Config: map[string]any{"knowledge_base_id": "kb-1", "query": "latency"}},
+		{ID: "retrieve", Type: WorkflowNodeRetrieval, Name: "retrieve", Config: map[string]any{"knowledge_base_ids": []string{"kb-1"}, "query": "latency"}},
 		{ID: "agent", Type: WorkflowNodeAgent, Name: "agent", Config: map[string]any{"task": "summarize", "purpose": "diagnosis"}},
 	}, Edges: []WorkflowEdge{{From: "retrieve", To: "agent"}}}
 	if _, err := service.Execute(context.Background(), wf, "run-1"); err != nil {

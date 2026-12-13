@@ -1,7 +1,8 @@
 package httpapi
 
 import (
-	"encoding/json"
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -10,50 +11,76 @@ import (
 	"opsseek/backend/engine"
 )
 
-type knowledgeHandler struct{ resources resourceService }
+type knowledgeHandler struct{ retriever engine.KnowledgeRetriever }
 
-type knowledgeSearchRequest struct {
-	Query string `json:"query"`
-	TopK  int    `json:"top_k,omitempty"`
+type knowledgeIndexManager interface {
+	IndexState(context.Context, string) (engine.KnowledgeIndexState, error)
+	RequestIndex(context.Context, string) (engine.KnowledgeIndexState, error)
 }
 
-func registerKnowledgeRoutes(router chi.Router, resources resourceService, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
-	if resources == nil {
+type knowledgeSearchRequest struct {
+	Query    string            `json:"query"`
+	TopK     int               `json:"top_k,omitempty"`
+	Metadata map[string]string `json:"metadata_filters,omitempty"`
+}
+
+func registerKnowledgeRoutes(router chi.Router, retriever engine.KnowledgeRetriever, manager knowledgeIndexManager, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+	if retriever == nil || requirePermission == nil {
 		return
 	}
-	guard := func(next http.Handler) http.Handler {
-		if requirePermission == nil {
-			return next
-		}
-		return requirePermission(authorization.ResourceUse)(next)
+	router.With(requirePermission(authorization.ResourceUse)).Post("/knowledge-bases/{knowledgeBaseID}/search", knowledgeHandler{retriever: retriever}.search)
+	if manager == nil {
+		return
 	}
-	router.With(guard).Post("/knowledge-bases/{knowledgeBaseID}/search", knowledgeHandler{resources: resources}.search)
+	handler := knowledgeIndexHandler{manager: manager}
+	router.With(requirePermission(authorization.ResourceUse)).Get("/knowledge-bases/{knowledgeBaseID}/index", handler.state)
+	router.With(requirePermission(authorization.ResourceUpdate)).Post("/knowledge-bases/{knowledgeBaseID}/index", handler.rebuild)
+}
+
+type knowledgeIndexHandler struct{ manager knowledgeIndexManager }
+
+func (h knowledgeIndexHandler) state(w http.ResponseWriter, r *http.Request) {
+	state, err := h.manager.IndexState(r.Context(), chi.URLParam(r, "knowledgeBaseID"))
+	if err != nil {
+		writeKnowledgeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (h knowledgeIndexHandler) rebuild(w http.ResponseWriter, r *http.Request) {
+	state, err := h.manager.RequestIndex(r.Context(), chi.URLParam(r, "knowledgeBaseID"))
+	if err != nil {
+		writeKnowledgeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, state)
 }
 
 func (h knowledgeHandler) search(w http.ResponseWriter, r *http.Request) {
-	item, err := h.resources.Get(r.Context(), chi.URLParam(r, "knowledgeBaseID"))
-	if err != nil {
-		writeEngineError(w, r, err)
-		return
-	}
-	if item.Kind != "KnowledgeBase" || !resourceAllowed(r.Context(), item) {
-		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this knowledge base")
-		return
-	}
 	var body knowledgeSearchRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	var base engine.KnowledgeBase
-	raw, marshalErr := json.Marshal(item.Config)
-	if marshalErr != nil || json.Unmarshal(raw, &base) != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "KnowledgeBase config is invalid")
-		return
+	query := engine.KnowledgeQuery{
+		KnowledgeBaseIDs: []string{chi.URLParam(r, "knowledgeBaseID")}, Query: strings.TrimSpace(body.Query), TopK: body.TopK, MetadataFilters: body.Metadata,
 	}
-	result, err := engine.SearchDocuments(engine.KnowledgeQuery{ScopeID: item.ScopeID, KnowledgeBaseID: item.ID, Query: strings.TrimSpace(body.Query), TopK: body.TopK}, base)
-	if err != nil {
+	if err := query.Validate(); err != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	result, err := h.retriever.Retrieve(r.Context(), query)
+	if err != nil {
+		writeKnowledgeError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func writeKnowledgeError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, authorization.ErrForbidden) {
+		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this knowledge base")
+		return
+	}
+	writeError(w, r, http.StatusInternalServerError, "internal_error", "Knowledge index operation failed")
 }

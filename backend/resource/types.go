@@ -29,6 +29,27 @@ type Resource struct {
 	UpdatedByName        string            `json:"updated_by_name"`
 }
 
+type KnowledgeBaseSource struct {
+	ID                  string
+	ScopeID             string
+	Kind                string
+	Status              string
+	SourceHash          string
+	EmbeddingProviderID string
+	EmbeddingModel      string
+	DocumentCount       int
+	Subtype             string
+	AgentRef            string
+	SourceType          string
+	BaseURL             string
+	DatasetID           string
+	SearchTool          string
+	SearchMethod        string
+	TopK                int
+	ScoreThreshold      float64
+	ScoreThresholdOn    bool
+}
+
 type ApplicationReference struct {
 	ApplicationID   string `json:"application_id"`
 	ApplicationName string `json:"application_name"`

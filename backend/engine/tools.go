@@ -29,7 +29,8 @@ type ToolResult struct {
 	Untrusted bool           `json:"untrusted"`
 	Truncated bool           `json:"truncated,omitempty"`
 	// Server-owned scope facts, never populated from model arguments or tool output text.
-	SkillContext *SkillSelectionContext `json:"-"`
+	SkillContext        *SkillSelectionContext `json:"-"`
+	DiscoveredResources []ContextResource      `json:"-"`
 }
 
 type Tool interface {
@@ -314,12 +315,16 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 	runCtx, cancel := context.WithTimeout(ctx, g.Timeout)
 	defer cancel()
 	result, err := tool.Invoke(runCtx, call.Arguments)
+	if runCtx.Err() != nil {
+		err = runCtx.Err()
+	}
 	completedAt := time.Now().UTC()
 	durationMS := completedAt.Sub(started).Milliseconds()
 	if err != nil {
 		message := publicError(err)
-		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_execution", Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
-		_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "output": map[string]any{"error": message}, "error": message, "duration_ms": time.Since(started).Milliseconds()})})
+		status, code := acquisitionFailure(err)
+		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: status, ErrorCode: code, Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
+		_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: status, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "output": map[string]any{"error": message}, "error": message, "error_code": code, "duration_ms": durationMS})})
 		return ToolResult{}, err
 	}
 	if len(result.Scope) > 0 {

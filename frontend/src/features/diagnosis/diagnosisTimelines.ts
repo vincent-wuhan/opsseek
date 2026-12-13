@@ -47,6 +47,7 @@ export type DiagnosisEvidenceTimelineItem = {
     | 'analysis'
     | 'phase'
     | 'tool-group'
+    | 'knowledge-group'
     | 'tool'
     | 'observation'
     | 'status';
@@ -70,6 +71,7 @@ export function diagnosisEvidenceTimeline(
   const items: DiagnosisEvidenceTimelineItem[] = [];
   const tools = new Map<string, DiagnosisEvidenceTimelineItem>();
   let currentToolGroup: DiagnosisEvidenceTimelineItem | null = null;
+  let currentKnowledgeGroup: DiagnosisEvidenceTimelineItem | null = null;
   let currentTurn: DiagnosisEvidenceTimelineItem | null = null;
   let activeExecutionStarted = false;
   let userMessageCursor = 0;
@@ -92,6 +94,10 @@ export function diagnosisEvidenceTimeline(
     }
   };
   const toolName = (value: unknown) => String(value ?? '').trim() || '受控工具';
+  const coverageBatchLabel = (payload: Record<string, unknown>) => {
+    const batch = Number(payload.coverage_batch);
+    return Number.isInteger(batch) && batch > 0 ? `第 ${batch} 批` : '';
+  };
   const collectedEvidence = (snapshot.evidence ?? []).map((evidence) => ({
     id: evidence.id,
     sourceResourceID:
@@ -151,11 +157,32 @@ export function diagnosisEvidenceTimeline(
       if (!currentTurn) beginTurn(event);
       activeExecutionStarted = true;
       currentToolGroup = null;
+      currentKnowledgeGroup = null;
       tools.clear();
+      continue;
+    }
+    if (event.type.startsWith('coverage.batch.')) {
+      const batch = coverageBatchLabel(payload);
+      const stage = event.type.slice('coverage.batch.'.length);
+      const title =
+        stage === 'started'
+          ? `${batch}开始执行`
+          : stage === 'completed'
+            ? `${batch}执行完成`
+            : stage === 'cancelled'
+              ? `${batch}执行已取消`
+              : `${batch}执行失败`;
+      addChild({
+        id: `event-${event.id}`,
+        kind: 'phase',
+        title,
+        detail: String(payload.error ?? '') || undefined
+      });
       continue;
     }
     if (event.type === 'model.started') {
       currentToolGroup = null;
+      currentKnowledgeGroup = null;
       tools.clear();
       addChild({
         id: `event-${event.id}`,
@@ -167,6 +194,7 @@ export function diagnosisEvidenceTimeline(
     }
     if (event.type === 'assistant.progress') {
       currentToolGroup = null;
+      currentKnowledgeGroup = null;
       tools.clear();
       const text = String(payload.text ?? '').trim();
       if (text)
@@ -180,6 +208,7 @@ export function diagnosisEvidenceTimeline(
     }
     if (event.type === 'phase.changed') {
       currentToolGroup = null;
+      currentKnowledgeGroup = null;
       tools.clear();
       const phase = String(payload.phase ?? '').trim();
       if (phase)
@@ -193,6 +222,7 @@ export function diagnosisEvidenceTimeline(
     }
     if (event.type === 'model.resumed') {
       currentToolGroup = null;
+      currentKnowledgeGroup = null;
       tools.clear();
       const observation = payload.observation ?? payload.observations;
       if (observation !== undefined)
@@ -206,6 +236,7 @@ export function diagnosisEvidenceTimeline(
     }
     if (event.type === 'context.compacted') {
       currentToolGroup = null;
+      currentKnowledgeGroup = null;
       tools.clear();
       const compacted = Array.isArray(payload.compacted_observations)
         ? payload.compacted_observations
@@ -232,6 +263,7 @@ export function diagnosisEvidenceTimeline(
     ) {
       activeExecutionStarted = false;
       currentToolGroup = null;
+      currentKnowledgeGroup = null;
       tools.clear();
       addChild({
         id: `event-${event.id}`,
@@ -247,24 +279,35 @@ export function diagnosisEvidenceTimeline(
       continue;
     }
     if (event.type === 'evidence.collected') continue;
+    const knowledgeEvent = event.type.startsWith('knowledge.');
+    const lifecycle = knowledgeEvent
+      ? `tool.${event.type.slice('knowledge.'.length)}`
+      : event.type;
     if (
-      !event.type.startsWith('tool.') ||
+      (!lifecycle.startsWith('tool.') && !knowledgeEvent) ||
       !Object.prototype.hasOwnProperty.call(payload, 'resource_id')
     )
       continue;
     const key = String(payload.call_id ?? payload.call_sequence ?? event.id);
-    if (!currentToolGroup) {
-      currentToolGroup = {
+    const activeGroup = knowledgeEvent
+      ? currentKnowledgeGroup
+      : currentToolGroup;
+    if (!activeGroup) {
+      const batch = coverageBatchLabel(payload);
+      const nextGroup: DiagnosisEvidenceTimelineItem = {
         id: `tool-group-${event.id}`,
-        kind: 'tool-group',
-        title: '连续调用工具',
+        kind: knowledgeEvent ? 'knowledge-group' : 'tool-group',
+        title: `${batch ? `${batch} · ` : ''}${knowledgeEvent ? '知识检索' : '连续调用工具'}`,
         status: '执行中',
         children: []
       };
-      addChild(currentToolGroup);
+      addChild(nextGroup);
+      if (knowledgeEvent) currentKnowledgeGroup = nextGroup;
+      else currentToolGroup = nextGroup;
     }
-    const children =
-      currentToolGroup.children ?? (currentToolGroup.children = []);
+    const group = knowledgeEvent ? currentKnowledgeGroup : currentToolGroup;
+    if (!group) continue;
+    const children = group.children ?? (group.children = []);
     let item = tools.get(key);
     if (!item) {
       item = {
@@ -282,10 +325,10 @@ export function diagnosisEvidenceTimeline(
     }
     if (Object.prototype.hasOwnProperty.call(payload, 'arguments'))
       item.input = jsonText(payload.arguments);
-    if (event.type === 'tool.requested') item.status = '等待执行';
-    if (event.type === 'tool.started') item.status = '执行中';
-    if (event.type === 'tool.completed' || event.type === 'tool.failed') {
-      item.status = event.type === 'tool.completed' ? '已完成' : '失败';
+    if (lifecycle === 'tool.requested') item.status = '等待执行';
+    if (lifecycle === 'tool.started') item.status = '执行中';
+    if (lifecycle === 'tool.completed' || lifecycle === 'tool.failed') {
+      item.status = lifecycle === 'tool.completed' ? '已完成' : '失败';
       item.output = jsonText(
         payload.output,
         payload.error ? jsonText({ error: payload.error }) : '暂无出参'
@@ -293,7 +336,7 @@ export function diagnosisEvidenceTimeline(
       const duration = Number(payload.duration_ms ?? 0);
       if (duration > 0) item.duration = diagnosisDurationMilliseconds(duration);
     }
-    currentToolGroup.status = children.some((child) => child.status === '失败')
+    group.status = children.some((child) => child.status === '失败')
       ? '存在失败'
       : children.every((child) => child.status === '已完成')
         ? '已完成'
@@ -303,7 +346,7 @@ export function diagnosisEvidenceTimeline(
         children.map((child) => child.tool ?? child.title).filter(Boolean)
       )
     ];
-    currentToolGroup.detail = `${children.length} 个动作${names.length ? ` · ${names.join('、')}` : ''}`;
+    group.detail = `${children.length} 个动作${names.length ? ` · ${names.join('、')}` : ''}`;
   }
   // Evidence is persisted after the tool result. Link it back to the most
   // likely tool by source resource and capability, while keeping the
@@ -311,7 +354,9 @@ export function diagnosisEvidenceTimeline(
   const toolItems = items.flatMap(
     (item) =>
       item.children?.flatMap((child) =>
-        child.kind === 'tool-group' ? (child.children ?? []) : []
+        child.kind === 'tool-group' || child.kind === 'knowledge-group'
+          ? (child.children ?? [])
+          : []
       ) ?? []
   );
   for (const evidence of collectedEvidence) {
@@ -346,7 +391,8 @@ export function diagnosisEvidenceTimeline(
   return items.map((turn) => ({
     ...turn,
     children: (turn.children ?? []).map((child) => {
-      if (child.kind !== 'tool-group') return child;
+      if (child.kind !== 'tool-group' && child.kind !== 'knowledge-group')
+        return child;
       const children = (child.children ?? []).map((tool) => {
         if (tool.status === '等待执行') return { ...tool, status: '未执行' };
         if (tool.status === '执行中') return { ...tool, status: '已中断' };
@@ -406,7 +452,10 @@ export function diagnosisLiveTimeline(
   // rendered in the execution timeline in their original event position.
   const toolIterations = new Set(
     activeEvents
-      .filter((event) => event.type.startsWith('tool.'))
+      .filter(
+        (event) =>
+          event.type.startsWith('tool.') || event.type.startsWith('knowledge.')
+      )
       .map((event) => Number(event.payload?.iteration ?? 0) || 0)
       .filter((iteration) => iteration > 0)
   );
@@ -417,6 +466,7 @@ export function diagnosisLiveTimeline(
   const toolStarted = new Map<string, string>();
   const toolRequested = new Map<string, string>();
   let currentGroup: DiagnosisLiveTimelineItem | null = null;
+  let currentKnowledgeActivity: boolean | null = null;
   const investigations = new Map<string, DiagnosisLiveTimelineItem>();
   const investigationActions = new Map<
     string,
@@ -435,6 +485,10 @@ export function diagnosisLiveTimeline(
       ? `执行命令 ${tool}`
       : `调用工具 ${tool}`;
   };
+  const eventLifecycle = (type: string) =>
+    type.startsWith('knowledge.')
+      ? `tool.${type.slice('knowledge.'.length)}`
+      : type;
   const jsonText = (value: unknown, fallback = '{}') => {
     if (value === undefined || value === null) return fallback;
     if (typeof value === 'string') {
@@ -467,7 +521,8 @@ export function diagnosisLiveTimeline(
   };
   const investigationOutput = (task: DiagnosisInvestigationTask) => {
     if (task.status === 'queued') return '等待子智能体开始调查。';
-    if (task.status === 'running') return '子智能体正在调查，完成后将显示证据和结论。';
+    if (task.status === 'running')
+      return '子智能体正在调查，完成后将显示证据和结论。';
     return jsonText({
       facts: task.result?.facts ?? [],
       unchecked: task.result?.unchecked ?? [],
@@ -480,6 +535,7 @@ export function diagnosisLiveTimeline(
     currentGroup = {
       id: event.id,
       kind: 'action',
+      label: event.type.startsWith('knowledge.') ? '知识检索' : '调用工具',
       tool: '',
       status: '执行中',
       duration: '—',
@@ -613,7 +669,8 @@ export function diagnosisLiveTimeline(
         task.updatedAt = event.created_at;
         continue;
       }
-      if (!eventType.startsWith('tool.')) continue;
+      const lifecycle = eventLifecycle(eventType);
+      if (!lifecycle.startsWith('tool.')) continue;
       const tool = String(detail.tool ?? '').trim();
       if (!tool) continue;
       const key = String(detail.call_id ?? detail.call_sequence ?? event.id);
@@ -625,7 +682,9 @@ export function diagnosisLiveTimeline(
           id: event.id,
           kind: 'action',
           tool,
-          label: actionLabel(tool),
+          label: eventType.startsWith('knowledge.')
+            ? '检索知识'
+            : actionLabel(tool),
           status: '等待执行',
           duration: '—',
           input:
@@ -640,12 +699,16 @@ export function diagnosisLiveTimeline(
         actions.push(action);
       }
       action.updatedAt = event.created_at;
-      if (detail.arguments !== undefined) action.input = jsonText(detail.arguments);
-      if (eventType === 'tool.requested') {
+      if (detail.arguments !== undefined)
+        action.input = jsonText(detail.arguments);
+      if (lifecycle === 'tool.requested') {
         action.status = '等待执行';
-      } else if (eventType === 'tool.started') {
+      } else if (lifecycle === 'tool.started') {
         action.status = '执行中';
-      } else if (eventType === 'tool.completed' || eventType === 'tool.failed') {
+      } else if (
+        lifecycle === 'tool.completed' ||
+        lifecycle === 'tool.failed'
+      ) {
         const duration = diagnosisMilliseconds(
           detail.duration_ms,
           Math.max(
@@ -654,7 +717,7 @@ export function diagnosisLiveTimeline(
               new Date(action.createdAt ?? event.created_at).getTime()
           )
         );
-        action.status = eventType === 'tool.completed' ? '已完成' : '失败';
+        action.status = lifecycle === 'tool.completed' ? '已完成' : '失败';
         action.duration = diagnosisDurationMilliseconds(duration);
         action.output =
           detail.output === undefined
@@ -664,7 +727,11 @@ export function diagnosisLiveTimeline(
       task.updatedAt = event.created_at;
       continue;
     }
-    if (!event.type.startsWith('tool.')) continue;
+    const lifecycle = eventLifecycle(event.type);
+    if (!lifecycle.startsWith('tool.')) continue;
+    const knowledgeEvent = event.type.startsWith('knowledge.');
+    if (currentKnowledgeActivity !== knowledgeEvent) currentGroup = null;
+    currentKnowledgeActivity = knowledgeEvent;
     const tool = toolName(event);
     if (!tool || !Object.prototype.hasOwnProperty.call(payload, 'resource_id'))
       continue;
@@ -681,7 +748,9 @@ export function diagnosisLiveTimeline(
         id: event.id,
         kind: 'action',
         tool,
-        label: actionLabel(tool),
+        label: event.type.startsWith('knowledge.')
+          ? '检索知识'
+          : actionLabel(tool),
         status: '等待执行',
         duration: '—',
         elapsed: '—',
@@ -699,16 +768,13 @@ export function diagnosisLiveTimeline(
     action.updatedAt = event.created_at;
     if (payload.arguments !== undefined)
       action.input = jsonText(payload.arguments);
-    if (event.type === 'tool.requested') {
+    if (lifecycle === 'tool.requested') {
       toolRequested.set(key, event.created_at);
       action.status = '等待执行';
-    } else if (event.type === 'tool.started') {
+    } else if (lifecycle === 'tool.started') {
       toolStarted.set(key, event.created_at);
       action.status = '执行中';
-    } else if (
-      event.type === 'tool.completed' ||
-      event.type === 'tool.failed'
-    ) {
+    } else if (lifecycle === 'tool.completed' || lifecycle === 'tool.failed') {
       const started =
         toolStarted.get(key) ?? toolRequested.get(key) ?? event.created_at;
       const inferredDuration = Math.max(
@@ -726,7 +792,7 @@ export function diagnosisLiveTimeline(
           )
         : 0;
       action.status =
-        event.type === 'tool.completed' ? '已完成' : '失败，正在重新评估';
+        lifecycle === 'tool.completed' ? '已完成' : '失败，正在重新评估';
       action.duration = diagnosisDurationMilliseconds(duration);
       action.elapsed = diagnosisDurationMilliseconds(
         diagnosisMilliseconds(payload.elapsed_ms, elapsedFallback)

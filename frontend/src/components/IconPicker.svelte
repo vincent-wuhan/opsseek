@@ -282,7 +282,9 @@
           on:scroll={loadMore}
         >
           {#each visibleIcons as name}
-            {@const Icon: any = lucideIcons[name as keyof typeof lucideIcons]}
+            {@const Icon = lucideIcons[
+              name as keyof typeof lucideIcons
+            ] as typeof lucideIcons.AArrowDown}
             <button
               type="button"
               data-tooltip={name}

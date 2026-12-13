@@ -144,8 +144,7 @@
           type="button"
           role="option"
           aria-selected={!value}
-          on:click={() => choose({ value: '', label: '' })}
-          >不选择</button
+          on:click={() => choose({ value: '', label: '' })}>不选择</button
         >{/if}
       {#each filteredOptions as option, index (option.value)}
         <button
@@ -166,10 +165,12 @@
               className={`${option.iconClassName || ''} project-entity-tone`}
               size={16}
             />{/if}
-          <span><strong>{option.label}</strong>{#if option.description}<small
+          <span
+            ><strong>{option.label}</strong>{#if option.description}<small
                 >{option.description}</small
               >{/if}</span
-        ></button>
+          ></button
+        >
       {:else}
         <div class="combobox-no-options">
           {normalizedQuery ? '使用输入内容' : '暂无选项'}

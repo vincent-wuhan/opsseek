@@ -65,9 +65,8 @@
   $: listEntries = entries
     .filter((entry) => entry.type !== 'directory')
     .slice(0, listLimit);
-  $: listTruncated = entries.filter(
-    (entry) => entry.type !== 'directory'
-  ).length > listLimit;
+  $: listTruncated =
+    entries.filter((entry) => entry.type !== 'directory').length > listLimit;
 
   function toggleDirectory(path: string) {
     const next = new Set(expandedPaths);
@@ -75,7 +74,8 @@
       next.delete(path);
     } else {
       next.add(path);
-      if (!loadedDirectories.includes(path)) dispatch('directoryopen', { path });
+      if (!loadedDirectories.includes(path))
+        dispatch('directoryopen', { path });
     }
     expandedPaths = next;
   }

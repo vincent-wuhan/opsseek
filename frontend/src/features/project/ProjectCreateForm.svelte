@@ -240,10 +240,7 @@
             {#each applications as application, index}<article
                 class="project-draft-row"
               >
-                <AppWindow
-                  class="project-application-node-icon"
-                  size={20}
-                />
+                <AppWindow class="project-application-node-icon" size={20} />
                 <div>
                   <strong>{application.name}</strong><small
                     >{runtimeLabel(application.runtimeKind)} · {application

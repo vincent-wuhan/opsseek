@@ -49,7 +49,10 @@
   let selectedUsageTags: string[] = [];
   const usageTags = ['诊断', '巡检', '监控', '维护', '优化'];
   $: usageTagCounts = Object.fromEntries(
-    usageTags.map((tag) => [tag, skills.filter((skill) => skill.tags.includes(tag)).length])
+    usageTags.map((tag) => [
+      tag,
+      skills.filter((skill) => skill.tags.includes(tag)).length
+    ])
   );
   let searchFields: Record<string, string> = {};
   let selectedSkillId = '';
@@ -657,7 +660,16 @@
       </div>
       <div class="skill-list-toolbar-actions">
         <div class="skill-usage-filters" role="group" aria-label="技能用途筛选">
-          {#each usageTags as tag}<button class:active={selectedUsageTags.includes(tag)} type="button" aria-pressed={selectedUsageTags.includes(tag)} on:click={() => selectedUsageTags = selectedUsageTags.includes(tag) ? selectedUsageTags.filter((value) => value !== tag) : [...selectedUsageTags, tag]}>{tag} <span>{usageTagCounts[tag]}</span></button>{/each}
+          {#each usageTags as tag}<button
+              class:active={selectedUsageTags.includes(tag)}
+              type="button"
+              aria-pressed={selectedUsageTags.includes(tag)}
+              on:click={() =>
+                (selectedUsageTags = selectedUsageTags.includes(tag)
+                  ? selectedUsageTags.filter((value) => value !== tag)
+                  : [...selectedUsageTags, tag])}
+              >{tag} <span>{usageTagCounts[tag]}</span></button
+            >{/each}
         </div>
         <SearchInput
           className="skill-search"
@@ -708,9 +720,7 @@
             disabled={busy}
             on:click|stopPropagation={toggle}
             ><BookOpen size={17} class="skill-row-icon" /><span
-              ><strong>{row.name}</strong><small
-                >{row.id}</small
-              ></span
+              ><strong>{row.name}</strong><small>{row.id}</small></span
             ></button
           >
         {:else if column.key === 'objects'}<small class="skill-object-cell"
@@ -739,11 +749,18 @@
         {:else}<div class="skill-list-actions">
             <button
               class="icon-button"
-              disabled={busy || !canManageRow(row) || (row.reference_count ?? 0) > 0}
-              aria-label={row.status === 'active' ? `停用 ${skillLabel(row)}` : `启用 ${skillLabel(row)}`}
+              disabled={busy ||
+                !canManageRow(row) ||
+                (row.reference_count ?? 0) > 0}
+              aria-label={row.status === 'active'
+                ? `停用 ${skillLabel(row)}`
+                : `启用 ${skillLabel(row)}`}
               data-tooltip={row.status === 'active' ? '停用' : '启用'}
               on:click|stopPropagation={() => void toggleSkillStatus(row)}
-              ><svelte:component this={row.status === 'active' ? PowerOff : Power} size={15} /></button
+              ><svelte:component
+                this={row.status === 'active' ? PowerOff : Power}
+                size={15}
+              /></button
             ><button
               class="icon-button"
               disabled={busy}

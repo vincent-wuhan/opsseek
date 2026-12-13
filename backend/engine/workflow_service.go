@@ -166,7 +166,7 @@ func (s *WorkflowService) retrieve(ctx context.Context, run WorkflowRun, node Wo
 	if err := decodeNodeConfig(node.Config, &config); err != nil {
 		return WorkflowNodeResult{}, err
 	}
-	result, err := s.Retriever.Retrieve(ctx, KnowledgeQuery{ScopeID: run.ScopeID, Query: config.Query, KnowledgeBaseID: config.KnowledgeBaseID, ResourceIDs: config.ResourceIDs, TopK: config.TopK})
+	result, err := s.Retriever.Retrieve(ctx, KnowledgeQuery{ScopeID: run.ScopeID, Query: config.Query, KnowledgeBaseIDs: config.KnowledgeBaseIDs, TopK: config.TopK})
 	if err != nil {
 		return WorkflowNodeResult{}, err
 	}
@@ -200,10 +200,9 @@ type workflowToolConfig struct {
 }
 
 type workflowRetrievalConfig struct {
-	KnowledgeBaseID string   `json:"knowledge_base_id"`
-	Query           string   `json:"query"`
-	ResourceIDs     []string `json:"resource_ids,omitempty"`
-	TopK            int      `json:"top_k,omitempty"`
+	KnowledgeBaseIDs []string `json:"knowledge_base_ids"`
+	Query            string   `json:"query"`
+	TopK             int      `json:"top_k,omitempty"`
 }
 
 func decodeNodeConfig(config map[string]any, target any) error {

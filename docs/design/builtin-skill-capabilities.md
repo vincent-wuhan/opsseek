@@ -30,7 +30,7 @@
 | Loki | loki-diagnosis-builtin<br>loki-inspection-builtin | `connector.query_logs` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/loki.go` |
 | MCP | mcp-diagnosis-builtin<br>mcp-inspection-builtin | 不适用 | 运行时发现并授权的工具，无固定静态清单 | `backend/mcp/engine_tools.go`、`backend/mcp/resource_service.go` |
 | Artifact | artifact-diagnosis-builtin<br>artifact-inspection-builtin | 无原生仓库检索/制品读取工具 | 无专用 Agent 映射 | 配置关系；可使用已授权运行时、代码库或动态 MCP 的相关证据，但不能虚构制品下载工具 |
-| KnowledgeBase | knowledgebase-diagnosis-builtin<br>knowledgebase-inspection-builtin | 尚无按此类型绑定的知识检索适配器 | 无专用 Agent 映射 | 通用引擎文档检索不等同于该知识库资源的检索接入 |
+| KnowledgeBase | knowledgebase-diagnosis-builtin<br>knowledgebase-inspection-builtin | Engine KnowledgeRetriever：Local 索引、Dify API；Agent 通过 MCP `knowledge_search` 契约 | 知识检索层内部按 KnowledgeBase subtype 分派，不向模型暴露任意 MCP 工具 | 检索结果提供文档标题、来源地址、片段位置和 Evidence ID |
 | Nginx | nginx-diagnosis-builtin<br>nginx-inspection-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时的进程、文件日志、配置与已接入监控取证 |
 | TongHttpServer | tong-http-server-diagnosis-builtin<br>tong-http-server-inspection-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时及明确可用的监控/日志取证，不假定 Nginx 配置兼容 |
 | Tempo | tempo-diagnosis-builtin<br>tempo-inspection-builtin | 无专用链路查询适配器 | 无专用 Agent 映射 | 仅可使用实际发现、已授权的 MCP 链路工具或现有日志证据 |

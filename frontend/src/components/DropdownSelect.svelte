@@ -50,7 +50,11 @@
   export let tooltip = '';
   export let placement: 'top' | 'bottom' = 'bottom';
   export let menuWidth = '';
-  export let groups: { value: string; label: string; options: DropdownOption[] }[] = [];
+  export let groups: {
+    value: string;
+    label: string;
+    options: DropdownOption[];
+  }[] = [];
   export let group = '';
 
   const dispatch = createEventDispatcher<{
@@ -70,7 +74,9 @@
   let selectedValues: string[] = [];
   let activeGroup = '';
 
-  $: allOptions = groups.length ? groups.flatMap((item) => item.options) : options;
+  $: allOptions = groups.length
+    ? groups.flatMap((item) => item.options)
+    : options;
 
   $: selectedValues = multiple
     ? Array.isArray(value)
@@ -89,8 +95,11 @@
   $: selected = Array.isArray(value)
     ? selectedOptions[0]
     : (allOptions.find((option) => option.value === value) ?? null);
-  $: selectedGroup = groups.find((item) => item.value === group) ??
-    groups.find((item) => item.options.some((option) => option.value === value));
+  $: selectedGroup =
+    groups.find((item) => item.value === group) ??
+    groups.find((item) =>
+      item.options.some((option) => option.value === value)
+    );
   $: if (trigger) {
     (trigger as unknown as { disabled?: boolean }).disabled = disabled;
   }
@@ -98,26 +107,25 @@
     ? allLabel
     : multiple
       ? selectedOptions.map((option) => option.label).join('、')
-      : (selectedGroup && selected
+      : selectedGroup && selected
         ? `${selectedGroup.label} · ${selected.label}`
         : (selected?.label ??
-          (allowCustom && typeof value === 'string' && value ? value : '')));
+          (allowCustom && typeof value === 'string' && value ? value : ''));
   $: normalizedQuery = query.trim().toLocaleLowerCase();
-  $: searchFieldPattern = fieldOptions
-    .map((field) => field.key)
-    .join('|');
-  $: freeQuery = fieldSearchable && searchFieldPattern
-    ? query
-        .replace(
-          new RegExp(
-            `(?:^|\\s)(?:${searchFieldPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
-            'g'
-          ),
-          ' '
-        )
-        .trim()
-        .toLocaleLowerCase()
-    : normalizedQuery;
+  $: searchFieldPattern = fieldOptions.map((field) => field.key).join('|');
+  $: freeQuery =
+    fieldSearchable && searchFieldPattern
+      ? query
+          .replace(
+            new RegExp(
+              `(?:^|\\s)(?:${searchFieldPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
+              'g'
+            ),
+            ' '
+          )
+          .trim()
+          .toLocaleLowerCase()
+      : normalizedQuery;
   $: filteredOptions = allOptions.filter((option) => {
     if (
       multiple &&
@@ -140,7 +148,11 @@
         .includes(filterValue.toLocaleLowerCase())
     );
   });
-  $: activeGroupOptions = (groups.find((item) => item.value === activeGroup)?.options ?? []).filter((option) => filteredOptions.some((filtered) => filtered.value === option.value));
+  $: activeGroupOptions = (
+    groups.find((item) => item.value === activeGroup)?.options ?? []
+  ).filter((option) =>
+    filteredOptions.some((filtered) => filtered.value === option.value)
+  );
 
   function emit(next: string) {
     if (multiple) {
@@ -454,8 +466,8 @@
           height="30px"
           placeholder="搜索"
           ariaLabel={`搜索${ariaLabel}`}
-          fieldSearchable={fieldSearchable}
-          fieldOptions={fieldOptions}
+          {fieldSearchable}
+          {fieldOptions}
           on:fields={(event) => (queryFields = event.detail)}
         />{/if}
       <div class="dropdown-select-options">
@@ -471,52 +483,77 @@
           >{/if}
         {#if groups.length}
           <div class="dropdown-select-grouped-options">
-            <div class="dropdown-select-group-list group-list" role="group" aria-label="分组">
+            <div
+              class="dropdown-select-group-list group-list"
+              role="group"
+              aria-label="分组"
+            >
               {#each groups as item (item.value)}
-                <button type="button" class:active={activeGroup === item.value} on:click={() => (activeGroup = item.value)}><span>{item.label}</span><ChevronDown size={12} /></button>
+                <button
+                  type="button"
+                  class:active={activeGroup === item.value}
+                  on:click={() => (activeGroup = item.value)}
+                  ><span>{item.label}</span><ChevronDown size={12} /></button
+                >
               {/each}
             </div>
-            <div class="dropdown-select-group-items option-list" role="group" aria-label="选项">
+            <div
+              class="dropdown-select-group-items option-list"
+              role="group"
+              aria-label="选项"
+            >
               {#each activeGroupOptions as option (option.value)}
-                <button type="button" data-tooltip={option.value} class:selected={value === option.value} on:click={() => { group = activeGroup; dispatch('groupedchange', { group, value: option.value }); select(option.value); }}><span>{option.label}</span>{#if option.description}<small>{option.description}</small>{/if}</button>
+                <button
+                  type="button"
+                  data-tooltip={option.value}
+                  class:selected={value === option.value}
+                  on:click={() => {
+                    group = activeGroup;
+                    dispatch('groupedchange', { group, value: option.value });
+                    select(option.value);
+                  }}
+                  ><span>{option.label}</span>{#if option.description}<small
+                      >{option.description}</small
+                    >{/if}</button
+                >
               {:else}<small>暂无选项</small>{/each}
             </div>
           </div>
         {:else}
-        {#each filteredOptions as option}
-          <button
-            class:selected={multiple
-              ? selectedValues.includes(option.value)
-              : option.value === value}
-            class="dropdown-select-option"
-            type="button"
-            role="option"
-            aria-selected={multiple
-              ? selectedValues.includes(option.value)
-              : option.value === value}
-            disabled={option.disabled}
-            data-tooltip={option.tooltip || undefined}
-            on:click={() => select(option.value)}
-          >
-            {#if showIcons && option.icon}<span class="dropdown-select-icon"
-                ><span
-                  class="dropdown-select-icon-glyph"
-                  style:filter={option.monochromeIcon
-                    ? 'brightness(0) invert(1)'
-                    : undefined}
-                  ><IconValue value={option.icon} size={14} /></span
-                ></span
-              >{/if}
-            <span class="dropdown-select-option-copy"
-              ><strong
-                >{option.label}{#if option.meta}<small
-                    class="dropdown-select-option-meta">{option.meta}</small
-                  >{/if}</strong
-              >{#if option.description}<small>{option.description}</small
-                >{/if}</span
+          {#each filteredOptions as option}
+            <button
+              class:selected={multiple
+                ? selectedValues.includes(option.value)
+                : option.value === value}
+              class="dropdown-select-option"
+              type="button"
+              role="option"
+              aria-selected={multiple
+                ? selectedValues.includes(option.value)
+                : option.value === value}
+              disabled={option.disabled}
+              data-tooltip={option.tooltip || undefined}
+              on:click={() => select(option.value)}
             >
-          </button>
-        {:else}<span class="dropdown-select-empty">没有匹配项</span>{/each}
+              {#if showIcons && option.icon}<span class="dropdown-select-icon"
+                  ><span
+                    class="dropdown-select-icon-glyph"
+                    style:filter={option.monochromeIcon
+                      ? 'brightness(0) invert(1)'
+                      : undefined}
+                    ><IconValue value={option.icon} size={14} /></span
+                  ></span
+                >{/if}
+              <span class="dropdown-select-option-copy"
+                ><strong
+                  >{option.label}{#if option.meta}<small
+                      class="dropdown-select-option-meta">{option.meta}</small
+                    >{/if}</strong
+                >{#if option.description}<small>{option.description}</small
+                  >{/if}</span
+              >
+            </button>
+          {:else}<span class="dropdown-select-empty">没有匹配项</span>{/each}
         {/if}
       </div>
     </div>

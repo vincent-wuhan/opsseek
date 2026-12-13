@@ -24,12 +24,30 @@
 
 {#if accessMode === 'agent'}
   <div class="docker-agent-connection-row">
-    <FormField label="关联 MCP" required asLabel={false} invalid={configurationAttempted && !mcpServerResourceId}><DropdownSelect bind:value={mcpServerResourceId} options={mcpServerOptions} placeholder="请选择活动的 MCP" ariaLabel="关联 MCP" invalid={configurationAttempted && !mcpServerResourceId} on:change={onConfigurationChange} /></FormField>
-    <button class="agent-advanced-link" type="button" on:click={() => (showTargetConfiguration = !showTargetConfiguration)}>{showTargetConfiguration ? '收起高级选项' : '高级选项'}</button>
+    <FormField
+      label="关联 MCP"
+      required
+      asLabel={false}
+      invalid={configurationAttempted && !mcpServerResourceId}
+      ><DropdownSelect
+        bind:value={mcpServerResourceId}
+        options={mcpServerOptions}
+        placeholder="请选择活动的 MCP"
+        ariaLabel="关联 MCP"
+        invalid={configurationAttempted && !mcpServerResourceId}
+        on:change={onConfigurationChange}
+      /></FormField
+    >
+    <button
+      class="agent-advanced-link"
+      type="button"
+      on:click={() => (showTargetConfiguration = !showTargetConfiguration)}
+      >{showTargetConfiguration ? '收起高级选项' : '高级选项'}</button
+    >
   </div>
 {/if}
 {#if accessMode !== 'agent' || showTargetConfiguration}
-<div class="provider-fields">
+  <div class="provider-fields">
     <FormField
       label="服务 URL"
       required
@@ -69,5 +87,5 @@
         on:input={onConfigurationChange}
       /></FormField
     >
-</div>
+  </div>
 {/if}

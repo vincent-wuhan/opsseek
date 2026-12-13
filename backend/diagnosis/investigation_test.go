@@ -1,14 +1,84 @@
 package diagnosis
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
 
+	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/resource"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+type batchCountingResources struct {
+	items map[string]resource.Resource
+	calls int
+}
+
+func (r *batchCountingResources) Get(_ context.Context, id string) (resource.Resource, error) {
+	item, ok := r.items[id]
+	if !ok {
+		return resource.Resource{}, resource.ErrNotFound
+	}
+	return item, nil
+}
+
+func (r *batchCountingResources) GetMetadataMany(_ context.Context, ids []string) ([]resource.Resource, error) {
+	r.calls++
+	items := make([]resource.Resource, 0, len(ids))
+	for _, id := range ids {
+		if item, ok := r.items[id]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
+func TestInvestigationTargetsLoadsResourceMetadataInOneBatch(t *testing.T) {
+	store := newRecordingStore()
+	store.targets = []Target{
+		{ResourceID: "resource-1"},
+		{ResourceID: "resource-2"},
+		{ResourceID: "resource-3"},
+	}
+	resources := &batchCountingResources{items: map[string]resource.Resource{
+		"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL", Name: "db-1"},
+		"resource-2": {ID: "resource-2", ScopeID: "scope-1", Kind: "Redis", Name: "cache"},
+		"resource-3": {ID: "resource-3", ScopeID: "scope-1", Kind: "Host", Name: "host"},
+	}}
+	orchestrator := NewOrchestrator(&Service{store: store, resources: resources}, nil, 0)
+
+	targets, err := orchestrator.investigationTargets(context.Background(), store.session)
+	if err != nil {
+		t.Fatalf("investigationTargets() error = %v", err)
+	}
+	if resources.calls != 1 {
+		t.Fatalf("metadata batch calls = %d, want 1", resources.calls)
+	}
+	if len(targets) != 3 || targets[0].Ref != "target_1" || targets[2].Name != "host" {
+		t.Fatalf("investigation targets = %+v", targets)
+	}
+}
+
+func TestInvestigationBatchRechecksDistinctResourceAccessOnce(t *testing.T) {
+	resources := &batchCountingResources{items: map[string]resource.Resource{
+		"resource-1": {ID: "resource-1", ScopeID: "scope-1"},
+		"resource-2": {ID: "resource-2", ScopeID: "scope-1"},
+	}}
+	orchestrator := NewOrchestrator(&Service{resources: resources}, nil, 0)
+	if err := orchestrator.authorizeInvestigationResources(context.Background(), []string{"resource-1", "resource-2", "resource-1"}); err != nil {
+		t.Fatalf("authorizeInvestigationResources() error = %v", err)
+	}
+	if resources.calls != 1 {
+		t.Fatalf("metadata batch calls = %d, want 1", resources.calls)
+	}
+	if err := orchestrator.authorizeInvestigationResources(context.Background(), []string{"resource-missing"}); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("missing target error = %v, want forbidden", err)
+	}
+}
 
 func TestInvestigationFailureReasonsExplainsToolBudget(t *testing.T) {
 	reasons := investigationFailureReasons(engine.Result{ErrorCode: "tool_budget", ErrorMessage: "tool call budget exceeded"}, errors.New("tool call budget exceeded"))

@@ -565,11 +565,25 @@
             >{editingRabbitMQ ? '保存' : '创建'}</button
           >
         {:else if kind === 'NATS' && step === 2}
-          <button class="secondary" type="button" on:click={() => onSelectStep(1)}>上一步</button
-          ><button class="primary" type="button" on:click={onContinueNATS}>下一步</button>
+          <button
+            class="secondary"
+            type="button"
+            on:click={() => onSelectStep(1)}>上一步</button
+          ><button class="primary" type="button" on:click={onContinueNATS}
+            >下一步</button
+          >
         {:else if kind === 'NATS' && step === 3}
-          <button class="secondary" type="button" on:click={() => onSelectStep(2)}>上一步</button
-          ><button class="primary" type="button" on:click={onSubmitNATS} disabled={busy || !scopeSelected}>{editingNATS ? '保存' : '创建'}</button>
+          <button
+            class="secondary"
+            type="button"
+            on:click={() => onSelectStep(2)}>上一步</button
+          ><button
+            class="primary"
+            type="button"
+            on:click={onSubmitNATS}
+            disabled={busy || !scopeSelected}
+            >{editingNATS ? '保存' : '创建'}</button
+          >
         {:else if kind === 'MinIO' && step === 2}
           <button
             class="secondary"
@@ -651,11 +665,25 @@
             >{editingKafka ? '保存' : '创建'}</button
           >
         {:else if kind === 'RocketMQ' && step === 2}
-          <button class="secondary" type="button" on:click={() => onSelectStep(1)}>上一步</button
-          ><button class="primary" type="button" on:click={onContinueRocketMQ}>下一步</button>
+          <button
+            class="secondary"
+            type="button"
+            on:click={() => onSelectStep(1)}>上一步</button
+          ><button class="primary" type="button" on:click={onContinueRocketMQ}
+            >下一步</button
+          >
         {:else if kind === 'RocketMQ' && step === 3}
-          <button class="secondary" type="button" on:click={() => onSelectStep(2)}>上一步</button
-          ><button class="primary" type="button" on:click={onSubmitRocketMQ} disabled={busy || !scopeSelected}>{editingRocketMQ ? '保存' : '创建'}</button>
+          <button
+            class="secondary"
+            type="button"
+            on:click={() => onSelectStep(2)}>上一步</button
+          ><button
+            class="primary"
+            type="button"
+            on:click={onSubmitRocketMQ}
+            disabled={busy || !scopeSelected}
+            >{editingRocketMQ ? '保存' : '创建'}</button
+          >
         {:else if kind === 'Elasticsearch' && step === 2}
           <button
             class="secondary"

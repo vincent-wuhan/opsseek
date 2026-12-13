@@ -56,7 +56,11 @@ export function diagnosisProcessActionCount(
 ) {
   if (!snapshot) return 0;
   return (snapshot.events ?? []).filter(
-    (event) => event.type === 'tool.completed' || event.type === 'tool.failed'
+    (event) =>
+      event.type === 'tool.completed' ||
+      event.type === 'tool.failed' ||
+      event.type === 'knowledge.completed' ||
+      event.type === 'knowledge.failed'
   ).length;
 }
 
@@ -115,7 +119,7 @@ export function diagnosisCausalEvidenceIDs(
 
 export type DiagnosisAction = {
   id: string;
-  icon: 'lucide:Wrench';
+  icon: 'lucide:Wrench' | 'lucide:BookOpen';
   title: string;
   status: string;
   duration: string;
@@ -167,12 +171,14 @@ export function diagnosisActionData(
   };
   const groups: DiagnosisActionGroup[] = [];
   let currentGroup: DiagnosisActionGroup | null = null;
+  let currentKnowledgeActivity = false;
 
   for (const event of events) {
     // A new model turn or progress summary is a user-visible boundary:
     // tool calls on either side belong to different collapsed groups.
     if (event.type === 'model.started') {
       currentGroup = null;
+      currentKnowledgeActivity = false;
       continue;
     }
     if (
@@ -182,7 +188,14 @@ export function diagnosisActionData(
       if (String(event.payload?.text ?? '').trim()) currentGroup = null;
       continue;
     }
-    if (!event.type.startsWith('tool.')) continue;
+    const knowledgeEvent = event.type.startsWith('knowledge.');
+    if (currentGroup && currentKnowledgeActivity !== knowledgeEvent)
+      currentGroup = null;
+    currentKnowledgeActivity = knowledgeEvent;
+    const lifecycle = knowledgeEvent
+      ? `tool.${event.type.slice('knowledge.'.length)}`
+      : event.type;
+    if (!lifecycle.startsWith('tool.')) continue;
     const payload = event.payload ?? {};
     const tool = String(payload.tool ?? '');
     const resourceID = String(payload.resource_id ?? '');
@@ -196,7 +209,7 @@ export function diagnosisActionData(
     if (!currentGroup) {
       currentGroup = {
         id: `tool-group-${event.id}`,
-        title: '调用工具',
+        title: knowledgeEvent ? '知识检索' : '调用工具',
         status: '进行中',
         duration: '—',
         children: []
@@ -215,8 +228,8 @@ export function diagnosisActionData(
     if (!action) {
       action = {
         id: `tool-${event.id}`,
-        icon: 'lucide:Wrench',
-        title: titleForTool(tool),
+        icon: knowledgeEvent ? 'lucide:BookOpen' : 'lucide:Wrench',
+        title: knowledgeEvent ? '检索知识' : titleForTool(tool),
         status: '进行中',
         duration: '—',
         input: jsonText(
@@ -236,7 +249,7 @@ export function diagnosisActionData(
     if (Object.prototype.hasOwnProperty.call(payload, 'arguments')) {
       action.input = jsonText(payload.arguments, action.input);
     }
-    if (event.type === 'tool.completed') {
+    if (lifecycle === 'tool.completed') {
       action.status = '已完成';
       const duration = Number(payload.duration_ms ?? 0);
       action.duration =
@@ -251,7 +264,7 @@ export function diagnosisActionData(
           2
         )
       );
-    } else if (event.type === 'tool.failed') {
+    } else if (lifecycle === 'tool.failed') {
       action.status = '失败';
       const duration = Number(payload.duration_ms ?? 0);
       action.duration =

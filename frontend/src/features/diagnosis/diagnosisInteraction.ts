@@ -36,10 +36,11 @@ export function copyDiagnosisText(
     onError('当前浏览器不允许直接复制，请手动选择文本。');
     return;
   }
-  void clipboard.writeText(content).then(
-    onCopied,
-    () => onError('当前浏览器不允许直接复制，请手动选择文本。')
-  );
+  void clipboard
+    .writeText(content)
+    .then(onCopied, () =>
+      onError('当前浏览器不允许直接复制，请手动选择文本。')
+    );
 }
 
 export function startDiagnosisPanelResize(

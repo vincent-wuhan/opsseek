@@ -26,6 +26,7 @@ import (
 	"opsseek/backend/httpapi"
 	"opsseek/backend/identity"
 	"opsseek/backend/inspection"
+	"opsseek/backend/knowledge"
 	"opsseek/backend/llm"
 	"opsseek/backend/mcp"
 	"opsseek/backend/migrations"
@@ -41,16 +42,6 @@ import (
 	"opsseek/backend/version"
 	"opsseek/backend/webui"
 )
-
-func resourceAllowedForContext(ctx context.Context, scopeID, resourceID string) bool {
-	if filter, restricted := authorization.ResourceFilterFromContext(ctx); restricted {
-		return filter.Allows(scopeID, resourceID)
-	}
-	if filter, restricted := authorization.ScopeFilterFromContext(ctx); restricted {
-		return filter.Allows(scopeID)
-	}
-	return true
-}
 
 func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr error) {
 	roles, err := config.ParseServiceRoles(strings.Join(cfg.ServiceRoles, ","))
@@ -231,24 +222,15 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	)
 	aiStore := engine.NewPostgresStore(pool)
 	workflowRunStore := engine.NewPostgresWorkflowRunStore(pool)
-	workflowRetriever := engine.KnowledgeRetrieverFunc(func(queryCtx context.Context, query engine.KnowledgeQuery) (engine.RetrievalResult, error) {
-		item, getErr := resourceService.Get(queryCtx, query.KnowledgeBaseID)
-		if getErr != nil {
-			return engine.RetrievalResult{}, getErr
-		}
-		if item.Kind != "KnowledgeBase" || item.ScopeID != query.ScopeID || !resourceAllowedForContext(queryCtx, item.ScopeID, item.ID) {
-			return engine.RetrievalResult{}, authorization.ErrForbidden
-		}
-		encoded, marshalErr := json.Marshal(item.Config)
-		if marshalErr != nil {
-			return engine.RetrievalResult{}, fmt.Errorf("knowledge base config is invalid: %w", marshalErr)
-		}
-		var base engine.KnowledgeBase
-		if err := json.Unmarshal(encoded, &base); err != nil {
-			return engine.RetrievalResult{}, fmt.Errorf("knowledge base config is invalid: %w", err)
-		}
-		return engine.SearchDocuments(query, base)
-	})
+	workflowRetriever := knowledge.ResourceRetriever{
+		Resources: resourceService,
+		Sources:   resourceService,
+		Pool:      pool,
+		Embedder:  llmService,
+		AgentCall: func(callCtx context.Context, mcpResourceID, toolName string, arguments map[string]any) (json.RawMessage, error) {
+			return mcpService.Call(callCtx, mcpResourceID, toolName, arguments)
+		},
+	}
 	contextTooling.Gateway.AuditStore = aiStore
 	modelBuilder := func(ctx context.Context, scopeID, providerID, modelName string, purpose engine.Purpose) (engine.ModelBuildResult, error) {
 		resolved, client, err := llmService.BuildModel(ctx, scopeID, providerID, modelName, llm.Purpose(purpose))
@@ -266,6 +248,8 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())
 		worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration)
 		notifier := inspection.NewNotificationWorker(inspectionStore, credentialEncryptor, inspection.NotifySender{}, owner+":notification", cfg.InspectionLeaseDuration)
+		indexWorker := knowledge.IndexWorker{Retriever: workflowRetriever, Owner: owner + ":knowledge-index", LeaseDuration: cfg.InspectionLeaseDuration}
+		loops.start(ctx, "knowledge-index", 2*time.Second, 10*time.Minute, true, indexWorker.RunOnce)
 		if natsDispatcher == nil {
 			loops.start(ctx, "inspection", cfg.InspectionWorkerPollInterval, time.Hour+30*time.Second, true, worker.RunOnce)
 			loops.start(ctx, "notification", cfg.NotificationQueuePollInterval, min(30*time.Second, cfg.InspectionLeaseDuration/2), true, notifier.RunOnce)
@@ -292,7 +276,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		return serve(ctx, logger, cfg, handler)
 	}
 	engineCatalog := engine.NewCatalogService(engine.NewCatalogStore(pool))
-	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, 0).
+	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration).WithCoverageKinds(append(connectorProvider.Kinds(), mcpProvider.Kinds()...)), engineRuntime, 0).
 		WithAuthorization(authorizationService).
 		WithSubagentLimits(cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
 	diagnosisService.StartRecoveryWorker(ctx)
@@ -312,10 +296,12 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		LLMs:                     llmService,
 		Skills:                   skillService,
 		Experts:                  expertService,
-		Engine:                   engineRuntime,
 		EngineCatalog:            engineCatalog,
 		EngineEvents:             aiStore,
 		EngineToolCalls:          aiStore,
+		EngineEvidence:           aiStore,
+		KnowledgeRetriever:       workflowRetriever,
+		KnowledgeIndexManager:    workflowRetriever,
 		WorkflowRuns:             workflowRunStore,
 		WorkflowExecutor:         workflowService,
 		Diagnosis:                diagnosisService,

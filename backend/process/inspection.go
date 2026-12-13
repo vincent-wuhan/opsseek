@@ -2,25 +2,38 @@ package process
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
+
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/inspection"
 	"opsseek/backend/resource"
-	"strings"
 )
 
 type inspectionRunner struct {
-	engine    engine.Engine
+	engine    InspectionEngine
 	access    *authorization.Service
 	resources interface {
 		Get(context.Context, string) (resource.Resource, error)
+		GetMetadataMany(context.Context, []string) ([]resource.Resource, error)
 	}
 	applications interface {
 		Get(context.Context, string) (application.Application, error)
 		DiagnosticContext(context.Context, string, string) (application.DiagnosticContext, error)
 	}
+}
+
+type InspectionEngine interface {
+	Execute(context.Context, engine.Request) (engine.Result, error)
+}
+
+type inspectionBatchResult struct {
+	result inspection.ExecutionResult
+	err    error
 }
 
 func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task inspection.Task, targets []string) (inspection.ExecutionResult, error) {
@@ -33,14 +46,10 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 	subject := authorization.Subject{UserID: task.CreatedBy}
 	ctx, err := r.access.ExecutionContext(ctx, subject, authorization.InspectionExecute, task.ScopeID)
 	if err != nil {
-		return inspection.ExecutionResult{}, err
+		return inspection.ExecutionResult{TargetStates: uncheckedInspectionTargets(targets, err)}, err
 	}
-	resourceIDs, err := r.authorizedTargets(ctx, targets)
-	if err != nil {
-		return inspection.ExecutionResult{}, err
-	}
+	resourceIDs := slices.Clone(targets)
 	bindings := map[string]map[string]any{}
-	appContexts := make([]application.DiagnosticContext, 0, len(task.TargetApplicationIDs))
 	if r.applications != nil {
 		for _, appID := range task.TargetApplicationIDs {
 			app, err := r.applications.Get(ctx, appID)
@@ -54,12 +63,10 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 			if err != nil {
 				return inspection.ExecutionResult{}, fmt.Errorf("resolve inspection application: %w", err)
 			}
-			appContexts = append(appContexts, appContext)
 			for _, item := range appContext.Resources {
-				if item.ID == "" {
+				if !slices.Contains(resourceIDs, item.ID) {
 					continue
 				}
-				resourceIDs = appendUnique(resourceIDs, item.ID)
 				if len(item.Binding) > 0 {
 					bindings[item.ID] = item.Binding
 				}
@@ -68,7 +75,7 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 	}
 	instruction := "你正在执行一次计划巡检。请围绕巡检目标主动取证，而非等待固定规则提供异常。仅使用已授权的只读工具；明确区分已证实事实、合理推断、未覆盖项目和执行失败。报告使用清晰的 Markdown，内容以任务目标为准，可以是状态报告、查询结果或风险分析，不要求必须发现异常。"
 	if task.Description != "" {
-		instruction += "\n\n任务描述（对业务目标、调查重点、报告格式、判断口径和通知条件优先）：\n" + task.Description
+		instruction += "\n\n任务描述（定义业务目标、调查重点、判断口径和通知条件。报告遵守证据契约）：\n" + task.Description
 	}
 	instruction += "\n\n在报告最后添加一个结果标记：`<!-- inspection-result: normal|reminder|warning|critical; notify|skip; 原因 -->`。normal 表示未发现需关注问题，reminder 表示低风险关注或后续检查建议，warning 表示已证实且需要处理的问题，critical 仅用于服务不可用、数据丢失或安全等紧急风险。结果级别与是否通知独立；仅在有证据且需要投递时使用 notify。该标记不应替代报告正文。"
 	instruction += "\n\n仅对有证据支撑、需要人工关注的问题，在报告最后每行添加一个告警标记：`<!-- inspection-alert: critical; 简短标题 -->`、`warning` 或 `reminder`。不要为推测、未覆盖项或正常状态添加告警。"
@@ -76,40 +83,244 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 	if len(task.TargetApplicationIDs) > 0 {
 		objectKinds = append(objectKinds, "application")
 	}
-	selection := &engine.SkillSelectionContext{ResourceIDs: resourceIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeInspection, Question: task.Description}
-	result, err := r.engine.Execute(ctx, engine.Request{ExecutionID: fmt.Sprintf("inspection-%s-attempt-%d", run.ID, run.Attempt), ActorID: task.CreatedBy, ScopeID: task.ScopeID, Profile: engine.ProfileInspection, Purpose: engine.PurposeInspection, SkillSelection: selection, Task: "执行巡检任务：" + task.Name, Instruction: instruction, SkillID: task.SkillID, SkillVersionID: task.SkillVersionID, ExpertID: task.ExpertID, ExpertVersionID: task.ExpertVersionID, ExpertGroupID: task.ExpertGroupID, ExpertGroupVersionID: task.ExpertGroupVersionID, Input: map[string]any{"inspection_run_id": run.ID, "task": task, "target_resource_ids": targets, "application_contexts": appContexts}, Context: engine.ContextRequest{ResourceIDs: resourceIDs, ResourceBindings: bindings}, Budget: engine.Budget{MaxToolCalls: task.MaxToolCalls, MaxTokens: task.MaxTokens, Timeout: task.Timeout}})
+	budget := engine.Budget{MaxToolCalls: task.MaxToolCalls, MaxTokens: task.MaxTokens, Timeout: task.Timeout}
+	ctx = engine.WithExecutionBudget(ctx, budget)
+	if len(resourceIDs) > engine.TargetBatchSize {
+		budget.MaxOutputTokens = int(max(256, min(8192, task.MaxTokens/12)))
+	}
+	batches := engine.RunTargetBatches(resourceIDs, func(index int, batchTargets []string) inspectionBatchResult {
+		return r.runInspectionBatch(ctx, run, task, index, batchTargets, bindings, objectKinds, instruction, budget)
+	})
+	results := make([]inspection.ExecutionResult, 0, len(batches))
+	failures := make([]error, 0, len(batches))
+	for _, batch := range batches {
+		results = append(results, batch.result)
+		failures = append(failures, batch.err)
+	}
+	return mergeInspectionBatches(results), errors.Join(failures...)
+}
+
+func (r inspectionRunner) runInspectionBatch(
+	ctx context.Context,
+	run inspection.Run,
+	task inspection.Task,
+	index int,
+	targets []string,
+	bindings map[string]map[string]any,
+	objectKinds []string,
+	instruction string,
+	budget engine.Budget,
+) inspectionBatchResult {
+	batch, denied, authErr := r.authorizeInspectionBatch(ctx, targets)
+	if len(batch) == 0 {
+		return inspectionBatchResult{
+			result: inspection.ExecutionResult{TargetStates: denied, Partial: true},
+			err:    authErr,
+		}
+	}
+	selection := &engine.SkillSelectionContext{
+		ResourceIDs: batch, ObjectKinds: objectKinds,
+		Purpose: engine.PurposeInspection, Question: task.Description,
+	}
+	request := engine.Request{
+		ExecutionID: fmt.Sprintf("inspection-%s-attempt-%d-batch-%d", run.ID, run.Attempt, index+1),
+		ActorID:     task.CreatedBy, ScopeID: task.ScopeID,
+		Profile: engine.ProfileInspection, Purpose: engine.PurposeInspection,
+		SkillSelection: selection, Task: "执行巡检任务：" + task.Name,
+		Instruction: instruction, Budget: budget,
+		SkillID: task.SkillID, SkillVersionID: task.SkillVersionID,
+		ExpertID: task.ExpertID, ExpertVersionID: task.ExpertVersionID,
+		ExpertGroupID: task.ExpertGroupID, ExpertGroupVersionID: task.ExpertGroupVersionID,
+		Context: engine.ContextRequest{
+			ResourceIDs: batch, ResourceBindings: bindings,
+			DynamicResources: true, RequireCoverage: true,
+		},
+		RequireEvidence: true, EvidenceAccess: r.canUseEvidence,
+	}
+	result, err := r.executeInspectionBatch(ctx, run, task, request)
+	result.TargetStates = append(result.TargetStates, denied...)
+	return inspectionBatchResult{result: result, err: errors.Join(err, authErr)}
+}
+
+func uncheckedInspectionTargets(ids []string, err error) []inspection.TargetState {
+	status := "not_checked"
+	if errors.Is(err, authorization.ErrForbidden) {
+		status = "forbidden"
+	}
+	states := make([]inspection.TargetState, 0, len(ids))
+	for _, id := range ids {
+		states = append(states, inspection.TargetState{ResourceID: id, Status: status, ErrorCode: status})
+	}
+	return states
+}
+
+func (r inspectionRunner) authorizeInspectionBatch(ctx context.Context, targets []string) ([]string, []inspection.TargetState, error) {
+	var allowed []string
+	var denied []inspection.TargetState
+	var failure error
+	if r.resources == nil {
+		err := fmt.Errorf("inspection resource service is unavailable")
+		return nil, uncheckedInspectionTargets(targets, err), err
+	}
+	items, err := r.resources.GetMetadataMany(ctx, targets)
+	if err != nil {
+		return nil, uncheckedInspectionTargets(targets, err), fmt.Errorf("read inspection targets: %w", err)
+	}
+	resourcesByID := make(map[string]resource.Resource, len(items))
+	for _, item := range items {
+		resourcesByID[item.ID] = item
+	}
+	filter, restricted := authorization.ResourceUseFilterFromContext(ctx)
+	for _, id := range targets {
+		item, exists := resourcesByID[id]
+		if !exists || item.Status == "disabled" || restricted && !filter.Allows(item.ScopeID, item.ID) {
+			denied = append(denied, inspection.TargetState{ResourceID: id, Status: "forbidden", ErrorCode: "forbidden"})
+			failure = errors.Join(failure, authorization.ErrForbidden)
+			continue
+		}
+		allowed = appendUnique(allowed, item.ID)
+	}
+	return allowed, denied, failure
+}
+
+func (r inspectionRunner) canUseEvidence(ctx context.Context, evidence []engine.EvidenceReference) map[string]bool {
+	permitted := make(map[string]bool, len(evidence))
+	ids := make([]string, 0, len(evidence))
+	idByEvidence := make(map[string]string, len(evidence))
+	for _, item := range evidence {
+		id := item.ResourceID
+		if item.KnowledgeBaseID != "" {
+			id = item.KnowledgeBaseID
+		}
+		if id == "" {
+			permitted[item.ID] = true
+			continue
+		}
+		idByEvidence[item.ID] = id
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 || r.resources == nil {
+		return permitted
+	}
+	resources, err := r.resources.GetMetadataMany(ctx, ids)
+	if err != nil {
+		return permitted
+	}
+	resourcesByID := make(map[string]resource.Resource, len(resources))
+	for _, item := range resources {
+		resourcesByID[item.ID] = item
+	}
+	filter, ok := authorization.ResourceUseFilterFromContext(ctx)
+	for evidenceID, resourceID := range idByEvidence {
+		item, exists := resourcesByID[resourceID]
+		permitted[evidenceID] = exists && item.Status != "disabled" && ok && filter.Allows(item.ScopeID, resourceID)
+	}
+	return permitted
+}
+
+func (r inspectionRunner) executeInspectionBatch(ctx context.Context, run inspection.Run, task inspection.Task, request engine.Request) (inspection.ExecutionResult, error) {
+	resourceIDs := request.Context.ResourceIDs
+	result, err := r.engine.Execute(ctx, request)
+	if err == nil && result.Status == engine.StatusSucceeded {
+		if len(result.TargetStates) != len(resourceIDs) {
+			err = fmt.Errorf("inspection target coverage is incomplete: checked %d of %d targets", len(result.TargetStates), len(resourceIDs))
+		} else {
+			for _, target := range result.TargetStates {
+				if target.Status != "succeeded" {
+					err = fmt.Errorf("inspection target %s was not checked successfully", target.Ref)
+					break
+				}
+			}
+		}
+	}
+	targetStates := make([]inspection.TargetState, 0, len(result.TargetStates))
+	for _, state := range result.TargetStates {
+		if slices.Contains(resourceIDs, state.ResourceID) {
+			targetStates = append(targetStates, inspection.TargetState{
+				ResourceID: state.ResourceID, Status: state.Status, ToolCalls: state.ToolCalls, ErrorCode: state.ErrorCode,
+				ExecutionID: result.ExecutionID, EvidenceIDs: state.EvidenceIDs,
+			})
+		}
+	}
 	level, notify, reason, report := inspectionResult(task, run, result.Output)
 	alerts, report := inspectionAlerts(report)
-	out := inspection.ExecutionResult{ReportMarkdown: report, ResultLevel: level, NotificationRequested: notify, NotificationReason: reason, ToolCallCount: result.ToolCallCount, TotalTokens: result.TotalTokens, Partial: report != "" && (err != nil || result.Status != engine.StatusSucceeded), Alerts: alerts}
+	if len(result.CitedEvidenceIDs) == 0 {
+		alerts, notify = nil, false
+	}
+	evidenceIDs := make([]string, 0, len(result.Evidence))
+	for _, evidence := range result.Evidence {
+		evidenceIDs = append(evidenceIDs, evidence.ID)
+	}
+	out := inspection.ExecutionResult{ReportMarkdown: report, ResultLevel: level, NotificationRequested: notify, NotificationReason: reason, ToolCallCount: result.ToolCallCount, TotalTokens: result.TotalTokens, Partial: err != nil || result.Status != engine.StatusSucceeded, Alerts: alerts, TargetStates: targetStates, EvidenceIDs: evidenceIDs}
+	if result.ExecutionID != "" {
+		out.ExecutionIDs = []string{result.ExecutionID}
+	}
+	if result.ErrorCode == "evidence_citation_invalid" || result.ErrorCode == "evidence_storage" {
+		out.Alerts = nil
+		out.NotificationRequested = false
+		for index := range out.TargetStates {
+			out.TargetStates[index].Status, out.TargetStates[index].ErrorCode = "failed", result.ErrorCode
+		}
+	}
+	if len(out.TargetStates) == 0 {
+		status, code := "not_checked", result.ErrorCode
+		if errors.Is(err, context.Canceled) || result.Status == engine.StatusCancelled {
+			status = "cancelled"
+		}
+		if errors.Is(err, authorization.ErrForbidden) || errors.Is(err, engine.ErrToolDenied) {
+			status = "forbidden"
+		}
+		for _, id := range resourceIDs {
+			out.TargetStates = append(out.TargetStates, inspection.TargetState{ResourceID: id, Status: status, ErrorCode: code})
+		}
+	}
 	if err != nil {
 		return out, err
 	}
 	if result.Status != engine.StatusSucceeded {
-		return out, fmt.Errorf("inspection Engine execution ended with status %s", result.Status)
+		cause := strings.TrimSpace(result.ErrorMessage)
+		if cause == "" {
+			cause = fmt.Sprintf("inspection Engine execution ended with status %s", result.Status)
+		}
+		return out, errors.New(cause)
 	}
 	return out, nil
 }
 
+func mergeInspectionBatches(batches []inspection.ExecutionResult) inspection.ExecutionResult {
+	result := inspection.ExecutionResult{ResultLevel: inspection.ResultNormal}
+	var reports, reasons []string
+	for _, batch := range batches {
+		result.ResultLevel = inspection.MaxResultLevel(result.ResultLevel, batch.ResultLevel)
+		result.NotificationRequested = result.NotificationRequested || batch.NotificationRequested
+		if batch.NotificationRequested && batch.NotificationReason != "" {
+			reasons = append(reasons, batch.NotificationReason)
+		}
+		if batch.ReportMarkdown != "" {
+			reports = append(reports, batch.ReportMarkdown)
+		}
+		result.ToolCallCount += batch.ToolCallCount
+		result.TotalTokens += batch.TotalTokens
+		result.Partial = result.Partial || batch.Partial
+		result.TargetStates = append(result.TargetStates, batch.TargetStates...)
+		result.Alerts = append(result.Alerts, batch.Alerts...)
+		result.ExecutionIDs = append(result.ExecutionIDs, batch.ExecutionIDs...)
+		result.EvidenceIDs = append(result.EvidenceIDs, batch.EvidenceIDs...)
+	}
+	result.ReportMarkdown = strings.Join(reports, "\n\n---\n\n")
+	result.NotificationReason = strings.Join(reasons, "\n")
+	return result
+}
+
 func (r inspectionRunner) authorizedTargets(ctx context.Context, targets []string) ([]string, error) {
-	if r.resources == nil {
-		return nil, fmt.Errorf("inspection resource service is unavailable")
+	allowed, denied, err := r.authorizeInspectionBatch(ctx, targets)
+	if err != nil {
+		return nil, err
 	}
-	filter, restricted := authorization.ResourceUseFilterFromContext(ctx)
-	result := make([]string, 0, len(targets))
-	for _, id := range targets {
-		item, err := r.resources.Get(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("read inspection target: %w", err)
-		}
-		if restricted && !filter.Allows(item.ScopeID, item.ID) {
-			return nil, authorization.ErrForbidden
-		}
-		result = appendUnique(result, item.ID)
-	}
-	if len(result) == 0 {
+	if len(denied) > 0 || len(allowed) == 0 {
 		return nil, authorization.ErrForbidden
 	}
-	return result, nil
+	return allowed, nil
 }
 
 func appendUnique(values []string, value string) []string {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,51 +14,6 @@ import (
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 )
-
-type engineHandler struct {
-	engine engine.Engine
-	access engine.ExecutionAccessStore
-}
-
-type executeEngineRequest struct {
-	ExecutionID     string                `json:"execution_id,omitempty"`
-	ScopeID         string                `json:"scope_id"`
-	Purpose         engine.Purpose        `json:"purpose,omitempty"`
-	ProviderID      string                `json:"provider_id,omitempty"`
-	ModelName       string                `json:"model_name,omitempty"`
-	Profile         engine.Profile        `json:"profile,omitempty"`
-	Task            string                `json:"task,omitempty"`
-	Messages        []engine.Message      `json:"messages,omitempty"`
-	Input           map[string]any        `json:"input,omitempty"`
-	Context         engine.ContextRequest `json:"context,omitempty"`
-	SkillID         string                `json:"skill_id,omitempty"`
-	SkillVersionID  string                `json:"skill_version_id,omitempty"`
-	ExpertID        string                `json:"expert_id,omitempty"`
-	WorkflowID      string                `json:"workflow_id,omitempty"`
-	Requirements    engine.Requirements   `json:"requirements,omitempty"`
-	MaxIterations   int                   `json:"max_iterations,omitempty"`
-	MaxToolCalls    int                   `json:"max_tool_calls,omitempty"`
-	MaxTokens       int64                 `json:"max_tokens,omitempty"`
-	MaxOutputTokens int                   `json:"max_output_tokens,omitempty"`
-	MaxOutputBytes  int                   `json:"max_output_bytes,omitempty"`
-	TimeoutSeconds  int                   `json:"timeout_seconds,omitempty"`
-	Stream          bool                  `json:"stream,omitempty"`
-}
-
-func registerEngineRoutes(router chi.Router, engine engine.Engine, access engine.ExecutionAccessStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
-	if engine == nil {
-		return
-	}
-	guard := func(permission authorization.Permission) func(http.Handler) http.Handler {
-		if requirePermission == nil {
-			return func(next http.Handler) http.Handler { return next }
-		}
-		return requirePermission(permission)
-	}
-	h := engineHandler{engine: engine, access: access}
-	router.With(guard(authorization.DiagnosisStart)).Post("/ai-executions", h.execute)
-	router.With(guard(authorization.DiagnosisStart)).Post("/ai-executions/{executionID}/cancel", h.cancel)
-}
 
 func registerEngineEventRoutes(router chi.Router, store engine.EventStore, access engine.ExecutionAccessStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
 	if store == nil {
@@ -83,9 +39,59 @@ func registerEngineToolRoutes(router chi.Router, store engine.ToolCallStore, acc
 	router.With(guard).Get("/ai-executions/{executionID}/tool-calls", h.list)
 }
 
+func registerEngineEvidenceRoutes(router chi.Router, store engine.EvidenceStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+	if store == nil || requirePermission == nil {
+		return
+	}
+	router.With(requirePermission(authorization.InspectionManage)).Get("/ai-executions/{executionID}/evidence", engineEvidenceHandler{store: store}.list)
+}
+
 type engineToolHandler struct {
 	store  engine.ToolCallStore
 	access engine.ExecutionAccessStore
+}
+
+type engineEvidenceHandler struct {
+	store engine.EvidenceStore
+}
+
+func (h engineEvidenceHandler) list(w http.ResponseWriter, r *http.Request) {
+	executionID := strings.TrimSpace(chi.URLParam(r, "executionID"))
+	if executionID == "" {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "executionID is required")
+		return
+	}
+	filter, ok := authorization.ResourceFilterFromContext(r.Context())
+	if !ok || filter.Permission != authorization.InspectionManage {
+		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this execution")
+		return
+	}
+	allowed, err := h.store.CanReadInspectionEvidence(r.Context(), executionID, authorization.ScopeFilter{ScopeIDs: filter.ScopeIDs})
+	if err != nil {
+		writeInternalError(w, r, "execution evidence access lookup", err)
+		return
+	}
+	if !allowed {
+		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this execution")
+		return
+	}
+	query := r.URL.Query()
+	id := query.Get("id")
+	offset, _ := strconv.Atoi(query.Get("offset"))
+	limit := 50
+	if id != "" {
+		limit, offset = 1, 0
+	}
+	items, err := h.store.ListExecutionEvidence(r.Context(), executionID, id, max(0, offset), limit)
+	if errors.Is(err, authorization.ErrForbidden) {
+		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission to read this evidence")
+		return
+	}
+	if err != nil {
+		writeEngineError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (h engineToolHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -168,53 +174,6 @@ func terminalAIEvent(event engine.Event) bool {
 	default:
 		return false
 	}
-}
-
-func (h engineHandler) execute(w http.ResponseWriter, r *http.Request) {
-	var body executeEngineRequest
-	if !decodeRequest(w, r, &body) {
-		return
-	}
-	if strings.TrimSpace(body.ScopeID) == "" {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "scope_id is required")
-		return
-	}
-	user := currentUser(r)
-	request := engine.Request{
-		ExecutionID: body.ExecutionID, ActorID: user.ID, ScopeID: body.ScopeID,
-		Purpose: body.Purpose, ProviderID: body.ProviderID, ModelName: body.ModelName, Profile: body.Profile, Task: body.Task,
-		Messages: body.Messages, Input: body.Input, Context: body.Context,
-		SkillID: body.SkillID, SkillVersionID: body.SkillVersionID,
-		ExpertID: body.ExpertID, WorkflowID: body.WorkflowID,
-		Requirements: body.Requirements, Stream: body.Stream,
-		Budget: engine.Budget{MaxIterations: body.MaxIterations, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens, MaxOutputTokens: body.MaxOutputTokens, MaxOutputBytes: body.MaxOutputBytes, Timeout: time.Duration(body.TimeoutSeconds) * time.Second},
-	}
-	result, err := h.engine.Execute(r.Context(), request)
-	if err != nil {
-		writeEngineError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, result)
-}
-
-func (h engineHandler) cancel(w http.ResponseWriter, r *http.Request) {
-	executionID := strings.TrimSpace(chi.URLParam(r, "executionID"))
-	if executionID == "" {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "executionID is required")
-		return
-	}
-	if !allowExecutionAccess(w, r, h.access, executionID) {
-		return
-	}
-	if err := h.engine.Cancel(r.Context(), executionID); err != nil {
-		if strings.Contains(err.Error(), "not running") {
-			writeError(w, r, http.StatusNotFound, "not_found", "AI execution is not running")
-			return
-		}
-		writeEngineError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func allowExecutionAccess(w http.ResponseWriter, r *http.Request, access engine.ExecutionAccessStore, executionID string) bool {

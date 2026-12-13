@@ -20,6 +20,10 @@ export const diagnosisEventTypes = [
   'execution.completed',
   'execution.cancelled',
   'execution.failed',
+  'coverage.batch.started',
+  'coverage.batch.completed',
+  'coverage.batch.cancelled',
+  'coverage.batch.failed',
   'model.started',
   'model.resumed',
   'assistant.progress',
@@ -174,7 +178,10 @@ function diagnosisFailureReason(
   const tokenBudget =
     String(payload.error_code ?? payload.code ?? '').toLowerCase() ===
       'token_budget' || /token budget exceeded/i.test(reason);
-  if (timedOut) return '诊断执行超时，已保留已生成内容。';
+  if (timedOut)
+    return payload.answer_unverified === true
+      ? '诊断执行超时，请查看已采集的证据和待核实项。'
+      : '诊断执行超时，已保留已生成内容。';
   if (tokenBudget)
     return reason || '模型累计上下文预算已用尽，已保留已生成内容。';
   return (
@@ -221,7 +228,8 @@ export function reduceDiagnosisStreamEvent(
     state.generating = true;
   } else if (eventType === 'assistant.completed') {
     const finalText = String(payload.text ?? '');
-    if (finalText && !state.text) state.text = finalText;
+    if (finalText && (!state.text || payload.evidence_validated === true))
+      state.text = finalText;
     state.answerCompleted = true;
     state.interruptedReason = '';
     state.liveProcessExpanded = false;
@@ -264,6 +272,10 @@ export function reduceDiagnosisStreamEvent(
     eventType === 'diagnosis.failed' ||
     eventType === 'diagnosis.cancelled'
   ) {
+    if (payload.answer_unverified === true) {
+      state.text = '';
+      state.turnBase = '';
+    }
     state.interruptedReason = diagnosisFailureReason(eventType, payload);
     state.generating = false;
     state.answerCompleted = false;

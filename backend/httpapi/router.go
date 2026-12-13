@@ -31,10 +31,12 @@ type Options struct {
 	LLMs                     llmService
 	Skills                   skillService
 	Experts                  expertService
-	Engine                   engine.Engine
 	EngineCatalog            engineCatalogService
 	EngineEvents             engine.EventStore
 	EngineToolCalls          engine.ToolCallStore
+	EngineEvidence           engine.EvidenceStore
+	KnowledgeRetriever       engine.KnowledgeRetriever
+	KnowledgeIndexManager    knowledgeIndexManager
 	WorkflowRuns             engine.WorkflowRunStore
 	WorkflowExecutor         workflowExecutionService
 	Diagnosis                diagnosisService
@@ -121,7 +123,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				registerRepositoryRoutes(resourceRouter, options.RepositoryBundles, options.Resources, options.Auditor, requirePermission, options.RepositoryMaxBundleBytes)
 				registerConnectorRoutes(resourceRouter, options.Connectors, options.Auditor, requirePermission)
 			}
-			if options.Identity != nil && (options.LLMs != nil || options.Skills != nil || options.Engine != nil || options.EngineCatalog != nil) {
+			if options.Identity != nil && (options.LLMs != nil || options.Skills != nil || options.EngineCatalog != nil) {
 				aiRouter := router.With(authHandler{service: options.Identity}.requireAuth).With(requireAuthorizationConfigured(options.Authorization))
 				var requirePermission func(authorization.Permission) func(http.Handler) http.Handler
 				if options.Authorization != nil {
@@ -137,11 +139,11 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				if access, ok := options.EngineEvents.(engine.ExecutionAccessStore); ok {
 					executionAccess = access
 				}
-				registerEngineRoutes(aiRouter, options.Engine, executionAccess, requirePermission)
 				registerEngineEventRoutes(aiRouter, options.EngineEvents, executionAccess, requirePermission)
 				registerEngineToolRoutes(aiRouter, options.EngineToolCalls, executionAccess, requirePermission)
+				registerEngineEvidenceRoutes(aiRouter, options.EngineEvidence, requirePermission)
 				registerWorkflowRoutes(aiRouter, options.Resources, options.WorkflowRuns, options.WorkflowExecutor, options.EngineEvents, requirePermission)
-				registerKnowledgeRoutes(aiRouter, options.Resources, requirePermission)
+				registerKnowledgeRoutes(aiRouter, options.KnowledgeRetriever, options.KnowledgeIndexManager, requirePermission)
 			}
 			if options.Identity != nil && options.Diagnosis != nil {
 				diagnosisRouter := router.With(authHandler{service: options.Identity}.requireAuth).With(requireAuthorizationConfigured(options.Authorization))

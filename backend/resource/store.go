@@ -153,6 +153,45 @@ func (s *store) Get(ctx context.Context, id string) (Resource, error) {
 	return scanResource(s.pool.QueryRow(ctx, query, args...))
 }
 
+func (s *store) GetMetadataMany(ctx context.Context, ids []string) ([]Resource, error) {
+	if len(ids) == 0 {
+		return []Resource{}, nil
+	}
+	query, args := visibleQuery(`SELECT resource.id::text,resource.scope_id::text,resource.kind,resource.name,
+		resource.status,resource.subtype,resource.agent_ref::text
+		FROM resources resource WHERE resource.deleted_at IS NULL AND resource.id=ANY($1::text[])`, "resource", ctx, ids)
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("get resource metadata: %w", err)
+	}
+	defer rows.Close()
+	items := make([]Resource, 0, len(ids))
+	for rows.Next() {
+		var item Resource
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Status, &item.Subtype, &item.AgentRef); err != nil {
+			return nil, fmt.Errorf("scan resource metadata: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate resource metadata: %w", err)
+	}
+	return items, nil
+}
+
+func (s *store) GetKnowledgeBaseSource(ctx context.Context, id string) (KnowledgeBaseSource, error) {
+	query, args := visibleQuery(`SELECT resource.id::text,resource.scope_id::text,resource.kind,resource.status,resource.subtype,COALESCE(resource.agent_ref::text,''),
+		resource.knowledge_source_hash,resource.knowledge_embedding_provider_id,resource.knowledge_embedding_model,
+		resource.knowledge_document_count,COALESCE(resource.config->>'source_type','local'),COALESCE(resource.config->>'base_url',''),COALESCE(resource.config->>'dataset_id',''),COALESCE(resource.config->>'search_tool','knowledge_search'),COALESCE(resource.config->>'search_method','hybrid_search'),COALESCE((resource.config->>'top_k')::integer,5),COALESCE((resource.config->>'score_threshold')::double precision,0),COALESCE((resource.config->>'score_threshold_enabled')::boolean,false)
+		FROM resources resource WHERE resource.deleted_at IS NULL AND resource.id=$1::text`, "resource", ctx, id)
+	var item KnowledgeBaseSource
+	if err := s.pool.QueryRow(ctx, query, args...).Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Status, &item.Subtype, &item.AgentRef, &item.SourceHash,
+		&item.EmbeddingProviderID, &item.EmbeddingModel, &item.DocumentCount, &item.SourceType, &item.BaseURL, &item.DatasetID, &item.SearchTool, &item.SearchMethod, &item.TopK, &item.ScoreThreshold, &item.ScoreThresholdOn); err != nil {
+		return KnowledgeBaseSource{}, mapStoreError(err)
+	}
+	return item, nil
+}
+
 func (s *store) IsReferenced(ctx context.Context, id string) (bool, error) {
 	var referenced bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
@@ -522,11 +561,11 @@ WITH RECURSIVE chain(id, depth) AS (
       FROM scopes scope JOIN chain ON chain.id = scope.id
      WHERE scope.parent_scope_id IS NOT NULL
 )
-SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.subtype, resource.agent_ref::text, resource.schema_version,
+SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.subtype, resource.agent_ref::text, resource.schema_version,
 	       resource.external_uid, resource.source_resource_id, resource.labels, resource.config,
 	       resource.credential_ciphertext IS NOT NULL,
 	       (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL),
-	       resource.created_at, resource.updated_at, resource.updated_by::text, resource.updated_by_name
+	       resource.created_at, resource.updated_at, resource.created_by::text, resource.updated_by::text, resource.updated_by_name
   FROM chain
   JOIN scope_defaults defaults ON defaults.scope_id = chain.id AND defaults.default_key = $2
   JOIN resources resource ON resource.id = defaults.resource_id

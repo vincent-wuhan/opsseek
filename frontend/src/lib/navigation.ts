@@ -48,7 +48,5 @@ export function viewBreadcrumb(
   view: NavigationView,
   accessTab?: 'teams' | 'users' | 'roles'
 ) {
-  return view === 'access'
-    ? '智能运维平台 / 权限'
-    : breadcrumbs[view];
+  return view === 'access' ? '智能运维平台 / 权限' : breadcrumbs[view];
 }

@@ -153,8 +153,8 @@ func TestConcurrentApplyIsIdempotent(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'resources' AND column_name = 'status'`).Scan(&resourceStatusColumns); err != nil {
 		t.Fatalf("count resource status columns: %v", err)
 	}
-	if resourceStatusColumns != 0 {
-		t.Fatalf("resource status columns = %d, want 0", resourceStatusColumns)
+	if resourceStatusColumns != 1 {
+		t.Fatalf("resource status columns = %d, want 1", resourceStatusColumns)
 	}
 	var notificationCredentialColumns int
 	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'notification_channels' AND column_name = 'credential_id'`).Scan(&notificationCredentialColumns); err != nil {

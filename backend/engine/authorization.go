@@ -12,6 +12,9 @@ import (
 // this context through authorization middleware; internal workers may provide
 // a narrower filter explicitly before resolving resources.
 func AuthorizeResourceUse(ctx context.Context, resource ContextResource) error {
+	if resource.Status == "disabled" {
+		return authorization.ErrForbidden
+	}
 	if resource.ID == "" || resource.ScopeID == "" {
 		return errors.New("context resource id and scope are required")
 	}

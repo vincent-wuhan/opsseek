@@ -971,7 +971,8 @@
     if (!resource) return 'other';
     if (['PostgreSQL', 'MySQL', 'Oracle', 'OceanBase'].includes(resource.kind))
       return 'database';
-    if (['Kafka', 'RocketMQ', 'RabbitMQ'].includes(resource.kind)) return 'messaging';
+    if (['Kafka', 'RocketMQ', 'RabbitMQ'].includes(resource.kind))
+      return 'messaging';
     if (resource.kind === 'Redis') return 'cache';
     if (resource.kind === 'Nacos') return 'configuration';
     if (resource.kind === 'Repository') return 'repository';
@@ -1949,7 +1950,9 @@
                   /></FormField
                 >
                 <FormField label="实例端点" className="full-field">
-                  {#if initialApplication}<ApplicationEndpoints instances={initialApplication.instances} />
+                  {#if initialApplication}<ApplicationEndpoints
+                      instances={initialApplication.instances}
+                    />
                   {:else}<span>保存后按实例自动获取</span>{/if}
                 </FormField>
                 <FormField label="应用描述" className="full-field"

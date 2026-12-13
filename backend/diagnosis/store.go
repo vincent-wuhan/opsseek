@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/authorization"
 )
 
 type Store interface {
@@ -43,8 +44,6 @@ type Store interface {
 	Runs(context.Context, string) ([]Run, error)
 	SaveCausalChain(context.Context, CausalChain) (CausalChain, error)
 	CausalChains(context.Context, string) ([]CausalChain, error)
-	SaveHypothesis(context.Context, Hypothesis) (Hypothesis, error)
-	Hypotheses(context.Context, string) ([]Hypothesis, error)
 	SaveReport(context.Context, Report) (Report, error)
 	Report(context.Context, string) (Report, error)
 	// ClaimRun atomically moves a queued session into planning.  Its boolean
@@ -95,12 +94,30 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 	if len(applicationIDs) > 0 {
 		input.ApplicationID = applicationIDs[0]
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration) VALUES ($1::text, NULLIF($2, '')::text, $3::text[], NULLIF($4, '')::text, $5, NULLIF($6, '')::text, NULLIF($7, ''), $8::jsonb, 'queued', $9, $10) RETURNING id::text`, input.ScopeID, input.ApplicationID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration)).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration, require_coverage) VALUES ($1::text, NULLIF($2, '')::text, $3::text[], NULLIF($4, '')::text, $5, NULLIF($6, '')::text, NULLIF($7, ''), $8::jsonb, 'queued', $9, $10, $11) RETURNING id::text`, input.ScopeID, input.ApplicationID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration), input.RequireCoverage).Scan(&id)
 	if err != nil {
 		return Session{}, mapStoreError(err)
 	}
-	for _, resourceID := range input.TargetResourceIDs {
-		if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_targets (session_id, resource_id) VALUES ($1::text, $2::text)`, id, resourceID); err != nil {
+	targetCount := int64(len(input.TargetResourceIDs))
+	if input.RequireCoverage && targetCount == 0 {
+		filter, ok := authorization.ResourceUseFilterFromContext(ctx)
+		if !ok {
+			return Session{}, authorization.ErrForbidden
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO diagnosis_targets(session_id, resource_id)
+			SELECT $1, item.id FROM resources item WHERE item.deleted_at IS NULL AND item.status='active'
+			AND item.kind=ANY($3::text[]) AND resource_scope_contains($2,item.scope_id)
+			AND (item.scope_id=ANY($4::text[]) OR item.id=ANY($5::text[]))`, id, input.ScopeID, input.coverageKinds, filter.ScopeIDs, filter.ResourceIDs)
+		if err != nil {
+			return Session{}, mapStoreError(err)
+		}
+		targetCount = tag.RowsAffected()
+		if targetCount == 0 {
+			return Session{}, invalid("the selected scope has no authorized inspection targets")
+		}
+	} else if targetCount > 0 {
+		if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_targets(session_id, resource_id)
+			SELECT $1, resource_id FROM unnest($2::text[]) AS target(resource_id)`, id, input.TargetResourceIDs); err != nil {
 			return Session{}, mapStoreError(err)
 		}
 	}
@@ -111,7 +128,7 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_messages (session_id, role, content, metadata) VALUES ($1::text, 'user', $2, $3::jsonb)`, id, input.Question, metadata); err != nil {
 		return Session{}, mapStoreError(err)
 	}
-	payload, _ := json.Marshal(map[string]any{"status": StatusQueued, "target_count": len(input.TargetResourceIDs)})
+	payload, _ := json.Marshal(map[string]any{"status": StatusQueued, "target_count": targetCount})
 	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::text, 'session.created', $2)`, id, payload); err != nil {
 		return Session{}, mapStoreError(err)
 	}
@@ -443,7 +460,7 @@ func (s *store) FinishRun(ctx context.Context, runID, status string) (Run, error
 }
 
 func (s *store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration FROM diagnosis_runs WHERE session_id = $1::text ORDER BY sequence`, sessionID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration, target_states FROM diagnosis_runs WHERE session_id = $1::text ORDER BY sequence`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis runs: %w", err)
 	}
@@ -451,7 +468,7 @@ func (s *store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
 	items := []Run{}
 	for rows.Next() {
 		var item Run
-		if err := rows.Scan(&item.ID, &item.SessionID, &item.Sequence, &item.QuestionMessageID, &item.Status, &item.StartedAt, &item.CompletedAt, &item.Collaboration); err != nil {
+		if err := rows.Scan(&item.ID, &item.SessionID, &item.Sequence, &item.QuestionMessageID, &item.Status, &item.StartedAt, &item.CompletedAt, &item.Collaboration, &item.TargetStates); err != nil {
 			return nil, fmt.Errorf("scan diagnosis run: %w", err)
 		}
 		items = append(items, item)
@@ -471,6 +488,11 @@ func (s *store) SaveCausalChain(ctx context.Context, input CausalChain) (CausalC
 		return CausalChain{}, mapStoreError(err)
 	}
 	return item, nil
+}
+
+func (s *store) saveTargetStates(ctx context.Context, runID string, states json.RawMessage) error {
+	_, err := s.pool.Exec(ctx, `UPDATE diagnosis_runs SET target_states=$2::jsonb WHERE id=$1`, runID, states)
+	return err
 }
 
 func (s *store) CausalChains(ctx context.Context, sessionID string) ([]CausalChain, error) {
@@ -514,35 +536,6 @@ func (s *store) validateCausalChain(ctx context.Context, chain CausalChain) erro
 		ids = append(ids, id)
 	}
 	return s.validateEvidenceReferences(ctx, chain.SessionID, ids)
-}
-
-func (s *store) SaveHypothesis(ctx context.Context, input Hypothesis) (Hypothesis, error) {
-	if err := s.validateEvidenceReferences(ctx, input.SessionID, input.EvidenceIDs); err != nil {
-		return Hypothesis{}, err
-	}
-	var item Hypothesis
-	err := s.pool.QueryRow(ctx, `INSERT INTO diagnosis_hypotheses (session_id, statement, status, confidence, evidence_ids) VALUES ($1::text, $2, $3, $4, $5::text[]) RETURNING id::text, session_id::text, statement, status, confidence::float8, evidence_ids::text[], created_at, updated_at`, input.SessionID, input.Statement, input.Status, input.Confidence, input.EvidenceIDs).Scan(&item.ID, &item.SessionID, &item.Statement, &item.Status, &item.Confidence, &item.EvidenceIDs, &item.CreatedAt, &item.UpdatedAt)
-	if err != nil {
-		return Hypothesis{}, mapStoreError(err)
-	}
-	return item, nil
-}
-
-func (s *store) Hypotheses(ctx context.Context, sessionID string) ([]Hypothesis, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, statement, status, confidence::float8, evidence_ids::text[], created_at, updated_at FROM diagnosis_hypotheses WHERE session_id = $1::text ORDER BY created_at, id`, sessionID)
-	if err != nil {
-		return nil, fmt.Errorf("list diagnosis hypotheses: %w", err)
-	}
-	defer rows.Close()
-	items := make([]Hypothesis, 0)
-	for rows.Next() {
-		var item Hypothesis
-		if err := rows.Scan(&item.ID, &item.SessionID, &item.Statement, &item.Status, &item.Confidence, &item.EvidenceIDs, &item.CreatedAt, &item.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan diagnosis hypothesis: %w", err)
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
 }
 
 func (s *store) SaveReport(ctx context.Context, input Report) (Report, error) {
@@ -748,14 +741,14 @@ func (s *store) Plan(ctx context.Context, sessionID string) (Plan, error) {
 	return s.plan(ctx, sessionID)
 }
 
-const sessionFields = `id::text, scope_id::text, COALESCE(application_id::text, ''), application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, skill_snapshot, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration`
+const sessionFields = `id::text, scope_id::text, COALESCE(application_id::text, ''), application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, skill_snapshot, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration, require_coverage`
 const sessionSelect = `SELECT ` + sessionFields + ` FROM diagnosis_sessions`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanSession(row rowScanner) (Session, error) {
 	var item Session
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.SkillSnapshot, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.SkillSnapshot, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration, &item.RequireCoverage); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Session{}, ErrNotFound
 		}

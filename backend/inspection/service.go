@@ -119,6 +119,7 @@ type notificationRuleStore interface {
 type taskStore interface {
 	ContainsScope(context.Context, string, string) (bool, error)
 	CreateTask(context.Context, Task, string) (Task, error)
+	GetTask(context.Context, string, string) (Task, error)
 	ListTasks(context.Context, string) ([]Task, error)
 }
 
@@ -260,35 +261,24 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 }
 
 func (s *Service) UpdateTask(ctx context.Context, input Task, actorID string) (Task, error) {
-	existingTasks, err := s.store.ListTasks(ctx, input.ScopeID)
+	existing, err := s.store.GetTask(ctx, input.ScopeID, input.ID)
 	if err != nil {
 		return Task{}, err
 	}
-	found := false
-	for _, existing := range existingTasks {
-		if existing.ID != input.ID {
-			continue
-		}
-		found = true
-		if input.SkillID == existing.SkillID {
-			input.SkillVersionID = existing.SkillVersionID
-		} else {
-			input.SkillVersionID = ""
-		}
-		if input.ExpertID == existing.ExpertID {
-			input.ExpertVersionID = existing.ExpertVersionID
-		} else {
-			input.ExpertVersionID = ""
-		}
-		if input.ExpertGroupID == existing.ExpertGroupID {
-			input.ExpertGroupVersionID = existing.ExpertGroupVersionID
-		} else {
-			input.ExpertGroupVersionID = ""
-		}
-		break
+	if input.SkillID == existing.SkillID {
+		input.SkillVersionID = existing.SkillVersionID
+	} else {
+		input.SkillVersionID = ""
 	}
-	if !found {
-		return Task{}, ErrNotFound
+	if input.ExpertID == existing.ExpertID {
+		input.ExpertVersionID = existing.ExpertVersionID
+	} else {
+		input.ExpertVersionID = ""
+	}
+	if input.ExpertGroupID == existing.ExpertGroupID {
+		input.ExpertGroupVersionID = existing.ExpertGroupVersionID
+	} else {
+		input.ExpertGroupVersionID = ""
 	}
 	task, err := s.prepareTask(ctx, input)
 	if err != nil {
@@ -353,26 +343,21 @@ func (s *Service) StartManualRun(ctx context.Context, scopeID, taskID string, no
 	if !ok {
 		return "", invalid("inspection run store is unavailable")
 	}
-	items, err := store.ListTasks(ctx, scopeID)
+	item, err := s.store.GetTask(ctx, scopeID, strings.TrimSpace(taskID))
 	if err != nil {
 		return "", err
 	}
-	for _, item := range items {
-		if item.ID == strings.TrimSpace(taskID) {
-			if item.Status != TaskActive {
-				return "", ErrConflict
-			}
-			targets, err := store.ResolveTargets(ctx, item)
-			if err != nil {
-				return "", err
-			}
-			if len(targets) == 0 {
-				return "", ErrConflict
-			}
-			return store.CreateManualRun(ctx, item, now, targets)
-		}
+	if item.Status != TaskActive {
+		return "", ErrConflict
 	}
-	return "", ErrNotFound
+	targets, err := store.ResolveTargets(ctx, item)
+	if err != nil {
+		return "", err
+	}
+	if len(targets) == 0 {
+		return "", ErrConflict
+	}
+	return store.CreateManualRun(ctx, item, now, targets)
 }
 
 func (s *Service) ListRuns(ctx context.Context, scopeID string, limit int) ([]Run, error) {
@@ -713,20 +698,15 @@ func (s *Service) SetTaskStatus(ctx context.Context, scopeID, taskID, status str
 	}
 	var prepared *Task
 	if status == TaskActive {
-		items, err := s.ListTasks(ctx, scopeID)
+		item, err := s.store.GetTask(ctx, scopeID, taskID)
 		if err != nil {
 			return err
 		}
-		for index := range items {
-			if items[index].ID == taskID {
-				items[index].Status = TaskActive
-				if _, err := s.prepareTask(ctx, items[index]); err != nil {
-					return err
-				}
-				prepared = &items[index]
-				break
-			}
+		item.Status = TaskActive
+		if _, err := s.prepareTask(ctx, item); err != nil {
+			return err
 		}
+		prepared = &item
 	}
 	return store.SetTaskStatus(ctx, taskID, scopeID, status, prepared)
 }

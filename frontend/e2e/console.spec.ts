@@ -19,7 +19,28 @@ const user = {
   updated_at: '2026-01-01T00:00:00Z'
 };
 
-function pageData(page: Page, requireLogin = false, platformAdmin = false) {
+async function pageData(
+  page: Page,
+  requireLogin = false,
+  platformAdmin = false
+) {
+  const build = {
+    version: 'test',
+    commit: 'test',
+    build_time: user.created_at
+  };
+  await page.route('**/health/live', (route) => route.fulfill({ json: build }));
+  await page.route('**/health/ready', (route) =>
+    route.fulfill({
+      json: {
+        ...build,
+        status: 'ready',
+        service: 'opsseek',
+        timestamp: user.created_at,
+        checks: { postgres: { status: 'up' } }
+      }
+    })
+  );
   let authenticated = !requireLogin;
   let preferences = {
     theme: 'auto',
@@ -209,6 +230,7 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
             id: 'expert-1',
             scope_id: ids.platform,
             name: 'Default Diagnostic',
+            tags: [],
             description: 'test',
             config: {},
             status: 'active'
@@ -275,6 +297,7 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
           scope_id: ids.project,
           title: '支付服务诊断',
           status: 'succeeded',
+          require_coverage: true,
           question: '检查健康状态',
           created_at: user.created_at,
           updated_at: user.updated_at
@@ -284,7 +307,18 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
         plan: [],
         events: [],
         evidence: [],
-        hypotheses: [],
+        runs: [
+          {
+            id: 'diagnosis-run',
+            sequence: 1,
+            status: 'succeeded',
+            started_at: user.created_at,
+            target_states: [
+              { resource_id: 'resource-1', status: 'succeeded', tool_calls: 1 }
+            ]
+          }
+        ],
+        causal_chains: [],
         report: null
       });
     if (path.endsWith('/users/') && request.method() === 'POST') {
@@ -389,17 +423,17 @@ function pageData(page: Page, requireLogin = false, platformAdmin = false) {
           id: 'task-1',
           scope_id: ids.platform,
           name: 'Hourly health',
-		  description: '输出生产资源状态报告',
+          description: '输出生产资源状态报告',
           cron: '0 * * * *',
           timezone: 'UTC',
           status: 'active',
           target_resource_ids: [],
-		  target_application_ids: [],
+          target_application_ids: [],
           target_labels: { env: 'prod' },
           expert_id: '',
-		  expert_group_id: '',
-		  skill_id: '',
-		  notification_mode: 'none',
+          expert_group_id: '',
+          skill_id: '',
+          notification_mode: 'none',
           timeout: 120000000000,
           retries: 1,
           max_tool_calls: 12,
@@ -944,57 +978,132 @@ test.describe('T10 and T11 workbenches', () => {
   }) => {
     await pageData(page);
     await page.goto('/');
-    await page.getByRole('button', { name: '诊断' }).click();
-    await expect(page.getByRole('heading', { name: '智能诊断' })).toBeVisible();
+    await page.getByRole('button', { name: '诊断', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: '支付服务诊断' })
     ).toBeVisible();
-    await expect(page.getByText('已完成').first()).toBeVisible();
+    await expect(
+      page.getByText('已完成', { exact: true }).first()
+    ).toBeVisible();
+    const expand = page.getByRole('button', { name: '展开诊断上下文' });
+    if (await expand.isVisible()) await expand.click();
+    await expect(page.getByText('1 / 1 已完成')).toBeVisible();
   });
 });
 
 test.describe('I009 inspection console', () => {
-  test('saves a draft, edits it and debugs an independent form snapshot', async ({ page }) => {
+  test('saves and edits a disabled inspection task', async ({ page }) => {
     await pageData(page);
+    await page.route(
+      /\/api\/v1\/inspection-(applications|summary|alerts)\?/,
+      (route) =>
+        route.fulfill({
+          json: route.request().url().includes('summary') ? {} : []
+        })
+    );
     let task: Record<string, unknown> | undefined;
-    let debugBody: Record<string, unknown> | undefined;
-    await page.route('**/api/v1/inspection-tasks**', async route => {
+    await page.route(/\/api\/v1\/inspection-tasks(?:[/?]|$)/, async (route) => {
       const request = route.request();
-      if (request.url().endsWith('/debug')) { debugBody = request.postDataJSON(); return route.fulfill({ json: { run_id: 'debug-run' }, status: 202 }); }
-      if (request.method() === 'GET') return route.fulfill({ json: task ? [task] : [] });
+      if (request.method() === 'GET')
+        return route.fulfill({ json: task ? [task] : [] });
       task = { ...request.postDataJSON(), id: 'task-draft' };
       return route.fulfill({ json: task, status: 201 });
     });
-    await page.goto('/'); await page.getByRole('button', { name: '巡检', exact: true }).click();
-    const form = page.locator('form').filter({ hasText: '标签选择器' });
-    await form.getByLabel('名称').fill('待配置巡检');
-    await form.getByLabel('Cron').fill('');
-    await form.getByRole('button', { name: '暂存草稿' }).click();
+    await page.goto('/');
+    await page.getByRole('button', { name: '巡检', exact: true }).click();
+    await page.getByRole('button', { name: '新增巡检', exact: true }).click();
+    const form = page.locator('#inspection-task-form');
+    await form.getByLabel('任务名称').fill('待配置巡检');
+    await page.getByRole('button', { name: '暂存', exact: true }).click();
     await expect(page.getByText('待配置巡检', { exact: true })).toBeVisible();
-    expect(task?.status).toBe('draft'); expect(task?.description).toBeUndefined();
+    expect(task?.status).toBe('disabled');
     await page.getByRole('button', { name: '编辑', exact: true }).click();
-    await form.getByRole('button', { name: '插入任务描述模板' }).click();
-    await form.getByLabel('标签选择器').fill('{"env":"prod"}');
-    await form.getByRole('button', { name: '所见即所得', exact: true }).click();
-    await expect(form.getByRole('textbox', { name: '任务描述（所见即所得）', exact: true })).toContainText('业务目标');
-    await form.getByRole('button', { name: 'Markdown', exact: true }).click();
-    await expect(form.getByLabel('任务描述', { exact: true })).toHaveValue(/业务目标/);
-    await form.getByRole('button', { name: '调试执行', exact: true }).click();
-    await expect.poll(() => debugBody?.description).toContain('通知条件');
-    expect(task?.status).toBe('draft'); expect(task?.description).toBeUndefined();
-    await form.getByRole('button', { name: '暂存草稿' }).click();
+    await form.getByRole('button', { name: '插入描述模板' }).click();
+    await page.getByRole('button', { name: '暂存', exact: true }).click();
     await expect.poll(() => task?.description).toContain('业务目标');
   });
-  test('creates a task with label targets', async ({ page }) => {
+  test('shows persisted target coverage in inspection history', async ({
+    page
+  }) => {
     await pageData(page);
+    await page.route(
+      /\/api\/v1\/inspection-(applications|summary|alerts)\?/,
+      (route) =>
+        route.fulfill({
+          json: route.request().url().includes('summary') ? {} : []
+        })
+    );
+    await page.route('**/api/v1/inspection-tasks?**', (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 'task-1',
+            scope_id: ids.team,
+            name: 'Hourly health',
+            cron: '0 * * * *',
+            status: 'active',
+            target_scope_ids: [],
+            target_resource_ids: [],
+            target_application_ids: [],
+            target_labels: {},
+            labels: {}
+          }
+        ]
+      })
+    );
+    await page.route(
+      '**/api/v1/ai-executions/execution-1/evidence?**',
+      (route) => {
+        const detail = new URL(route.request().url()).searchParams.has('id');
+        return route.fulfill({
+          json: [
+            {
+              id: 'evidence-1',
+              execution_id: 'execution-1',
+              source: 'database_status',
+              status: 'succeeded',
+              summary: 'database is reachable',
+              ...(detail ? { content: 'database is reachable' } : {})
+            }
+          ]
+        });
+      }
+    );
+    await page.route('**/api/v1/inspection-runs?**', (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 'run-1',
+            task_id: 'task-1',
+            scope_id: ids.team,
+            trigger: 'manual',
+            status: 'failed',
+            result_level: 'warning',
+            execution_ids: ['execution-1'],
+            window_start: user.created_at,
+            window_end: user.updated_at,
+            target_states: [
+              { resource_id: 'resource-1', status: 'succeeded', tool_calls: 1 },
+              {
+                resource_id: 'resource-2',
+                status: 'not_checked',
+                tool_calls: 0
+              }
+            ]
+          }
+        ]
+      })
+    );
     await page.goto('/');
-    await page.getByRole('button', { name: '巡检' }).click();
-    const taskForm = page.locator('form').filter({ hasText: '标签选择器' });
-    await taskForm.getByLabel('名称').fill('Hourly health');
-    await taskForm.getByLabel('时区').fill('UTC');
-    await taskForm.getByLabel('任务描述', { exact: true }).fill('输出生产资源状态报告');
-    await taskForm.getByLabel('标签选择器').fill('{"env":"prod"}');
-    await taskForm.getByRole('button', { name: '创建任务' }).click();
-    await expect(page.getByText('Hourly health')).toBeVisible();
+    await page.getByRole('button', { name: '巡检', exact: true }).click();
+    const row = page.getByRole('row').filter({ hasText: 'Hourly health' });
+    await row.getByRole('button', { name: /展开/ }).click();
+    await expect(page.getByText('1 / 2 个目标完成')).toBeVisible();
+    await page.getByText('执行证据', { exact: true }).click();
+    await page.getByRole('button', { name: '加载证据目录' }).click();
+    await page.getByRole('button', { name: /database_status/ }).click();
+    await expect(
+      page.getByText('"database is reachable"', { exact: true })
+    ).toBeVisible();
   });
 });

@@ -70,6 +70,40 @@ export function diagnosisEvidenceSummary(evidence: DiagnosisEvidence) {
   return entries.join(' · ') || '已保存工具返回结果，可展开查看完整内容。';
 }
 
+export function diagnosisCitationSources(snapshot: DiagnosisSnapshot | null) {
+  const citations: Record<string, { title: string; href?: string }> = {};
+  for (const evidence of snapshot?.evidence ?? []) {
+    const summary = evidence.summary ?? {};
+    const content =
+      evidence.content && typeof evidence.content === 'object'
+        ? (evidence.content as Record<string, unknown>)
+        : {};
+    const value =
+      content.value && typeof content.value === 'object'
+        ? (content.value as Record<string, unknown>)
+        : content;
+    const chunk =
+      value.chunk && typeof value.chunk === 'object'
+        ? (value.chunk as Record<string, unknown>)
+        : {};
+    const citation =
+      value.citation && typeof value.citation === 'object'
+        ? (value.citation as Record<string, unknown>)
+        : {};
+    const title = String(
+      chunk.title ?? summary.document_title ?? summary.title ?? ''
+    ).trim();
+    const href = String(
+      chunk.source_uri ?? citation.source_uri ?? summary.source_uri ?? ''
+    ).trim();
+    citations[evidence.id] = {
+      title: title || `证据 ${evidence.id.slice(0, 8)}`,
+      href
+    };
+  }
+  return citations;
+}
+
 export function diagnosisProcessText(snapshot: DiagnosisSnapshot | null) {
   if (!snapshot) return '';
   const lines: string[] = [];
@@ -118,7 +152,9 @@ export function diagnosisEvidenceSourceTools(
   const labels = diagnosisEvidenceTimeline(snapshot)
     .flatMap((turn) => turn.children ?? [])
     .flatMap((item) =>
-      item.kind === 'tool-group' ? (item.children ?? []) : [item]
+      item.kind === 'tool-group' || item.kind === 'knowledge-group'
+        ? (item.children ?? [])
+        : [item]
     )
     .filter((item) => item.evidenceIds?.includes(evidence.id))
     .map((item) => item.tool ?? item.title);

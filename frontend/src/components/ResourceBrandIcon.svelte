@@ -30,24 +30,24 @@
 </script>
 
 <span class:resource-brand-icon-monochrome={monochrome}>
-{#if kindIcon && !brandOnly}
-  <svelte:component
-    this={kindIcon}
-    {size}
-    strokeWidth={1.8}
-    aria-hidden="true"
-  />
-{:else if resource.kind === 'Host'}
-  <Server {size} strokeWidth={1.8} aria-hidden="true" />
-{:else if brandOnly && (fallback.startsWith('lucide:') || fallback.startsWith('iconify:') || fallback.startsWith('data:image/'))}
-  <IconValue value={fallback} {size} />
-{:else if brand}
-  <BrandIcon name={brand} {size} />
-{:else if fallback.startsWith('lucide:') || fallback.startsWith('iconify:') || fallback.startsWith('data:image/')}
-  <IconValue value={fallback} {size} />
-{:else}
-  <span class="brand-icon-fallback" aria-hidden="true">{fallback}</span>
-{/if}
+  {#if kindIcon && !brandOnly}
+    <svelte:component
+      this={kindIcon}
+      {size}
+      strokeWidth={1.8}
+      aria-hidden="true"
+    />
+  {:else if resource.kind === 'Host'}
+    <Server {size} strokeWidth={1.8} aria-hidden="true" />
+  {:else if brandOnly && (fallback.startsWith('lucide:') || fallback.startsWith('iconify:') || fallback.startsWith('data:image/'))}
+    <IconValue value={fallback} {size} />
+  {:else if brand}
+    <BrandIcon name={brand} {size} />
+  {:else if fallback.startsWith('lucide:') || fallback.startsWith('iconify:') || fallback.startsWith('data:image/')}
+    <IconValue value={fallback} {size} />
+  {:else}
+    <span class="brand-icon-fallback" aria-hidden="true">{fallback}</span>
+  {/if}
 </span>
 
 <style>

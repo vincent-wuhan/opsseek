@@ -14,13 +14,13 @@ func TestApplicationUpdateQueryFiltersBeforeReturning(t *testing.T) {
 			for _, scopes := range [][]string{nil, {"scope-id"}} {
 				ctx := context.Background()
 				if restricted {
-					ctx = authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: scopes})
+					ctx = authorization.WithScopeFilter(ctx, authorization.ScopeFilter{SubjectID: "actor-1", ScopeIDs: scopes})
 				}
 				query, args := applicationUpdateQuery(ctx, projectID, make([]any, 12))
 				if !strings.HasSuffix(query, " RETURNING a.id") || !strings.Contains(query, "FROM projects p") || !strings.Contains(query, "a.project_id=p.id") {
 					t.Fatalf("invalid update query: %s", query)
 				}
-				wantArgs := 12
+				wantArgs := 13 // updated_by is bound for both restricted and unrestricted callers
 				if projectID != "" {
 					wantArgs++
 					if !strings.Contains(query, "AND a.project_id=$12::text") {

@@ -78,9 +78,9 @@ type diagnosticCandidateStore interface {
 }
 
 type diagnosticScopeQueryStore interface {
-	DiagnosticScopeTeams(context.Context, string) ([]DiagnosticScopeTeam, error)
-	DiagnosticScopeProjects(context.Context, string, string) ([]DiagnosticScopeProject, error)
-	DiagnosticScopeApplications(context.Context, string, string, string, string, int, int) (DiagnosticScopeApplicationPage, error)
+	DiagnosticScopeTeams(context.Context, string, int, int) (DiagnosticScopePage[DiagnosticScopeTeam], error)
+	DiagnosticScopeProjects(context.Context, string, string, int, int) (DiagnosticScopePage[DiagnosticScopeProject], error)
+	DiagnosticScopeApplications(context.Context, string, string, string, string, int, int) (DiagnosticScopePage[DiagnosticScopeApplication], error)
 	DiagnosticApplicationContextByLocator(context.Context, string, string, string) (DiagnosticContext, error)
 }
 
@@ -676,22 +676,22 @@ func (s *Service) DiagnosticContext(ctx context.Context, applicationID, scopeID 
 }
 
 // DiagnosticScopeTeams returns the visible teams for a diagnosis scope.
-func (s *Service) DiagnosticScopeTeams(ctx context.Context, scopeID string) ([]DiagnosticScopeTeam, error) {
+func (s *Service) DiagnosticScopeTeams(ctx context.Context, scopeID string, offset, limit int) (DiagnosticScopePage[DiagnosticScopeTeam], error) {
 	reader, ok := s.store.(diagnosticScopeQueryStore)
 	if !ok {
-		return nil, ErrInvalid
+		return DiagnosticScopePage[DiagnosticScopeTeam]{}, ErrInvalid
 	}
-	return reader.DiagnosticScopeTeams(ctx, strings.TrimSpace(scopeID))
+	return reader.DiagnosticScopeTeams(ctx, strings.TrimSpace(scopeID), offset, limit)
 }
 
 // DiagnosticScopeProjects returns visible projects, optionally narrowed by
 // the human-facing team name supplied by the model or UI.
-func (s *Service) DiagnosticScopeProjects(ctx context.Context, scopeID, teamName string) ([]DiagnosticScopeProject, error) {
+func (s *Service) DiagnosticScopeProjects(ctx context.Context, scopeID, teamName string, offset, limit int) (DiagnosticScopePage[DiagnosticScopeProject], error) {
 	reader, ok := s.store.(diagnosticScopeQueryStore)
 	if !ok {
-		return nil, ErrInvalid
+		return DiagnosticScopePage[DiagnosticScopeProject]{}, ErrInvalid
 	}
-	return reader.DiagnosticScopeProjects(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(teamName))
+	return reader.DiagnosticScopeProjects(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(teamName), offset, limit)
 }
 
 func (s *Service) DiagnosticScopeContext(ctx context.Context, scopeID string) (DiagnosticScopeContext, error) {
@@ -702,10 +702,10 @@ func (s *Service) DiagnosticScopeContext(ctx context.Context, scopeID string) (D
 	return reader.DiagnosticScopeContext(ctx, strings.TrimSpace(scopeID))
 }
 
-func (s *Service) DiagnosticScopeApplications(ctx context.Context, scopeID, teamName, projectName, projectID string, offset, limit int) (DiagnosticScopeApplicationPage, error) {
+func (s *Service) DiagnosticScopeApplications(ctx context.Context, scopeID, teamName, projectName, projectID string, offset, limit int) (DiagnosticScopePage[DiagnosticScopeApplication], error) {
 	reader, ok := s.store.(diagnosticScopeQueryStore)
 	if !ok {
-		return DiagnosticScopeApplicationPage{}, ErrInvalid
+		return DiagnosticScopePage[DiagnosticScopeApplication]{}, ErrInvalid
 	}
 	return reader.DiagnosticScopeApplications(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(teamName), strings.TrimSpace(projectName), strings.TrimSpace(projectID), offset, limit)
 }

@@ -114,7 +114,14 @@
         invalid={configurationAttempted && !mcpServerResourceId}
         on:change={selectMCP}
       />
-      <button class="agent-advanced-link" type="button" on:click={() => { connectionOverride = !connectionOverride; onConfigurationChange(); }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button>
+      <button
+        class="agent-advanced-link"
+        type="button"
+        on:click={() => {
+          connectionOverride = !connectionOverride;
+          onConfigurationChange();
+        }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button
+      >
     </div>
     <p class="docker-field-help">
       Host Agent 统一支持本机和 SSH：工具参数未提供时，MCP Agent 读取 HOST_MCP_*
@@ -190,7 +197,10 @@
         {#if authMethod === 'password'}
           <label class="host-password">
             <span
-              >SSH 密码{#if !credentialConfigured}<i class="required-mark" aria-hidden="true">*</i>{/if}</span
+              >SSH 密码{#if !credentialConfigured}<i
+                  class="required-mark"
+                  aria-hidden="true">*</i
+                >{/if}</span
             >
             <PasswordInput
               bind:value={password}
@@ -202,7 +212,10 @@
               secretLabel="SSH 密码"
             />
           </label>
-          <label class="host-known-hosts" class:invalid={Boolean(fileErrors.knownHosts)}>
+          <label
+            class="host-known-hosts"
+            class:invalid={Boolean(fileErrors.knownHosts)}
+          >
             <span class="docker-credential-label"
               ><span>known_hosts（可选）</span><span class="docker-file-picker"
                 >{#if selectedFileNames.knownHosts}<small
@@ -247,9 +260,16 @@
               secretLabel="私钥口令"
             />
           </label>
-          <label class="host-private-key" class:invalid={Boolean(fileErrors.privateKey)}>
+          <label
+            class="host-private-key"
+            class:invalid={Boolean(fileErrors.privateKey)}
+          >
             <span class="docker-credential-label"
-              ><span>私钥{#if !credentialConfigured}<i class="required-mark" aria-hidden="true">*</i>{/if}</span
+              ><span
+                >私钥{#if !credentialConfigured}<i
+                    class="required-mark"
+                    aria-hidden="true">*</i
+                  >{/if}</span
               ><span class="docker-file-picker"
                 >{#if selectedFileNames.privateKey}<small
                     >{selectedFileNames.privateKey}</small
@@ -282,7 +302,10 @@
                 >{fileErrors.privateKey}</small
               >{/if}
           </label>
-          <label class="host-known-hosts" class:invalid={Boolean(fileErrors.knownHosts)}>
+          <label
+            class="host-known-hosts"
+            class:invalid={Boolean(fileErrors.knownHosts)}
+          >
             <span class="docker-credential-label"
               ><span>known_hosts（可选）</span><span class="docker-file-picker"
                 >{#if selectedFileNames.knownHosts}<small
@@ -323,7 +346,9 @@
         凭据不会进入资源配置或模型上下文。
       </p>
     {/if}
-    {#if credentialConfigured}<p class="docker-field-help">凭据已导入并加密保存；留空会保留现有凭据，重新导入可替换。</p>{/if}
+    {#if credentialConfigured}<p class="docker-field-help">
+        凭据已导入并加密保存；留空会保留现有凭据，重新导入可替换。
+      </p>{/if}
     {#if credentialLoading}<p class="docker-field-help">
         正在读取已有 Host 凭据，请稍候…
       </p>{/if}

@@ -20,6 +20,7 @@
       | 'observation'
       | 'phase'
       | 'tool-group'
+      | 'knowledge-group'
       | 'tool'
       | 'status';
     title: string;
@@ -70,6 +71,8 @@
   export let diagnosisResourceName: (resourceID?: string) => string;
   export let formatDate: (value: string) => string;
 
+  $: coverageTargets = diagnosisSnapshot?.runs?.at(-1)?.target_states ?? [];
+
   function visibleResourceCount(application: Application) {
     const ids = new Set(
       [...application.instances, ...application.dependencies].map(
@@ -105,6 +108,31 @@
       (diagnosisContextTab = value as 'context' | 'evidence')}
   />
   {#if diagnosisContextTab === 'context'}
+    {#if diagnosisSnapshot?.session.require_coverage}
+      <section class="diagnosis-context-section">
+        <div class="diagnosis-context-section-title">
+          <strong>目标覆盖</strong>
+          <small
+            >{coverageTargets.filter((target) => target.status === 'succeeded')
+              .length} / {coverageTargets.length} 已完成</small
+          >
+        </div>
+        <ul>
+          {#each coverageTargets.filter((target) => target.status !== 'succeeded') as target (target.resource_id)}
+            <li>
+              {diagnosisResourceName(target.resource_id)} · {target.status ===
+              'pending'
+                ? '待检查'
+                : target.status === 'forbidden'
+                  ? '无权限'
+                  : target.status === 'cancelled'
+                    ? '已取消'
+                    : '未完成'}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
     <div class="diagnosis-context-budget" aria-label="上下文窗口使用量">
       <div class="diagnosis-context-budget-head">
         <strong>上下文窗口</strong><span
@@ -316,13 +344,18 @@
                 </summary>
                 <div class="diagnosis-evidence-chain-body">
                   {#each item.children ?? [] as child (child.id)}
-                    {#if child.kind === 'tool-group'}
+                    {#if child.kind === 'tool-group' || child.kind === 'knowledge-group'}
                       {@const group = child}
                       <details
                         class="diagnosis-evidence-event tool-event tool-group"
                       >
                         <summary>
-                          <span class="diagnosis-evidence-marker tool"></span>
+                          <span
+                            class="diagnosis-evidence-marker {group.kind ===
+                            'knowledge-group'
+                              ? 'knowledge'
+                              : 'tool'}"
+                          ></span>
                           <span class="diagnosis-evidence-event-main"
                             ><strong>{group.title}</strong><small
                               >{group.status}{#if group.detail}
@@ -334,10 +367,17 @@
                         <div class="diagnosis-evidence-tool-group">
                           {#each group.children ?? [] as tool (tool.id)}
                             <details
-                              class="diagnosis-evidence-event tool-event"
+                              class="diagnosis-evidence-event tool-event {group.kind ===
+                              'knowledge-group'
+                                ? 'knowledge-event'
+                                : ''}"
                             >
                               <summary>
-                                <span class="diagnosis-evidence-marker tool"
+                                <span
+                                  class="diagnosis-evidence-marker {group.kind ===
+                                  'knowledge-group'
+                                    ? 'knowledge'
+                                    : 'tool'}"
                                 ></span>
                                 <span class="diagnosis-evidence-event-main"
                                   ><strong>{tool.tool ?? tool.title}</strong

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -55,9 +56,107 @@ type ToolCallStore interface {
 	ListToolCalls(context.Context, string, int) ([]ToolCallRecord, error)
 }
 
+// EvidenceStore persists and validates evidence against an execution.
+type EvidenceStore interface {
+	SaveExecutionEvidence(context.Context, string, string, ToolObservation) (string, error)
+	ListExecutionEvidence(context.Context, string, string, int, int) ([]StoredEvidence, error)
+	CanReadInspectionEvidence(context.Context, string, authorization.ScopeFilter) (bool, error)
+}
+
+type StoredEvidence struct {
+	ID              string          `json:"id"`
+	ExecutionID     string          `json:"execution_id"`
+	EvidenceType    string          `json:"evidence_type"`
+	Source          string          `json:"source"`
+	ResourceID      string          `json:"resource_id,omitempty"`
+	ObservationID   string          `json:"observation_id,omitempty"`
+	KnowledgeBaseID string          `json:"knowledge_base_id,omitempty"`
+	DocumentID      string          `json:"document_id,omitempty"`
+	DocumentTitle   string          `json:"document_title,omitempty"`
+	ChunkID         string          `json:"chunk_id,omitempty"`
+	SourceURI       string          `json:"source_uri,omitempty"`
+	PositionStart   int             `json:"position_start,omitempty"`
+	PositionEnd     int             `json:"position_end,omitempty"`
+	Score           float64         `json:"score,omitempty"`
+	Status          Status          `json:"status"`
+	CollectedAt     time.Time       `json:"collected_at"`
+	Summary         string          `json:"summary"`
+	Content         json.RawMessage `json:"content,omitempty"`
+	Untrusted       bool            `json:"untrusted"`
+	Partial         bool            `json:"partial"`
+	CallID          string          `json:"call_id,omitempty"`
+	CallSequence    int             `json:"call_sequence,omitempty"`
+	ErrorCode       string          `json:"error_code,omitempty"`
+}
+
 type PostgresStore struct{ pool *pgxpool.Pool }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
+
+func (s *PostgresStore) SaveExecutionEvidence(ctx context.Context, executionID, scopeID string, observation ToolObservation) (string, error) {
+	if s == nil || s.pool == nil || strings.TrimSpace(executionID) == "" || strings.TrimSpace(scopeID) == "" {
+		return "", fmt.Errorf("Engine evidence store is unavailable")
+	}
+	payload, err := json.Marshal(scrubObservationText(redactValue(observation.Result.Output)))
+	if err != nil {
+		return "", fmt.Errorf("encode Engine evidence: %w", err)
+	}
+	summary := safeProgressText(fmt.Sprint(summarizeObservation(observation.Result.Output)), 800)
+	var id string
+	err = s.pool.QueryRow(ctx, `INSERT INTO engine_execution_evidence (execution_id,scope_id,evidence_type,source,resource_id,observation_id,knowledge_base_id,document_id,document_title,chunk_id,source_uri,position_start,position_end,score,status,collected_at,summary,content,untrusted,partial,call_id,call_sequence,error_code)
+		SELECT e.execution_id,e.scope_id,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),NULLIF($8,''),NULLIF($9,''),NULLIF($10,''),NULLIF($11,''),$12,$13,$14,$15,$16,$17,$18::jsonb,true,$19,$20,$21,$22
+		FROM engine_executions e WHERE e.execution_id=$1 AND e.scope_id=$2
+		RETURNING id`, executionID, scopeID, observation.Type, observation.ToolName, observation.ResourceID, observation.ObservationID, observation.KnowledgeBaseID, observation.DocumentID, observation.DocumentTitle, observation.ChunkID, observation.SourceURI, observation.PositionStart, observation.PositionEnd, observation.Score, observation.Status, observation.CollectedAt, summary, payload, observation.Result.Truncated, observation.CallID, observation.CallSequence, observation.ErrorCode).Scan(&id)
+	if err != nil {
+		return "", fmt.Errorf("persist Engine evidence: %w", err)
+	}
+	return id, nil
+}
+
+func (s *PostgresStore) ListExecutionEvidence(ctx context.Context, executionID, evidenceID string, offset, limit int) ([]StoredEvidence, error) {
+	if s == nil || s.pool == nil || strings.TrimSpace(executionID) == "" {
+		return nil, fmt.Errorf("Engine evidence store is unavailable")
+	}
+	filter, authorized := authorization.ResourceReadFilterFromContext(ctx)
+	if !authorized {
+		return nil, authorization.ErrForbidden
+	}
+	limit = min(max(limit, 1), 100)
+	offset = max(offset, 0)
+	rows, err := s.pool.Query(ctx, `SELECT evidence.id,evidence.execution_id,evidence.evidence_type,evidence.source,
+		COALESCE(evidence.resource_id,''),COALESCE(evidence.observation_id,''),COALESCE(evidence.knowledge_base_id,''),
+		COALESCE(evidence.document_id,''),COALESCE(evidence.document_title,''),COALESCE(evidence.chunk_id,''),COALESCE(evidence.source_uri,''),
+		COALESCE(evidence.position_start,0),COALESCE(evidence.position_end,0),COALESCE(evidence.score,0),
+		evidence.status,evidence.collected_at,evidence.summary,CASE WHEN $2<>'' THEN evidence.content ELSE NULL END,
+		evidence.untrusted,evidence.partial,evidence.call_id,evidence.call_sequence,evidence.error_code
+		FROM engine_execution_evidence evidence
+		LEFT JOIN resources source ON source.id=COALESCE(evidence.knowledge_base_id,evidence.resource_id) AND source.deleted_at IS NULL
+		WHERE evidence.execution_id=$1 AND ($2='' OR evidence.id=$2)
+		  AND (COALESCE(evidence.knowledge_base_id,evidence.resource_id) IS NULL OR source.scope_id=ANY($3::text[]) OR source.id=ANY($4::text[]))
+		ORDER BY evidence.created_at,evidence.id LIMIT $5 OFFSET $6`, executionID, evidenceID, filter.ScopeIDs, filter.ResourceIDs, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]StoredEvidence, 0)
+	for rows.Next() {
+		var item StoredEvidence
+		if err := rows.Scan(&item.ID, &item.ExecutionID, &item.EvidenceType, &item.Source, &item.ResourceID, &item.ObservationID, &item.KnowledgeBaseID, &item.DocumentID, &item.DocumentTitle, &item.ChunkID, &item.SourceURI, &item.PositionStart, &item.PositionEnd, &item.Score, &item.Status, &item.CollectedAt, &item.Summary, &item.Content, &item.Untrusted, &item.Partial, &item.CallID, &item.CallSequence, &item.ErrorCode); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *PostgresStore) CanReadInspectionEvidence(ctx context.Context, executionID string, filter authorization.ScopeFilter) (bool, error) {
+	var scope string
+	err := s.pool.QueryRow(ctx, `SELECT scope_id FROM engine_executions WHERE execution_id=$1 AND purpose='inspection'`, executionID).Scan(&scope)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && filter.Allows(scope), err
+}
 
 func (s *PostgresStore) EnsureExecution(ctx context.Context, request Request) error {
 	if s == nil || s.pool == nil {
@@ -130,9 +229,14 @@ func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	if err != nil {
 		return fmt.Errorf("encode Engine event payload: %w", err)
 	}
-	executionStatus := event.Status
-	if executionStatus == "" {
-		executionStatus = StatusRunning
+	var terminal Status
+	switch event.Type {
+	case "execution.completed", "workflow.completed":
+		terminal = StatusSucceeded
+	case "execution.failed", "workflow.failed":
+		terminal = StatusFailed
+	case "execution.cancelled", "workflow.cancelled":
+		terminal = StatusCancelled
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -142,7 +246,7 @@ func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	// Workflow adapters emit events directly, so register their execution before
 	// the first event as well as normal Runtime.Execute calls.
 	_, err = tx.Exec(ctx, `INSERT INTO engine_executions (execution_id, scope_id, actor_id, purpose, status)
-		VALUES ($1, $2, $3, 'event', $4) ON CONFLICT (execution_id) DO NOTHING`, event.ExecutionID, event.ScopeID, event.ActorID, executionStatus)
+	VALUES ($1, $2, $3, 'event', 'running') ON CONFLICT (execution_id) DO NOTHING`, event.ExecutionID, event.ScopeID, event.ActorID)
 	if err != nil {
 		return err
 	}
@@ -157,9 +261,10 @@ func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	if err = recordCapabilityUse(ctx, tx, event); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE engine_executions SET status=$2, updated_at=$3 WHERE execution_id=$1`, event.ExecutionID, executionStatus, event.Timestamp)
-	if err != nil {
-		return err
+	if terminal != "" {
+		if _, err := tx.Exec(ctx, `UPDATE engine_executions SET status=$2, updated_at=$3 WHERE execution_id=$1 AND status='running'`, event.ExecutionID, terminal, event.Timestamp); err != nil {
+			return err
+		}
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO engine_execution_events (execution_id, scope_id, actor_id, sequence, type, status, occurred_at, payload)

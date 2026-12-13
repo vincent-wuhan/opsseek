@@ -44,7 +44,8 @@
       <strong>{file?.name ?? placeholder}</strong>
       {#if file}<small
           >{formatFileSize(file.size)}{#if uploading && uploadProgress !== null}
-            · {uploadStatus || (progress === 100 ? '已传输，正在处理…' : `上传 ${progress}%`)}
+            · {uploadStatus ||
+              (progress === 100 ? '已传输，正在处理…' : `上传 ${progress}%`)}
           {/if}</small
         >{/if}
     </span>
@@ -66,7 +67,7 @@
         aria-valuemin="0"
         aria-valuemax="100"
         aria-valuenow={progress}
-      ><span style={`width: ${progress}%`}></span></span
+        ><span style={`width: ${progress}%`}></span></span
       >
     {/if}
   </div>

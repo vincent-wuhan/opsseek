@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/adk/v2/model"
@@ -65,6 +66,14 @@ type ContextRequest struct {
 	AllowedKinds     []string                  `json:"-"`
 	RestrictKinds    bool                      `json:"-"`
 	MetadataOnly     bool                      `json:"-"`
+	// DynamicResources enables single-resource resolution after the Agent
+	// selects an ID from this server-owned, authorized set.
+	DynamicResources     bool `json:"-"`
+	RequireCoverage      bool `json:"-"`
+	dynamicResourceCount int
+	registerResources    func([]ContextResource) []map[string]string
+	dynamicMu            *sync.RWMutex
+	coverage             *executionCoverage
 }
 
 // ToolDeclaration is the provider-neutral tool contract supplied by an
@@ -283,17 +292,72 @@ type Request struct {
 	ResolvedExpertGroup *ExpertGroup              `json:"-"`
 	InternalTools       []Tool                    `json:"-"`
 	ObservationSink     func(ToolObservation)     `json:"-"`
+	EvidenceSink        EvidenceSink              `json:"-"`
+	RequireEvidence     bool                      `json:"-"`
+	// EvidenceReferences are server-supplied evidence from delegated steps of this run.
+	EvidenceReferences []EvidenceReference `json:"-"`
+	EvidenceAccess     EvidenceAccess      `json:"-"`
+	deferCompletion    bool
 }
 
 // ToolObservation is emitted after a generic context tool returns. Business
 // adapters may turn it into domain evidence without coupling Engine to a
 // Connector or Skill package.
 type ToolObservation struct {
-	ToolName   string     `json:"tool_name"`
-	ResourceID string     `json:"resource_id"`
-	Iteration  int        `json:"iteration,omitempty"`
-	CallID     string     `json:"call_id,omitempty"`
-	Result     ToolResult `json:"result"`
+	ExecutionID     string         `json:"execution_id"`
+	EvidenceID      string         `json:"evidence_id"`
+	Type            string         `json:"type"`
+	ToolName        string         `json:"tool_name"`
+	ResourceID      string         `json:"resource_id"`
+	KnowledgeBaseID string         `json:"knowledge_base_id,omitempty"`
+	DocumentID      string         `json:"document_id,omitempty"`
+	DocumentTitle   string         `json:"document_title,omitempty"`
+	ChunkID         string         `json:"chunk_id,omitempty"`
+	SourceURI       string         `json:"source_uri,omitempty"`
+	Score           float64        `json:"score,omitempty"`
+	PositionStart   int            `json:"position_start,omitempty"`
+	PositionEnd     int            `json:"position_end,omitempty"`
+	Iteration       int            `json:"iteration,omitempty"`
+	CallID          string         `json:"call_id,omitempty"`
+	CallSequence    int            `json:"call_sequence,omitempty"`
+	Arguments       map[string]any `json:"-"`
+	ErrorCode       string         `json:"error_code,omitempty"`
+	CollectedAt     time.Time      `json:"collected_at"`
+	Status          Status         `json:"status"`
+	ObservationID   string         `json:"observation_id,omitempty"`
+	Result          ToolResult     `json:"result"`
+}
+
+// EvidenceSink persists an execution-scoped observation and returns its stable
+// evidence identifier before the next model turn can reference it.
+type EvidenceSink func(context.Context, ToolObservation) (string, error)
+
+// EvidenceAccess rechecks all cited evidence in one authorization operation.
+// Results are keyed by evidence ID so callers must explicitly authorize every citation.
+type EvidenceAccess func(context.Context, []EvidenceReference) map[string]bool
+
+type EvidenceReference struct {
+	ExecutionID     string    `json:"execution_id,omitempty"`
+	ID              string    `json:"id"`
+	Type            string    `json:"type"`
+	Source          string    `json:"source"`
+	ResourceID      string    `json:"resource_id,omitempty"`
+	KnowledgeBaseID string    `json:"knowledge_base_id,omitempty"`
+	DocumentID      string    `json:"document_id,omitempty"`
+	DocumentTitle   string    `json:"document_title,omitempty"`
+	ChunkID         string    `json:"chunk_id,omitempty"`
+	SourceURI       string    `json:"source_uri,omitempty"`
+	PositionStart   int       `json:"position_start,omitempty"`
+	PositionEnd     int       `json:"position_end,omitempty"`
+	Score           float64   `json:"score,omitempty"`
+	ObservationID   string    `json:"observation_id,omitempty"`
+	Status          Status    `json:"status"`
+	CollectedAt     time.Time `json:"collected_at"`
+	Summary         string    `json:"summary"`
+	CallID          string    `json:"call_id,omitempty"`
+	CallSequence    int       `json:"call_sequence,omitempty"`
+	Partial         bool      `json:"partial,omitempty"`
+	ErrorCode       string    `json:"error_code,omitempty"`
 }
 
 func (r *Request) Normalize() error {
@@ -388,15 +452,27 @@ const EventContextCompacted = "context.compacted"
 type EventSink func(Event) error
 
 type Result struct {
-	ExecutionID      string `json:"execution_id"`
-	Status           Status `json:"status"`
-	Output           string `json:"output,omitempty"`
-	PromptTokens     int64  `json:"prompt_tokens,omitempty"`
-	CompletionTokens int64  `json:"completion_tokens,omitempty"`
-	TotalTokens      int64  `json:"total_tokens,omitempty"`
-	ToolCallCount    int    `json:"tool_call_count,omitempty"`
-	ErrorCode        string `json:"error_code,omitempty"`
-	ErrorMessage     string `json:"error_message,omitempty"`
+	ExecutionID      string                 `json:"execution_id"`
+	Status           Status                 `json:"status"`
+	Output           string                 `json:"output,omitempty"`
+	PromptTokens     int64                  `json:"prompt_tokens,omitempty"`
+	CompletionTokens int64                  `json:"completion_tokens,omitempty"`
+	TotalTokens      int64                  `json:"total_tokens,omitempty"`
+	ToolCallCount    int                    `json:"tool_call_count,omitempty"`
+	TargetStates     []TargetExecutionState `json:"target_states,omitempty"`
+	Evidence         []EvidenceReference    `json:"evidence,omitempty"`
+	CitedEvidenceIDs []string               `json:"cited_evidence_ids,omitempty"`
+	ErrorCode        string                 `json:"error_code,omitempty"`
+	ErrorMessage     string                 `json:"error_message,omitempty"`
+}
+
+type TargetExecutionState struct {
+	ResourceID  string   `json:"resource_id"`
+	Ref         string   `json:"ref"`
+	Status      string   `json:"status"`
+	ToolCalls   int      `json:"tool_calls"`
+	ErrorCode   string   `json:"error_code,omitempty"`
+	EvidenceIDs []string `json:"evidence_ids,omitempty"`
 }
 
 type Runner interface {

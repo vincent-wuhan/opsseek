@@ -276,6 +276,15 @@ export interface ResourceSchema {
   icon: string;
 }
 
+export interface KnowledgeIndexState {
+  knowledge_base_id: string;
+  status: 'pending' | 'indexing' | 'ready' | 'failed';
+  document_count: number;
+  chunk_count: number;
+  error?: string;
+  updated_at?: string;
+}
+
 export type ConnectorCapability =
   | 'kubernetes_read'
   | 'host_info'
@@ -617,6 +626,9 @@ export interface InspectionRun {
   window_start: string;
   window_end: string;
   report_markdown?: string;
+  execution_ids?: string[];
+  evidence_ids?: string[];
+  target_states?: CheckTarget[];
   result_level: 'normal' | 'reminder' | 'warning' | 'critical';
   notification_requested: boolean;
   notification_reason?: string;
@@ -754,6 +766,7 @@ export type DiagnosisStatus =
 
 export interface DiagnosisSession {
   id: string;
+  require_coverage?: boolean;
   collaboration?: number;
   scope_id: string;
   provider_id?: string;
@@ -841,6 +854,7 @@ export interface DiagnosisEvidence {
 
 export interface DiagnosisRun {
   id: string;
+  target_states?: CheckTarget[];
   collaboration?: number;
   session_id: string;
   sequence: number;
@@ -848,6 +862,30 @@ export interface DiagnosisRun {
   status: 'running' | 'succeeded' | 'failed' | 'cancelled';
   started_at: string;
   completed_at?: string;
+}
+
+export interface CheckTarget {
+  resource_id: string;
+  status: string;
+  tool_calls: number;
+  error_code?: string;
+  execution_id?: string;
+  evidence_ids?: string[];
+}
+
+export interface ExecutionEvidence {
+  id: string;
+  execution_id: string;
+  evidence_type: string;
+  source: string;
+  status: string;
+  error_code?: string;
+  summary: string;
+  knowledge_base_id?: string;
+  document_id?: string;
+  document_title?: string;
+  source_uri?: string;
+  content?: unknown;
 }
 
 export interface DiagnosisCausalNode {
@@ -884,17 +922,6 @@ export interface DiagnosisCausalChain {
   created_at: string;
 }
 
-export interface DiagnosisHypothesis {
-  id: string;
-  session_id: string;
-  statement: string;
-  status: string;
-  confidence: number;
-  evidence_ids: string[];
-  created_at: string;
-  updated_at: string;
-}
-
 export interface DiagnosisReport {
   id: string;
   session_id: string;
@@ -913,7 +940,6 @@ export interface DiagnosisSnapshot {
   evidence: DiagnosisEvidence[];
   runs: DiagnosisRun[];
   causal_chains: DiagnosisCausalChain[];
-  hypotheses: DiagnosisHypothesis[];
   report?: DiagnosisReport;
   events?: DiagnosisEvent[];
 }
@@ -1570,6 +1596,12 @@ export const api = {
   resource: (id: string) => request<Resource>(`api/v1/resources/${id}/`),
   resourceApplications: (id: string) =>
     request<ApplicationReference[]>(`api/v1/resources/${id}/applications`),
+  knowledgeIndex: (id: string) =>
+    request<KnowledgeIndexState>(`api/v1/knowledge-bases/${id}/index`),
+  rebuildKnowledgeIndex: (id: string) =>
+    request<KnowledgeIndexState>(`api/v1/knowledge-bases/${id}/index`, {
+      method: 'POST'
+    }),
   schemas: () => request<ResourceSchema[]>('api/v1/resources/schemas'),
   createResource: (body: Record<string, unknown>) =>
     request<Resource>('api/v1/resources', json(body)),
@@ -1963,6 +1995,7 @@ export const api = {
     request<DiagnosisSnapshot>(`api/v1/diagnosis-sessions/${id}/`),
   startDiagnosis: (body: {
     scope_id: string;
+    require_coverage?: boolean;
     application_id?: string;
     application_ids?: string[];
     title?: string;
@@ -2047,6 +2080,14 @@ export const api = {
   inspectionRuns: (scopeId: string) =>
     request<InspectionRun[]>(
       `api/v1/inspection-runs?scope_id=${encodeURIComponent(scopeId)}`
+    ),
+  executionEvidencePage: (executionId: string, offset: number) =>
+    request<ExecutionEvidence[]>(
+      `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?offset=${offset}`
+    ),
+  executionEvidence: (executionId: string, evidenceId: string) =>
+    request<ExecutionEvidence[]>(
+      `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?id=${encodeURIComponent(evidenceId)}`
     ),
   inspectionSummary: (scopeId: string) =>
     request<InspectionSummary>(

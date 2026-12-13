@@ -17,9 +17,14 @@
   export let scopeId = resource.scope_id;
   export let scopeOptions: Array<{ id: string; type: string; name: string }> =
     [];
+  export let knowledgeSubtype = '';
+  export let onKnowledgeSubtype: (subtype: string) => void = () => {};
   export let onSelectScope: (scopeId: string) => void = () => {};
   $: categoryValue = resourceCategoryFor(resource);
-  $: subtypeValue = resourceSubtypeFor(resource);
+  $: subtypeValue =
+    resource.kind === 'KnowledgeBase' && knowledgeSubtype
+      ? knowledgeSubtype
+      : resourceSubtypeFor(resource);
   $: categoryOptions = Object.keys(resourceCategoryOptions)
     .filter((category) => category !== '全部')
     .map((category) => ({
@@ -68,8 +73,9 @@
         options={subtypeOptions}
         showIcons
         iconTone="resource"
-        disabled
+        disabled={resource.kind !== 'KnowledgeBase'}
         ariaLabel="资源子类型"
+        on:change={(event) => onKnowledgeSubtype(String(event.detail))}
       /></FormField
     >
   </div>

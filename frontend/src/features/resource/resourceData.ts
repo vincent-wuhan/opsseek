@@ -52,9 +52,7 @@ export async function loadResourceConnectionCheck(
       status: snapshot.status === 'succeeded' ? 'succeeded' : 'failed',
       message:
         snapshot.error_message ||
-        (snapshot.status === 'succeeded'
-          ? 'MCP 连接正常'
-          : 'MCP 连接失败'),
+        (snapshot.status === 'succeeded' ? 'MCP 连接正常' : 'MCP 连接失败'),
       latency_ms: snapshot.latency_ms ?? 0,
       capabilities: [],
       checked_at: snapshot.created_at

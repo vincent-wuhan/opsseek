@@ -10,6 +10,7 @@ import (
 	"opsseek/backend/expert"
 	"opsseek/backend/inspection"
 	"opsseek/backend/skill"
+	"strings"
 	"testing"
 	"time"
 )
@@ -36,8 +37,8 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = skills.Publish(ctx, "", v.SkillID, v.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("未引用的发布版可修改")}); err != nil {
-		t.Fatal(err)
+	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("已发布版本不可编辑")}); err == nil {
+		t.Fatal("edited a published version")
 	}
 	copy, err := skills.Copy(ctx, "", v.ID, scope, "independent-copy")
 	if err != nil {
@@ -84,9 +85,6 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v2.ID, Files: doc("不能覆盖")}); err == nil {
 		t.Fatal("edited configured version")
 	}
-	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("其他未引用版本仍可编辑")}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err = pool.Exec(ctx, `DELETE FROM diagnosis_sessions WHERE id=$1::text`, session); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +123,8 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = skills.GetVersion(ctx, copy.ID); err != nil {
 		t.Fatal("deleting source lost independent copy", err)
 	}
-	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: copy.SkillID, VersionID: copy.ID, SourceVersionID: v.ID, Files: doc("独立副本仍可修改")}); err != nil {
+	copiedFiles := []skill.FileInput{{Path: "SKILL.md", Content: []byte(strings.Replace(string(doc("独立副本仍可修改")[0].Content), "name: sample", "name: independent-copy", 1))}}
+	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: copy.SkillID, VersionID: copy.ID, SourceVersionID: copy.SourceVersionID, Files: copiedFiles}); err != nil {
 		t.Fatal("source deletion locked copy", err)
 	}
 	list, err := skills.ListSkills(ctx, scope)
@@ -144,10 +143,8 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: copy.SkillID, VersionID: copy.ID, Files: doc("新内容")}); err != nil {
-		t.Fatal(err)
-	}
-	if err = events.AppendEvent(ctx, engine.Event{ExecutionID: "stale", Sequence: 1, Type: "execution.skill.activated", Timestamp: time.Now(), Payload: map[string]any{"skill_id": copy.SkillID, "skill_version_id": copy.ID, "content_sha256": before.ContentSHA256}}); err == nil {
+	staleHash := strings.Repeat("0", len(before.ContentSHA256))
+	if err = events.AppendEvent(ctx, engine.Event{ExecutionID: "stale", Sequence: 1, Type: "execution.skill.activated", Timestamp: time.Now(), Payload: map[string]any{"skill_id": copy.SkillID, "skill_version_id": copy.ID, "content_sha256": staleHash}}); err == nil {
 		t.Fatal("accepted stale content")
 	}
 	tx, err := pool.Begin(ctx)
@@ -191,8 +188,8 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = experts.PublishVersion(ctx, e.ID, ev.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "description": "修改", "enabled": true}); err == nil {
-		t.Fatal("published expert version was mutable")
+	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "description": "修改", "enabled": true}); err != nil {
+		t.Fatalf("unused published expert could not be updated: %v", err)
 	}
 	group, err := experts.CreateExpertGroup(ctx, expert.ExpertGroupInput{ScopeID: scope, ID: "group", Name: "测试组", Tags: []string{}, Config: map[string]any{"version": 1, "description": "汇总", "enabled": true}})
 	if err != nil {
@@ -208,9 +205,6 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	}
 	if _, err = experts.UpdateVersion(ctx, e.ID, ev.ID, map[string]any{"version": 1, "description": "不能改", "enabled": true}); err == nil {
 		t.Fatal("edited expert used by group")
-	}
-	if _, err = experts.UpdateGroupVersion(ctx, group.ID, gv.ID, map[string]any{"version": 1, "description": "修改组", "enabled": true}, members); err == nil {
-		t.Fatal("published expert group version was mutable")
 	}
 	if err = experts.Delete(denied, "expert_group", group.ID, gv.ID); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("group deletion permission: %v", err)
@@ -240,11 +234,15 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)
-	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Timezone: "UTC", Status: inspection.TaskActive, Timeout: time.Minute, TargetLabels: map[string]string{}, MaxTokens: 100, MaxToolCalls: 2}, "")
+	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Status: inspection.TaskActive, Timeout: time.Minute, TargetLabels: map[string]string{}, MaxTokens: 1000, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.CreateManualRun(ctx, task, time.Now(), []string{})
+	var target string
+	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1,'PostgreSQL','inspection-history') RETURNING id`, scope).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.CreateManualRun(ctx, task, time.Now(), []string{target})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +250,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim %v %v", ok, err)
 	}
-	second, err := store.CreateManualRun(ctx, task, time.Now().Add(time.Second), []string{})
+	second, err := store.CreateManualRun(ctx, task, time.Now().Add(time.Second), []string{target})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,13 +266,11 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if run, _, _, err := store.GetRun(ctx, second); err != nil || run.Status != inspection.RunCancelled {
 		t.Fatalf("queued run not cancelled %v %v", run, err)
 	}
-	if err = store.CompleteRun(ctx, first, job.ID, "worker", inspection.ExecutionResult{ReportMarkdown: "已完成", ResultLevel: inspection.ResultNormal}, nil); err != nil {
+	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已完成", ResultLevel: inspection.ResultNormal,
+		TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: "test-execution", EvidenceIDs: []string{"test-evidence"}}}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.FinishJob(ctx, job.ID, "worker", nil); err != nil {
-		t.Fatal(err)
-	}
-	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" {
+	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" || run.Status != inspection.RunSucceeded {
 		t.Fatalf("lost report %v %v", run, err)
 	}
 	if _, err = store.CreateManualRun(ctx, task, time.Now(), nil); err == nil {

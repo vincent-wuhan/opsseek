@@ -2,6 +2,7 @@
 package inspection
 
 import (
+	"slices"
 	"time"
 
 	"opsseek/backend/notification"
@@ -23,6 +24,15 @@ const (
 	ResultWarning  = "warning"
 	ResultCritical = "critical"
 )
+
+// MaxResultLevel preserves the highest severity across batches and attempts.
+func MaxResultLevel(left, right string) string {
+	levels := []string{ResultNormal, ResultReminder, ResultWarning, ResultCritical}
+	if slices.Index(levels, right) > slices.Index(levels, left) {
+		return right
+	}
+	return left
+}
 
 // Task defines a scheduled AI inspection. Description is optional, but when
 // present it is the highest-priority business instruction for the execution.
@@ -54,26 +64,38 @@ type Task struct {
 }
 
 type Run struct {
-	Attempt               int        `json:"-"`
-	ID                    string     `json:"id"`
-	TaskID                string     `json:"task_id"`
-	TaskName              string     `json:"task_name,omitempty"`
-	ScopeID               string     `json:"scope_id"`
-	Trigger               string     `json:"trigger"`
-	Status                string     `json:"status"`
-	WindowStart           time.Time  `json:"window_start"`
-	WindowEnd             time.Time  `json:"window_end"`
-	ReportMarkdown        string     `json:"report_markdown,omitempty"`
-	ResultLevel           string     `json:"result_level"`
-	NotificationRequested bool       `json:"notification_requested"`
-	NotificationReason    string     `json:"notification_reason,omitempty"`
-	ToolCallCount         int        `json:"tool_call_count,omitempty"`
-	TotalTokens           int64      `json:"total_tokens,omitempty"`
-	Partial               bool       `json:"partial,omitempty"`
-	ErrorCode             string     `json:"error_code,omitempty"`
-	ErrorMessage          string     `json:"error_message,omitempty"`
-	StartedAt             *time.Time `json:"started_at,omitempty"`
-	CompletedAt           *time.Time `json:"completed_at,omitempty"`
+	Attempt               int           `json:"-"`
+	ID                    string        `json:"id"`
+	TaskID                string        `json:"task_id"`
+	TaskName              string        `json:"task_name,omitempty"`
+	ScopeID               string        `json:"scope_id"`
+	Trigger               string        `json:"trigger"`
+	Status                string        `json:"status"`
+	WindowStart           time.Time     `json:"window_start"`
+	WindowEnd             time.Time     `json:"window_end"`
+	ReportMarkdown        string        `json:"report_markdown,omitempty"`
+	ResultLevel           string        `json:"result_level"`
+	NotificationRequested bool          `json:"notification_requested"`
+	NotificationReason    string        `json:"notification_reason,omitempty"`
+	ToolCallCount         int           `json:"tool_call_count,omitempty"`
+	TotalTokens           int64         `json:"total_tokens,omitempty"`
+	Partial               bool          `json:"partial,omitempty"`
+	ErrorCode             string        `json:"error_code,omitempty"`
+	ErrorMessage          string        `json:"error_message,omitempty"`
+	StartedAt             *time.Time    `json:"started_at,omitempty"`
+	CompletedAt           *time.Time    `json:"completed_at,omitempty"`
+	TargetStates          []TargetState `json:"target_states,omitempty"`
+	ExecutionIDs          []string      `json:"execution_ids,omitempty"`
+	EvidenceIDs           []string      `json:"evidence_ids,omitempty"`
+}
+
+type TargetState struct {
+	ResourceID  string   `json:"resource_id"`
+	Status      string   `json:"status"`
+	ToolCalls   int      `json:"tool_calls"`
+	ErrorCode   string   `json:"error_code,omitempty"`
+	ExecutionID string   `json:"execution_id,omitempty"`
+	EvidenceIDs []string `json:"evidence_ids,omitempty"`
 }
 
 type Job struct {
@@ -90,6 +112,9 @@ type ExecutionResult struct {
 	TotalTokens           int64
 	Partial               bool
 	Alerts                []AlertInput
+	TargetStates          []TargetState
+	ExecutionIDs          []string
+	EvidenceIDs           []string
 }
 
 type AlertInput struct {

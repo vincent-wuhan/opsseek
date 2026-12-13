@@ -44,9 +44,7 @@ type applicationResourceFocusInput struct {
 }
 
 // sanitizeModelJSON removes database identities from persisted context before
-// it is serialized into a model prompt. The typed diagnostic DTOs prevent IDs
-// for newly-created sessions; this recursive pass also protects sessions
-// created before that contract was tightened.
+// it is serialized into a model prompt. Nested bindings may also contain IDs.
 func sanitizeModelJSON(raw json.RawMessage) (any, error) {
 	var value any
 	if err := json.Unmarshal(raw, &value); err != nil {

@@ -669,20 +669,6 @@ CREATE TABLE diagnosis_evidence (
     CONSTRAINT diagnosis_evidence_summary_check CHECK ((jsonb_typeof(summary) = 'object'::text))
 );
 
-CREATE TABLE diagnosis_hypotheses (
-    id text DEFAULT gen_random_uuid()::text NOT NULL,
-    session_id text NOT NULL,
-    statement text NOT NULL,
-    status text NOT NULL,
-    confidence numeric(4,3) DEFAULT 0 NOT NULL,
-    evidence_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT diagnosis_hypotheses_confidence_check CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric))),
-    CONSTRAINT diagnosis_hypotheses_statement_check CHECK (((length(statement) >= 1) AND (length(statement) <= 4000))),
-    CONSTRAINT diagnosis_hypotheses_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'supported'::text, 'rejected'::text, 'needs_verification'::text])))
-);
-
 CREATE TABLE diagnosis_messages (
     id text DEFAULT gen_random_uuid()::text NOT NULL,
     session_id text NOT NULL,
@@ -690,7 +676,7 @@ CREATE TABLE diagnosis_messages (
     content text NOT NULL,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT diagnosis_messages_content_check CHECK ((length(content) <= 16000)),
+    CONSTRAINT diagnosis_messages_content_check CHECK (length(content) <= CASE WHEN role='assistant' THEN 131072 ELSE 16000 END),
     CONSTRAINT diagnosis_messages_role_check CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text, 'system'::text])))
 );
 
@@ -728,7 +714,7 @@ CREATE TABLE diagnosis_reports (
     recommendations jsonb DEFAULT '[]'::jsonb NOT NULL,
     evidence_ids text[] DEFAULT '{}'::text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT diagnosis_reports_conclusion_check CHECK ((length(conclusion) <= 8000)),
+    CONSTRAINT diagnosis_reports_conclusion_check CHECK (length(conclusion) <= 131072),
     CONSTRAINT diagnosis_reports_recommendations_check CHECK ((jsonb_typeof(recommendations) = 'array'::text)),
     CONSTRAINT diagnosis_reports_status_check CHECK ((status = ANY (ARRAY['succeeded'::text, 'warning'::text, 'failed'::text])))
 );
@@ -978,7 +964,6 @@ CREATE TABLE inspection_runs (
     trigger text NOT NULL,
     status text DEFAULT 'queued'::text NOT NULL,
     task_snapshot jsonb NOT NULL,
-    target_snapshot jsonb DEFAULT '[]'::jsonb NOT NULL,
     report_markdown text DEFAULT ''::text NOT NULL,
     result_level text DEFAULT 'normal'::text NOT NULL,
     notification_requested boolean DEFAULT false NOT NULL,
@@ -995,7 +980,6 @@ CREATE TABLE inspection_runs (
     CONSTRAINT inspection_runs_task_snapshot_check CHECK ((jsonb_typeof(task_snapshot) = 'object'::text)),
     CONSTRAINT inspection_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT inspection_runs_result_level_check CHECK ((result_level = ANY (ARRAY['normal'::text, 'reminder'::text, 'warning'::text, 'critical'::text]))),
-    CONSTRAINT inspection_runs_target_snapshot_check CHECK ((jsonb_typeof(target_snapshot) = 'array'::text)),
     CONSTRAINT inspection_runs_trigger_check CHECK ((trigger = ANY (ARRAY['schedule'::text, 'manual'::text, 'debug'::text, 'retry'::text])))
 );
 
@@ -1321,7 +1305,7 @@ CREATE TABLE provider_scope_bindings (
 );
 
 CREATE TABLE providers (
-    id text NOT NULL,
+    id text PRIMARY KEY,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_id text NOT NULL,
     name text NOT NULL,
@@ -1663,9 +1647,9 @@ INSERT INTO engine_capability_terms VALUES ('检索增强', NULL, '2026-10-22 01
 INSERT INTO engine_capability_terms VALUES ('工作流编排', NULL, '2026-10-22 01:22:40.44285+00');
 INSERT INTO engine_capability_terms VALUES ('流式事件', NULL, '2026-10-22 01:22:40.44285+00');
 
-INSERT INTO engine_scope_bindings VALUES ('2817fc61-c924-4760-84a7-06a0d3f8995f', 'a6689eb4-6fad-415f-87b4-d436d54d4cdc', 'general', NULL, '2026-10-22 01:22:40.306365+00', '2026-10-22 01:22:40.306365+00');
+INSERT INTO engine_scope_bindings (scope_id, engine_id, tag, created_at, updated_at) VALUES ('2817fc61-c924-4760-84a7-06a0d3f8995f', 'a6689eb4-6fad-415f-87b4-d436d54d4cdc', 'general', '2026-10-22 01:22:40.306365+00', '2026-10-22 01:22:40.306365+00');
 
-INSERT INTO engines VALUES ('a6689eb4-6fad-415f-87b4-d436d54d4cdc', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'OpsSeek Engine', '统一承载诊断、巡检、技能和工作流的智能执行引擎。', 'lucide:Cpu', '{"capabilities": ["智能体循环", "上下文编排", "工具调用", "工具网关", "技能编排", "专家路由", "结构化输出", "检索增强", "工作流编排", "流式事件"]}', 'active', '2026-10-22 01:22:40.306365+00', '2026-10-22 01:22:40.306365+00', NULL);
+INSERT INTO engines (id, tenant_id, scope_id, name, description, icon, config, status, created_at, updated_at) VALUES ('a6689eb4-6fad-415f-87b4-d436d54d4cdc', 'default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'OpsSeek Engine', '统一承载诊断、巡检、技能和工作流的智能执行引擎。', 'lucide:Cpu', '{"capabilities": ["智能体循环", "上下文编排", "工具调用", "工具网关", "技能编排", "专家路由", "结构化输出", "检索增强", "工作流编排", "流式事件"]}', 'active', '2026-10-22 01:22:40.306365+00', '2026-10-22 01:22:40.306365+00');
 
 INSERT INTO platforms (id, scope_id, name, created_at, updated_at, deleted_at, icon) VALUES ('default', '2817fc61-c924-4760-84a7-06a0d3f8995f', 'OpsSeek', '2026-10-22 01:22:31.617466+00', '2026-10-22 01:22:31.617466+00', NULL, 'lucide:Building2');
 
@@ -1705,7 +1689,7 @@ INSERT INTO resource_schemas VALUES ('70bfed51-bd3a-4bf2-8b43-30fb68054868', 'Po
 INSERT INTO resource_schemas VALUES ('48c80d07-04e0-4ba8-8743-03986df4c4f4', 'Endpoint', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '服务端点', '业务应用对外提供的访问端点。', 'lucide:ArrowLeftRight');
 INSERT INTO resource_schemas VALUES ('52de74a8-a528-41cb-ad07-117ab1a28559', 'Prometheus', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Prometheus', 'Prometheus 指标查询和告警来源。', 'lucide:Activity');
 INSERT INTO resource_schemas VALUES ('1eeeff00-3fb1-4caa-bb9f-799def2404df', 'Loki', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tenant_id": {"type": "string", "title": "租户 ID"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Loki', 'Loki 日志查询来源。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('27625acc-687a-447c-9169-68982682b1cb', 'KnowledgeBase', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["documents"], "properties": {"documents": {"type": "array", "items": {"type": "object", "required": ["id", "content"], "properties": {"id": {"type": "string", "maxLength": 200, "minLength": 1}, "title": {"type": "string", "maxLength": 500}, "content": {"type": "string", "maxLength": 200000, "minLength": 1}, "metadata": {"type": "object"}, "source_uri": {"type": "string", "maxLength": 2000}}, "additionalProperties": false}, "maxItems": 10000}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:35.732849+00', '知识库', '按 Scope 管理、可检索并提供引用的知识文档集合。', 'lucide:BookOpen');
+INSERT INTO resource_schemas VALUES ('27625acc-687a-447c-9169-68982682b1cb', 'KnowledgeBase', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["embedding_provider_id", "embedding_model", "documents"], "properties": {"embedding_provider_id": {"type": "string", "minLength": 1, "title": "向量模型 Provider ID", "description": "选择已启用并授予当前 Scope 使用权限的 embedding Provider。"}, "embedding_model": {"type": "string", "minLength": 1, "title": "向量模型", "description": "模型需声明 embedding 能力并支持 1536 维输出。"}, "documents": {"type": "array", "items": {"type": "object", "required": ["id", "content"], "properties": {"id": {"type": "string", "maxLength": 200, "minLength": 1}, "title": {"type": "string", "maxLength": 500}, "content": {"type": "string", "maxLength": 200000, "minLength": 1}, "metadata": {"type": "object"}, "updated_at": {"type": "string", "format": "date-time"}, "source_uri": {"type": "string", "maxLength": 2000}}, "additionalProperties": false}, "maxItems": 10000}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:35.732849+00', '知识库', '按 Scope 管理、可索引并提供可追溯片段的知识文档集合。', 'lucide:BookOpen');
 INSERT INTO resource_schemas VALUES ('733f64fd-8296-4002-98a3-f938c1c5d081', 'OceanBase', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "mode": {"enum": ["mysql", "oracle"], "type": "string", "title": "兼容模式", "default": "mysql"}, "port": {"type": "integer", "title": "端口", "default": 2883, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库名"}, "service_name": {"type": "string", "title": "Service Name"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'OceanBase', 'OceanBase database resource with unified MySQL and Oracle mode access.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('c4531680-54f3-4d8a-96ba-b8bc76bca495', 'Host', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'Host', 'Host connection resource.', 'lucide:Server');
 INSERT INTO resource_schemas VALUES ('dec79f55-80ae-4b19-a9a9-154a8de4856a', 'Docker', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'Docker', 'Docker Engine resource.', 'iconify:simple-icons:docker');
@@ -1978,9 +1962,6 @@ ALTER TABLE ONLY diagnosis_events
 ALTER TABLE ONLY diagnosis_evidence
     ADD CONSTRAINT diagnosis_evidence_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY diagnosis_hypotheses
-    ADD CONSTRAINT diagnosis_hypotheses_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY diagnosis_messages
     ADD CONSTRAINT diagnosis_messages_pkey PRIMARY KEY (id);
 
@@ -2140,9 +2121,6 @@ ALTER TABLE ONLY projects
 ALTER TABLE ONLY provider_scope_bindings
     ADD CONSTRAINT provider_scope_bindings_pkey PRIMARY KEY (scope_id, tag);
 
-ALTER TABLE ONLY providers
-    ADD CONSTRAINT providers_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY repository_bundles
     ADD CONSTRAINT repository_bundles_pkey PRIMARY KEY (resource_id);
 
@@ -2270,8 +2248,6 @@ CREATE INDEX diagnosis_events_session_idx ON diagnosis_events USING btree (sessi
 CREATE INDEX diagnosis_evidence_run_idx ON diagnosis_evidence USING btree (run_id, created_at, id);
 
 CREATE INDEX diagnosis_evidence_session_idx ON diagnosis_evidence USING btree (session_id, created_at, id);
-
-CREATE INDEX diagnosis_hypotheses_session_idx ON diagnosis_hypotheses USING btree (session_id, created_at, id);
 
 CREATE INDEX diagnosis_messages_session_idx ON diagnosis_messages USING btree (session_id, created_at, id);
 
@@ -2580,9 +2556,6 @@ ALTER TABLE ONLY diagnosis_evidence
 
 ALTER TABLE ONLY diagnosis_evidence
     ADD CONSTRAINT diagnosis_evidence_target_resource_id_fkey FOREIGN KEY (target_resource_id) REFERENCES resources(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY diagnosis_hypotheses
-    ADD CONSTRAINT diagnosis_hypotheses_session_id_fkey FOREIGN KEY (session_id) REFERENCES diagnosis_sessions(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY diagnosis_messages
     ADD CONSTRAINT diagnosis_messages_session_id_fkey FOREIGN KEY (session_id) REFERENCES diagnosis_sessions(id) ON DELETE CASCADE;

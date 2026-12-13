@@ -1,10 +1,14 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,6 +18,126 @@ import (
 	"google.golang.org/genai"
 	"opsseek/backend/authorization"
 )
+
+const embeddingDimensions = 1536
+
+type embeddingResponse struct {
+	Data []struct {
+		Index     int       `json:"index"`
+		Embedding []float32 `json:"embedding"`
+	} `json:"data"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// Embed uses the configured Provider credential, capability declaration,
+// concurrency lease, and timeout for OpenAI-compatible embedding endpoints.
+func (s *Service) Embed(ctx context.Context, scopeID, providerID, modelName string, input []string) ([][]float32, error) {
+	if len(input) == 0 || len(input) > 64 {
+		return nil, invalid("embedding batch must contain 1 to 64 texts")
+	}
+	resolved, err := s.resolveEmbeddingProvider(ctx, scopeID, providerID, modelName)
+	if err != nil {
+		return nil, err
+	}
+	if resolved.Provider.Config.ProviderType == "anthropic" || protocolFor(resolved.Provider.Config) != "chat_completions" {
+		return nil, invalid("selected Provider model does not support OpenAI-compatible embeddings")
+	}
+	release := func() {}
+	if gate, ok := s.providers.(ProviderExecutionGate); ok {
+		release, err = gate.AcquireProviderSlot(ctx, resolved.Provider.ID, resolved.Provider.Config.MaxConcurrency, resolved.Provider.Config.RateLimitPerMinute)
+		if err != nil {
+			return nil, err
+		}
+	}
+	defer release()
+	type requestBody struct {
+		Model      string   `json:"model"`
+		Input      []string `json:"input"`
+		Dimensions int      `json:"dimensions"`
+	}
+	body, err := json.Marshal(requestBody{Model: resolved.Model.Name, Input: input, Dimensions: embeddingDimensions})
+	if err != nil {
+		return nil, err
+	}
+	base, err := url.Parse(strings.TrimRight(resolved.Provider.Config.BaseURL, "/") + "/embeddings")
+	if err != nil {
+		return nil, invalid("embedding Provider URL is invalid")
+	}
+	timeout := providerTimeout(resolved.Provider.Config.TimeoutSeconds)
+	requestCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, base.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if resolved.APIKey != "" {
+		request.Header.Set("Authorization", "Bearer "+resolved.APIKey)
+	}
+	response, err := providerHTTPClient(resolved.Provider.Config.TimeoutSeconds).Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("request embeddings: %w", err)
+	}
+	defer response.Body.Close()
+	encoded, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("embedding Provider returned HTTP %d", response.StatusCode)
+	}
+	var decoded embeddingResponse
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return nil, fmt.Errorf("decode embedding response: %w", err)
+	}
+	if decoded.Error != nil || len(decoded.Data) != len(input) {
+		return nil, errors.New("embedding Provider returned an incomplete response")
+	}
+	result := make([][]float32, len(input))
+	for _, item := range decoded.Data {
+		if item.Index < 0 || item.Index >= len(input) || len(item.Embedding) != embeddingDimensions {
+			return nil, errors.New("embedding Provider must return 1536-dimensional vectors")
+		}
+		result[item.Index] = item.Embedding
+	}
+	for _, vector := range result {
+		if len(vector) != embeddingDimensions {
+			return nil, errors.New("embedding Provider returned a missing vector")
+		}
+		var norm float64
+		for _, value := range vector {
+			if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
+				return nil, errors.New("embedding Provider returned a non-finite vector value")
+			}
+			norm += float64(value) * float64(value)
+		}
+		if norm == 0 {
+			return nil, errors.New("embedding Provider returned a zero vector")
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) resolveEmbeddingProvider(ctx context.Context, scopeID, providerID, modelName string) (ResolvedProvider, error) {
+	scopeID, providerID, modelName = strings.TrimSpace(scopeID), strings.TrimSpace(providerID), strings.TrimSpace(modelName)
+	if scopeID == "" || providerID == "" || modelName == "" || !allowsScope(ctx, scopeID) {
+		return ResolvedProvider{}, authorization.ErrForbidden
+	}
+	provider, err := s.readProvider(ctx, providerID, true)
+	if err != nil {
+		return ResolvedProvider{}, err
+	}
+	if !allowsScope(ctx, provider.ScopeID) {
+		return ResolvedProvider{}, authorization.ErrForbidden
+	}
+	selected, ok := findEnabledModel(provider.Config.Models, modelName)
+	if !ok || !slices.Contains(selected.Capabilities, "embedding") {
+		return ResolvedProvider{}, invalid("selected model lacks embedding capability")
+	}
+	return s.attachCredential(ctx, ResolvedProvider{ProviderID: provider.ID, ProviderName: provider.Name, Provider: provider, Model: selected})
+}
 
 type Service struct {
 	store     Store

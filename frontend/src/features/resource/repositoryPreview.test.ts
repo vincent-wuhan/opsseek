@@ -61,9 +61,15 @@ describe('repository preview tree', () => {
       { path: 'README.md', type: 'file', size: 5 }
     ]);
 
-    expect(tree[0]).toMatchObject({ path: 'src', type: 'directory', children: [] });
+    expect(tree[0]).toMatchObject({
+      path: 'src',
+      type: 'directory',
+      children: []
+    });
     expect(
-      visibleRepositoryPreviewNodes(tree, new Set(['src'])).map(({ path }) => path)
+      visibleRepositoryPreviewNodes(tree, new Set(['src'])).map(
+        ({ path }) => path
+      )
     ).toEqual(['src', 'README.md']);
   });
 

@@ -85,16 +85,21 @@
           ariaLabel="关联 MCP"
           on:change={selectMCP}
         />
-        <button class="agent-advanced-link" type="button" on:click={() => { connectionOverride = !connectionOverride; onConfigurationChange(); }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button>
+        <button
+          class="agent-advanced-link"
+          type="button"
+          on:click={() => {
+            connectionOverride = !connectionOverride;
+            onConfigurationChange();
+          }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button
+        >
       </div>
       <p class="docker-field-help">
         资源子类型已经决定 Agent 接入方式；MCP 只提供工具传输路径。
       </p>
       {#if !mcpServers.length}
         <div class="docker-agent-empty" role="status">
-          <strong>没有可用的 MCP</strong><span
-            >请先创建并启用一个 MCP。</span
-          >
+          <strong>没有可用的 MCP</strong><span>请先创建并启用一个 MCP。</span>
         </div>
       {/if}
     </div>
@@ -139,10 +144,16 @@
         <legend>Kubeconfig 配置</legend>
         <div class="docker-form-grid docker-tls-grid">
           <div class="docker-tls-certificate-row kubernetes-kubeconfig-row">
-            <label class:invalid={(configurationAttempted && !kubeconfig.trim()) || Boolean(fileError)}>
+            <label
+              class:invalid={(configurationAttempted && !kubeconfig.trim()) ||
+                Boolean(fileError)}
+            >
               <span class="docker-credential-label">
                 <span
-                  >Kubeconfig{#if !credentialConfigured}<i class="required-mark" aria-hidden="true">*</i>{/if}</span
+                  >Kubeconfig{#if !credentialConfigured}<i
+                      class="required-mark"
+                      aria-hidden="true">*</i
+                    >{/if}</span
                 >
                 <span class="docker-file-picker">
                   {#if selectedFileName}<small>{selectedFileName}</small>{/if}
@@ -168,12 +179,16 @@
                 on:input={onConfigurationChange}
                 rows={6}
                 required={!credentialConfigured}
-                placeholder={credentialConfigured ? '已导入；留空可保留当前凭据，导入新文件可替换' : '粘贴 kubeconfig 文本或 Base64 编码'}
+                placeholder={credentialConfigured
+                  ? '已导入；留空可保留当前凭据，导入新文件可替换'
+                  : '粘贴 kubeconfig 文本或 Base64 编码'}
                 spellcheck={false}
               />
               {#if fileError}<small class="field-error">{fileError}</small>{/if}
             </label>
-            {#if credentialConfigured}<small class="docker-field-help">Kubeconfig 已导入并加密保存；留空不会覆盖现有凭据。</small>{/if}
+            {#if credentialConfigured}<small class="docker-field-help"
+                >Kubeconfig 已导入并加密保存；留空不会覆盖现有凭据。</small
+              >{/if}
           </div>
         </div>
       </fieldset>

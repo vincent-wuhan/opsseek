@@ -1859,19 +1859,44 @@
 }
 
 @media (max-width: 780px) {
-  .project-area-toolbar { gap: 6px; padding: 0 8px; }
-  .project-area-tabs { flex-basis: 178px; width: 178px; }
-  .project-area-tabs button { gap: 5px; padding: 0 8px; }
-  .project-area-actions { gap: 5px; }
+  .project-area-toolbar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .project-area-tabs {
+    flex-basis: 178px;
+    width: 178px;
+  }
+  .project-area-tabs button {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  .project-area-actions {
+    gap: 5px;
+  }
 }
 
 @media (max-width: 560px) {
-  .project-area-toolbar { gap: 5px; }
-  .project-area-tabs { flex-basis: 142px; width: 142px; }
-  .project-area-tabs button { gap: 4px; padding: 0 5px; }
-  .project-area-search-wrap { flex-basis: 24px; }
-  .project-area-actions { gap: 3px; }
-  .project-area-actions > .muted { display: none; }
+  .project-area-toolbar {
+    gap: 5px;
+  }
+  .project-area-tabs {
+    flex-basis: 142px;
+    width: 142px;
+  }
+  .project-area-tabs button {
+    gap: 4px;
+    padding: 0 5px;
+  }
+  .project-area-search-wrap {
+    flex-basis: 24px;
+  }
+  .project-area-actions {
+    gap: 3px;
+  }
+  .project-area-actions > .muted {
+    display: none;
+  }
   .project-area-actions > button {
     width: 30px;
     min-width: 30px;
@@ -1926,7 +1951,8 @@
   min-width: 0;
 }
 
-.map-side-column.topology-configuring:has(> .topology-config-overlay) > .map-side-panel {
+.map-side-column.topology-configuring:has(> .topology-config-overlay)
+  > .map-side-panel {
   display: none;
 }
 

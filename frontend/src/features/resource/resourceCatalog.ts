@@ -28,7 +28,7 @@ export const resourceCategoryOptions: Record<string, string[]> = {
   全部: [],
   Artifact: ['Generic', 'Docker', 'Helm'],
   Repository: ['Git', 'Bundle'],
-  KnowledgeBase: ['Document'],
+  KnowledgeBase: ['Direct', 'Agent'],
   Host: ['Direct', 'Agent'],
   Docker: ['Direct', 'Agent'],
   Kubernetes: ['Direct', 'Agent'],
@@ -178,7 +178,9 @@ export function resourceDomainFor(resource: ResourceShape | string) {
   const category = resourceCategoryFor(
     typeof resource === 'string' ? { kind: resource } : resource
   );
-  return resourceCatalogDomains[kind] ?? resourceCatalogDomains[category] ?? '其他类';
+  return (
+    resourceCatalogDomains[kind] ?? resourceCatalogDomains[category] ?? '其他类'
+  );
 }
 
 export function connectorCapabilityName(capability: ConnectorCapability) {
@@ -204,7 +206,6 @@ export function resourceCategoryFor(resource: ResourceShape) {
 export function resourceSubtypeFor(resource: ResourceShape) {
   const fallback: Record<string, string> = {
     Artifact: 'Generic',
-    KnowledgeBase: 'Document',
     Kubernetes: 'Direct',
     Nacos: 'Direct',
     Nginx: 'Direct',
@@ -238,6 +239,7 @@ export function resourceSubtypeFor(resource: ResourceShape) {
   if (
     [
       'Host',
+      'KnowledgeBase',
       'Docker',
       'Kubernetes',
       'Nacos',
@@ -395,7 +397,8 @@ export function resourceEndpointFor(resource: ResourceShape) {
     );
   }
   if (resource.kind === 'NATS') {
-    if (String(resource.subtype ?? '').toLowerCase() === 'agent') return 'MCP 代理';
+    if (String(resource.subtype ?? '').toLowerCase() === 'agent')
+      return 'MCP 代理';
     return String(resource.config?.url ?? '').trim() || '未设置 NATS 地址';
   }
   if (resource.kind === 'MinIO') {
@@ -433,11 +436,14 @@ export function resourceEndpointFor(resource: ResourceShape) {
     return brokers.length ? brokers.join(', ') : '未设置 Kafka Broker';
   }
   if (resource.kind === 'RocketMQ') {
-    if (String(resource.subtype ?? '').toLowerCase() === 'agent') return 'MCP 代理';
+    if (String(resource.subtype ?? '').toLowerCase() === 'agent')
+      return 'MCP 代理';
     const nameservers = Array.isArray(resource.config?.namesrv_addrs)
       ? resource.config.namesrv_addrs.map(String).filter(Boolean)
       : [];
-    return nameservers.length ? nameservers.join(', ') : '未设置 RocketMQ NameServer';
+    return nameservers.length
+      ? nameservers.join(', ')
+      : '未设置 RocketMQ NameServer';
   }
   if (resource.kind === 'MongoDB') {
     if (String(resource.subtype ?? '').toLowerCase() === 'agent')

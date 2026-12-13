@@ -91,7 +91,9 @@
     if (open) void positionMenu();
   }
 
-  function normalizedScopeType(value = ''): 'platform' | 'team' | 'project' | 'scope' {
+  function normalizedScopeType(
+    value = ''
+  ): 'platform' | 'team' | 'project' | 'scope' {
     return value === 'platform' || value === 'team' || value === 'project'
       ? value
       : 'scope';
@@ -147,8 +149,10 @@
           )}
           <button
             class="resource-binding-picker-option"
-            class:runtime-binding-option={resourceDomainFor(resource.kind) === '运行时'}
-            class:resource-binding-option={resourceDomainFor(resource.kind) !== '运行时'}
+            class:runtime-binding-option={resourceDomainFor(resource.kind) ===
+              '运行时'}
+            class:resource-binding-option={resourceDomainFor(resource.kind) !==
+              '运行时'}
             class:selected={resource.id === selectedResourceId}
             type="button"
             role="option"
@@ -156,23 +160,27 @@
             on:click|stopPropagation={() => select(resource.id)}
           >
             <span
-              class:project-runtime-icon={resourceDomainFor(resource.kind) === '运行时'}
-              class:project-resource-icon={resourceDomainFor(resource.kind) !== '运行时'}
-            ><ResourceBrandIcon
-              {resource}
-              fallback={resourceCategoryIcon(resource.kind)}
-              size={17}
-              brandOnly
-              monochrome
-            /></span>
+              class:project-runtime-icon={resourceDomainFor(resource.kind) ===
+                '运行时'}
+              class:project-resource-icon={resourceDomainFor(resource.kind) !==
+                '运行时'}
+              ><ResourceBrandIcon
+                {resource}
+                fallback={resourceCategoryIcon(resource.kind)}
+                size={17}
+                brandOnly
+                monochrome
+              /></span
+            >
             <span class="resource-binding-picker-option-copy">
               <span class="resource-binding-picker-option-title">
                 <strong>{resource.name}</strong>
-                <span class={`resource-catalog-tag resource-catalog-tag-${tagClass}`}
+                <span
+                  class={`resource-catalog-tag resource-catalog-tag-${tagClass}`}
                   >{tag}</span
                 >
               </span>
-            <small>{resource.kind} · {resourceSubtypeFor(resource)}</small>
+              <small>{resource.kind} · {resourceSubtypeFor(resource)}</small>
             </span>
             <ScopeLevelBadge
               className="resource-binding-level-badge"
@@ -184,7 +192,9 @@
                 class="resource-binding-picker-check"
               />{/if}
           </button>
-        {:else}<div class="resource-binding-picker-empty">没有可选资源</div>{/each}
+        {:else}<div class="resource-binding-picker-empty">
+            没有可选资源
+          </div>{/each}
       </div>
     </div>
   {/if}

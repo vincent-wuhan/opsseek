@@ -21,12 +21,16 @@
   --action-icon-fg: var(--theme-danger);
   color: var(--action-icon-fg);
 }
-.edit-action:is(:hover, :focus-visible, :active):not(:disabled):not([aria-disabled='true']) {
+.edit-action:is(:hover, :focus-visible, :active):not(:disabled):not(
+    [aria-disabled='true']
+  ) {
   --action-icon-fg: var(--theme-icon-fg);
   --action-icon-bg: var(--edit-action-hover-bg, var(--theme-bg-selected));
   background: var(--action-icon-bg);
 }
-:is(.delete-action, .danger-action):is(:hover, :focus-visible, :active):not(:disabled):not([aria-disabled='true']) {
+:is(.delete-action, .danger-action):is(:hover, :focus-visible, :active):not(
+    :disabled
+  ):not([aria-disabled='true']) {
   --action-icon-bg: var(--theme-bg-danger-soft);
   background: var(--action-icon-bg);
 }

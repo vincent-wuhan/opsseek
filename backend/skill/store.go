@@ -500,7 +500,9 @@ WHERE skill_id=$1::text AND deleted_at IS NULL ORDER BY version DESC LIMIT 1`, s
 	if err != nil {
 		return Version{}, err
 	}
-	if current.SourceVersionID != latestPublished {
+	// A first draft produced by Copy may name a version from another skill
+	// as provenance. The new skill has no published version of its own yet.
+	if latestPublished != "" && current.SourceVersionID != latestPublished {
 		return Version{}, invalid("draft skill version is not based on the current published version")
 	}
 	return current, nil

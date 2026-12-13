@@ -17,9 +17,7 @@
       value: resource.id,
       label: `${resource.name} · ${String(resource.config?.url ?? '未设置地址')}`
     })),
-    ...(allowAdd
-      ? [{ value: '__add_mcp_server__', label: '新增 MCP' }]
-      : [])
+    ...(allowAdd ? [{ value: '__add_mcp_server__', label: '新增 MCP' }] : [])
   ];
 </script>
 

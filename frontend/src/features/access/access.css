@@ -492,9 +492,7 @@
 .access-scope-root.active {
   color: var(--theme-fg);
 }
-:root:not([data-theme='dark'])
-  .access-scope-team-row.active
-  .scope-tree-select,
+:root:not([data-theme='dark']) .access-scope-team-row.active .scope-tree-select,
 :root:not([data-theme='dark']) .access-scope-project-row.active {
   color: var(--theme-fg);
 }

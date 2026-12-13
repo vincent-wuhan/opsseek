@@ -71,7 +71,11 @@
       const query = catalogQuery.trim().toLowerCase();
       const hasQuery = Boolean(query);
       const hasTags = selectedCatalogTags.length > 0;
-      const matchesQuery = [categoryName, resourceDomainFor(categoryName), ...tags]
+      const matchesQuery = [
+        categoryName,
+        resourceDomainFor(categoryName),
+        ...tags
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query);
@@ -177,71 +181,78 @@
               [group.domain]: !expandedDomains[group.domain]
             })}
         >
-          <svelte:component this={domainIcons[group.domain as keyof typeof domainIcons]} size={13} aria-hidden="true" />
+          <svelte:component
+            this={domainIcons[group.domain as keyof typeof domainIcons]}
+            size={13}
+            aria-hidden="true"
+          />
           <strong>{group.domain}</strong>
         </button>
         {#if expandedDomains[group.domain]}
-        {#each group.categories as [categoryName, subtypes]}
-        <div class="catalog-category">
-        <button
-          class:active={category === categoryName && subtype === '全部'}
-          class="catalog-category-button"
-          type="button"
-          on:click={() => select(categoryName)}
-        >
-          <span class="catalog-name"
-            ><span class="catalog-icon"
-              ><ResourceBrandIcon
-                resource={{ kind: categoryName }}
-                fallback={resourceCategoryIcon(categoryName)}
-                size={20}
-                brandOnly
-                monochrome
-              /></span
-            >{categoryName}{#each resourceCatalogTagsFor(categoryName) as tag}<em
-                class={`resource-catalog-tag resource-catalog-tag-${resourceCatalogTagClass(tag)}`}
-                >{tag}</em
-              >{/each}</span
-          >
-          <span
-            >{resources.filter(
-              (item) => resourceCategoryFor(item) === categoryName
-            ).length}</span
-          >
-        </button>
-        {#if expandedCategory === categoryName}
-          <div class="catalog-subtypes">
-            {#each subtypes as subtypeName}
+          {#each group.categories as [categoryName, subtypes]}
+            <div class="catalog-category">
               <button
-                class:active={category === categoryName &&
-                  subtype === subtypeName}
+                class:active={category === categoryName && subtype === '全部'}
+                class="catalog-category-button"
                 type="button"
-                on:click={() => select(categoryName, subtypeName)}
+                on:click={() => select(categoryName)}
               >
                 <span class="catalog-name"
-                  ><span class="catalog-icon subtype-icon"
+                  ><span class="catalog-icon"
                     ><ResourceBrandIcon
-                      resource={{ kind: categoryName, subtype: subtypeName }}
+                      resource={{ kind: categoryName }}
                       fallback={resourceCategoryIcon(categoryName)}
-                      size={15}
+                      size={20}
                       brandOnly
                       monochrome
                     /></span
-                  >{subtypeName}</span
+                  >{categoryName}{#each resourceCatalogTagsFor(categoryName) as tag}<em
+                      class={`resource-catalog-tag resource-catalog-tag-${resourceCatalogTagClass(tag)}`}
+                      >{tag}</em
+                    >{/each}</span
                 >
                 <span
                   >{resources.filter(
-                    (item) =>
-                      resourceCategoryFor(item) === categoryName &&
-                      resourceSubtypeFor(item) === subtypeName
+                    (item) => resourceCategoryFor(item) === categoryName
                   ).length}</span
                 >
               </button>
-            {/each}
-          </div>
-        {/if}
-        </div>
-        {/each}
+              {#if expandedCategory === categoryName}
+                <div class="catalog-subtypes">
+                  {#each subtypes as subtypeName}
+                    <button
+                      class:active={category === categoryName &&
+                        subtype === subtypeName}
+                      type="button"
+                      on:click={() => select(categoryName, subtypeName)}
+                    >
+                      <span class="catalog-name"
+                        ><span class="catalog-icon subtype-icon"
+                          ><ResourceBrandIcon
+                            resource={{
+                              kind: categoryName,
+                              subtype: subtypeName
+                            }}
+                            fallback={resourceCategoryIcon(categoryName)}
+                            size={15}
+                            brandOnly
+                            monochrome
+                          /></span
+                        >{subtypeName}</span
+                      >
+                      <span
+                        >{resources.filter(
+                          (item) =>
+                            resourceCategoryFor(item) === categoryName &&
+                            resourceSubtypeFor(item) === subtypeName
+                        ).length}</span
+                      >
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
         {/if}
       </section>
     {/each}

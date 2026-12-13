@@ -280,7 +280,13 @@ func conditionMatches(actual string, condition RuleCondition) bool {
 }
 
 func ruleIsActiveAt(rule NotificationRule, now time.Time) bool {
-	now = now.In(time.Local)
+	return ruleIsActiveAtLocation(rule, now, time.Local)
+}
+
+func ruleIsActiveAtLocation(rule NotificationRule, now time.Time, location *time.Location) bool {
+	if location != nil {
+		now = now.In(location)
+	}
 	if len(rule.ActiveDays) > 0 {
 		isWeekend := now.Weekday() == time.Saturday || now.Weekday() == time.Sunday
 		today := now.Format("2006-01-02")

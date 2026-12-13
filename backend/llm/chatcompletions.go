@@ -84,6 +84,10 @@ func NewChatCompletionsModel(config ChatCompletionsConfig) (*ChatCompletionsMode
 
 func (m *ChatCompletionsModel) Name() string { return m.name }
 
+func (m *ChatCompletionsModel) Capabilities() model.Capabilities {
+	return model.Capabilities{AcceptsOutputSchemaAndTools: true}
+}
+
 func (m *ChatCompletionsModel) GenerateContent(ctx context.Context, request *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		payload, err := m.buildRequest(request, stream)

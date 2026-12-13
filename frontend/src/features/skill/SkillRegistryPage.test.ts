@@ -317,9 +317,11 @@ it.each([
       document.querySelectorAll('thead th')
     ).findIndex((header) => header.textContent?.trim() === '引用');
     expect(
-      document.querySelector(
-        `tbody tr:not(.expandable-table-details-row) td:nth-child(${referenceColumn + 1})`
-      )?.textContent?.trim()
+      document
+        .querySelector(
+          `tbody tr:not(.expandable-table-details-row) td:nth-child(${referenceColumn + 1})`
+        )
+        ?.textContent?.trim()
     ).toBe(String(count));
     const button = document.querySelector<HTMLButtonElement>(
       '[aria-label="查看 数据库技能 的引用"]'

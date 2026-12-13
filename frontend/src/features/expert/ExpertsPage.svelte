@@ -32,7 +32,10 @@
   } from '../../lib/api';
   import type { ScopeChoice } from '../../lib/scope';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
-  import { resourceCatalogDomains, resourceCatalogTagOptions } from '../resource/resourceCatalog';
+  import {
+    resourceCatalogDomains,
+    resourceCatalogTagOptions
+  } from '../resource/resourceCatalog';
 
   export let profiles: ExpertCatalogItem[] = [];
   export let resources: Resource[] = [];
@@ -77,32 +80,49 @@
   let memberResponsibilities: Record<string, string> = {};
   let loadedGroupScope = '';
 
-  $: allExpertKinds = (!showExperts && !showGroups) || (showExperts && showGroups);
-  $: filteredProfiles = allExpertKinds || showExperts ? profiles.filter((item) =>
-    `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
-      .toLowerCase()
-      .includes(query.trim().toLowerCase())
-  ) : [];
-  $: filteredGroups = allExpertKinds || showGroups ? groups.filter((item) =>
-    `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
-      .toLowerCase()
-      .includes(query.trim().toLowerCase())
-  ) : [];
+  $: allExpertKinds =
+    (!showExperts && !showGroups) || (showExperts && showGroups);
+  $: filteredProfiles =
+    allExpertKinds || showExperts
+      ? profiles.filter((item) =>
+          `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
+            .toLowerCase()
+            .includes(query.trim().toLowerCase())
+        )
+      : [];
+  $: filteredGroups =
+    allExpertKinds || showGroups
+      ? groups.filter((item) =>
+          `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
+            .toLowerCase()
+            .includes(query.trim().toLowerCase())
+        )
+      : [];
   $: selectedProfile = profiles.find((item) => item.id === selectedId) ?? null;
   $: selectedVersion =
     versions.find((item) => item.id === selectedVersionId) ?? null;
-  $: latestExpertVersion = versions.find((item) => item.status === 'published') ?? null;
+  $: latestExpertVersion =
+    versions.find((item) => item.status === 'published') ?? null;
   $: selectedGroup = groups.find((item) => item.id === selectedGroupId) ?? null;
   $: selectedGroupVersion =
     groupVersions.find((item) => item.id === selectedGroupVersionId) ?? null;
-  $: latestGroupVersion = groupVersions.find((item) => item.status === 'published') ?? null;
-  $: auxiliaryResourceOptions = resources.filter((item) => ['MCP', 'KnowledgeBase'].includes(item.kind)).map((item) => ({
-    value: item.id,
-    label: item.name,
-    meta: item.kind === 'MCP' ? 'MCP' : '知识库',
-    icon: 'box'
-  }));
-  $: expertTagOptions = [...new Set([...Object.keys(resourceCatalogDomains), ...Object.values(resourceCatalogDomains), ...resourceCatalogTagOptions])].map((value) => ({ value, label: value }));
+  $: latestGroupVersion =
+    groupVersions.find((item) => item.status === 'published') ?? null;
+  $: auxiliaryResourceOptions = resources
+    .filter((item) => ['MCP', 'KnowledgeBase'].includes(item.kind))
+    .map((item) => ({
+      value: item.id,
+      label: item.name,
+      meta: item.kind === 'MCP' ? 'MCP' : '知识库',
+      icon: 'box'
+    }));
+  $: expertTagOptions = [
+    ...new Set([
+      ...Object.keys(resourceCatalogDomains),
+      ...Object.values(resourceCatalogDomains),
+      ...resourceCatalogTagOptions
+    ])
+  ].map((value) => ({ value, label: value }));
   $: skillOptions = skills.map((item) => ({
     value: item.id,
     label: item.name,
@@ -178,8 +198,14 @@
     resetEditor();
     editor = kind;
     editorMode = 'version';
-    tags = kind === 'expert' ? [...(selectedProfile?.tags ?? [])] : [...(selectedGroup?.tags ?? [])];
-    const config = kind === 'expert' ? latestExpertVersion?.config : latestGroupVersion?.config;
+    tags =
+      kind === 'expert'
+        ? [...(selectedProfile?.tags ?? [])]
+        : [...(selectedGroup?.tags ?? [])];
+    const config =
+      kind === 'expert'
+        ? latestExpertVersion?.config
+        : latestGroupVersion?.config;
     instruction = String(config?.description ?? '');
     const history = kind === 'expert' ? versions : groupVersions;
     versionNumber = Math.max(0, ...history.map((item) => item.version)) + 1;
@@ -189,22 +215,30 @@
     allowedTools = Array.isArray(config?.allowed_tools)
       ? config.allowed_tools.join(', ')
       : String(config?.allowed_tools ?? '');
-    const bindings = Array.isArray(config?.skill_bindings)
+    const bindings: unknown[] = Array.isArray(config?.skill_bindings)
       ? config.skill_bindings
       : [];
-    selectedSkillIds = bindings.map((item: any) =>
-      String(item.skill_id ?? item)
-    );
+    const normalizedBindings = bindings.map((item) => {
+      if (typeof item === 'string')
+        return { skillID: item, skillVersionID: '' };
+      if (!item || typeof item !== 'object' || Array.isArray(item))
+        return { skillID: String(item ?? ''), skillVersionID: '' };
+      const binding = item as Record<string, unknown>;
+      return {
+        skillID: String(binding.skill_id ?? ''),
+        skillVersionID: String(binding.skill_version_id ?? '')
+      };
+    });
+    selectedSkillIds = normalizedBindings.map((item) => item.skillID);
     selectedSkillVersions = Object.fromEntries(
-      bindings.map((item: any) => {
-        const skillID = String(item.skill_id ?? item);
+      normalizedBindings.map(({ skillID, skillVersionID }) => {
         return [
           skillID,
           String(
-            item.skill_version_id ??
-              skills.find((skill) => skill.id === skillID)
+            skillVersionID ||
+              (skills.find((skill) => skill.id === skillID)
                 ?.default_version_id ??
-              ''
+                '')
           )
         ];
       })
@@ -366,7 +400,10 @@
         await selectExpert(item);
         onNotice(`专家“${item.name}”已发布`);
       } else if (editor === 'expert') {
-        const version = await api.createExpertVersion(selectedId, versionConfig());
+        const version = await api.createExpertVersion(
+          selectedId,
+          versionConfig()
+        );
         await api.publishExpertVersion(selectedId, version.id);
         editor = null;
         await selectExpert(selectedProfile!);
@@ -418,14 +455,24 @@
     }
   }
 
-  async function toggleCatalogStatus(kind: 'expert' | 'group', item: ExpertCatalogItem | ExpertGroupCatalogItem) {
+  async function toggleCatalogStatus(
+    kind: 'expert' | 'group',
+    item: ExpertCatalogItem | ExpertGroupCatalogItem
+  ) {
     const status = item.status === 'active' ? 'disabled' : 'active';
     try {
-      const updated = kind === 'expert'
-        ? await api.updateExpert(item.id, { status })
-        : await api.updateExpertGroup(item.id, { status });
-      if (kind === 'expert') profiles = profiles.map((candidate) => candidate.id === updated.id ? updated : candidate);
-      else groups = groups.map((candidate) => candidate.id === updated.id ? updated : candidate);
+      const updated =
+        kind === 'expert'
+          ? await api.updateExpert(item.id, { status })
+          : await api.updateExpertGroup(item.id, { status });
+      if (kind === 'expert')
+        profiles = profiles.map((candidate) =>
+          candidate.id === updated.id ? updated : candidate
+        );
+      else
+        groups = groups.map((candidate) =>
+          candidate.id === updated.id ? updated : candidate
+        );
       onNotice(status === 'active' ? '已启用。' : '已停用。');
     } catch (error) {
       onError(formatErrorMessage(error, '更新状态失败'));
@@ -481,10 +528,18 @@
 <section class="expert-page">
   <header class="expert-directory-toolbar">
     <div class="expert-kind-filters" aria-label="显示类型">
-      <button class:active={showExperts} type="button" aria-pressed={showExperts}
-        on:click={() => (showExperts = !showExperts)}>专家 <span>{profiles.length}</span></button
-      ><button class:active={showGroups} type="button" aria-pressed={showGroups}
-        on:click={() => (showGroups = !showGroups)}>专家组 <span>{groups.length}</span></button
+      <button
+        class:active={showExperts}
+        type="button"
+        aria-pressed={showExperts}
+        on:click={() => (showExperts = !showExperts)}
+        >专家 <span>{profiles.length}</span></button
+      ><button
+        class:active={showGroups}
+        type="button"
+        aria-pressed={showGroups}
+        on:click={() => (showGroups = !showGroups)}
+        >专家组 <span>{groups.length}</span></button
       >
     </div>
     <div class="expert-toolbar">
@@ -494,7 +549,9 @@
         height="36px"
         placeholder="搜索名称 / ID / 说明"
         ariaLabel="搜索专家和专家组"
-      /><span class="expert-toolbar-count">{filteredProfiles.length + filteredGroups.length} 项</span>
+      /><span class="expert-toolbar-count"
+        >{filteredProfiles.length + filteredGroups.length} 项</span
+      >
     </div>
     <div class="expert-header-actions">
       <button class="secondary" type="button" on:click={refresh}
@@ -516,26 +573,50 @@
         role="button"
         on:click={() => selectExpert(profile)}
         on:keydown={(event) => event.key === 'Enter' && selectExpert(profile)}
-        ><div class="expert-card-heading">
+      >
+        <div class="expert-card-heading">
           <Bot size={17} />
           <div><strong>{profile.name}</strong><small>{profile.id}</small></div>
-          <span class="expert-version-badge">v{String(profile.config.version ?? '—')}</span>
+          <span class="expert-version-badge"
+            >v{String(profile.config.version ?? '—')}</span
+          >
           <ChevronDown size={14} aria-hidden="true" />
           <span class="expert-kind-tag expert-kind-tag-profile">专家</span>
-          <span class="source-tag" class:source-built-in={profile.source === 'built-in'}>{profile.source === 'built-in' ? '内置' : '自定义'}</span>
+          <span
+            class="source-tag"
+            class:source-built-in={profile.source === 'built-in'}
+            >{profile.source === 'built-in' ? '内置' : '自定义'}</span
+          >
         </div>
-        {#if profile.id === selectedId}<select class="expert-version-select" value={selectedVersionId} aria-label="切换专家版本" on:click|stopPropagation on:change={(event) => (selectedVersionId = (event.currentTarget as HTMLSelectElement).value)}>{#each versions as version}<option value={version.id}>v{version.version} · {version.status}</option>{/each}</select>{/if}
+        {#if profile.id === selectedId}<select
+            class="expert-version-select"
+            value={selectedVersionId}
+            aria-label="切换专家版本"
+            on:click|stopPropagation
+            on:change={(event) =>
+              (selectedVersionId = (event.currentTarget as HTMLSelectElement)
+                .value)}
+            >{#each versions as version}<option value={version.id}
+                >v{version.version} · {version.status}</option
+              >{/each}</select
+          >{/if}
         <p>{profile.description || '未填写说明'}</p>
         {#if profile.tags.length}<div class="expert-card-tags">
-          {#each profile.tags.slice(0, 2) as tag}<span>{tag}</span>{/each}
-          {#if profile.tags.length > 2}<span>+{profile.tags.length - 2}</span>{/if}
-        </div>{/if}
+            {#each profile.tags.slice(0, 2) as tag}<span>{tag}</span>{/each}
+            {#if profile.tags.length > 2}<span>+{profile.tags.length - 2}</span
+              >{/if}
+          </div>{/if}
         <div class="expert-card-meta">
-          <span title={scopeName(profile.scope_id)}>{scopeName(profile.scope_id)}</span>
-          <Switch checked={profile.status === 'active'} disabled={profile.source === 'built-in'}
+          <span title={scopeName(profile.scope_id)}
+            >{scopeName(profile.scope_id)}</span
+          >
+          <Switch
+            checked={profile.status === 'active'}
+            disabled={profile.source === 'built-in'}
             ariaLabel={profile.status === 'active' ? '停用专家' : '启用专家'}
             tooltip={profile.status === 'active' ? '停用专家' : '启用专家'}
-            on:change={() => void toggleCatalogStatus('expert', profile)} />
+            on:change={() => void toggleCatalogStatus('expert', profile)}
+          />
         </div>
       </div>
     {/each}
@@ -547,30 +628,59 @@
         role="button"
         on:click={() => selectGroup(group)}
         on:keydown={(event) => event.key === 'Enter' && selectGroup(group)}
-        ><div class="expert-card-heading">
+      >
+        <div class="expert-card-heading">
           <Users size={17} />
           <div><strong>{group.name}</strong><small>{group.id}</small></div>
-          <span class="expert-version-badge">v{String(group.config.version ?? '—')}</span>
+          <span class="expert-version-badge"
+            >v{String(group.config.version ?? '—')}</span
+          >
           <ChevronDown size={14} aria-hidden="true" />
           <span class="expert-kind-tag expert-kind-tag-group">专家组</span>
-          <span class="source-tag" class:source-built-in={group.source === 'built-in'}>{group.source === 'built-in' ? '内置' : '自定义'}</span>
+          <span
+            class="source-tag"
+            class:source-built-in={group.source === 'built-in'}
+            >{group.source === 'built-in' ? '内置' : '自定义'}</span
+          >
         </div>
-        {#if group.id === selectedGroupId}<select class="expert-version-select" value={selectedGroupVersionId} aria-label="切换专家组版本" on:click|stopPropagation on:change={(event) => (selectedGroupVersionId = (event.currentTarget as HTMLSelectElement).value)}>{#each groupVersions as version}<option value={version.id}>v{version.version} · {version.status}</option>{/each}</select>{/if}
+        {#if group.id === selectedGroupId}<select
+            class="expert-version-select"
+            value={selectedGroupVersionId}
+            aria-label="切换专家组版本"
+            on:click|stopPropagation
+            on:change={(event) =>
+              (selectedGroupVersionId = (
+                event.currentTarget as HTMLSelectElement
+              ).value)}
+            >{#each groupVersions as version}<option value={version.id}
+                >v{version.version} · {version.status}</option
+              >{/each}</select
+          >{/if}
         <p>{group.description || '未填写说明'}</p>
         {#if group.tags.length}<div class="expert-card-tags">
-          {#each group.tags.slice(0, 2) as tag}<span>{tag}</span>{/each}
-          {#if group.tags.length > 2}<span>+{group.tags.length - 2}</span>{/if}
-        </div>{/if}
+            {#each group.tags.slice(0, 2) as tag}<span>{tag}</span>{/each}
+            {#if group.tags.length > 2}<span>+{group.tags.length - 2}</span
+              >{/if}
+          </div>{/if}
         <div class="expert-card-meta">
-          <span title={scopeName(group.scope_id)}>{scopeName(group.scope_id)}</span>
-          <Switch checked={group.status === 'active'} disabled={group.source === 'built-in'}
+          <span title={scopeName(group.scope_id)}
+            >{scopeName(group.scope_id)}</span
+          >
+          <Switch
+            checked={group.status === 'active'}
+            disabled={group.source === 'built-in'}
             ariaLabel={group.status === 'active' ? '停用专家组' : '启用专家组'}
             tooltip={group.status === 'active' ? '停用专家组' : '启用专家组'}
-            on:change={() => void toggleCatalogStatus('group', group)} />
+            on:change={() => void toggleCatalogStatus('group', group)}
+          />
         </div>
       </div>
     {/each}
-    {#if !filteredProfiles.length && !filteredGroups.length}<div class="expert-empty">没有匹配的专家或专家组。</div>{/if}
+    {#if !filteredProfiles.length && !filteredGroups.length}<div
+        class="expert-empty"
+      >
+        没有匹配的专家或专家组。
+      </div>{/if}
   </div>
   {#if selectedProfile}<aside class="expert-detail-panel">
       <div class="expert-detail-header">
@@ -607,7 +717,8 @@
           <pre>{JSON.stringify(
               {
                 skills: selectedVersion?.config.skill_bindings ?? [],
-                auxiliary_resources: selectedVersion?.config.auxiliary_resource_ids ?? [],
+                auxiliary_resources:
+                  selectedVersion?.config.auxiliary_resource_ids ?? [],
                 tools: selectedVersion?.config.allowed_tools ?? []
               },
               null,
@@ -647,7 +758,8 @@
           ><button
             class="primary"
             type="button"
-            disabled={selectedProfile.source === 'built-in' || selectedVersionId !== latestExpertVersion?.id}
+            disabled={selectedProfile.source === 'built-in' ||
+              selectedVersionId !== latestExpertVersion?.id}
             on:click={() => startVersion('expert')}
             ><Edit3 size={14} />新版本</button
           ></FormActions
@@ -707,8 +819,13 @@
       {#if canManageSelectedGroup}<FormActions className="expert-detail-footer"
           ><button
             class="secondary"
-            disabled={busy || !selectedGroupVersionId || selectedGroup.source === 'built-in'}
-            on:click={() => { lifecycleError = ''; deletion = { kind: 'group', version: true }; }}>删除版本</button
+            disabled={busy ||
+              !selectedGroupVersionId ||
+              selectedGroup.source === 'built-in'}
+            on:click={() => {
+              lifecycleError = '';
+              deletion = { kind: 'group', version: true };
+            }}>删除版本</button
           ><button
             class="secondary"
             disabled={busy || selectedGroup.source === 'built-in'}
@@ -719,14 +836,17 @@
           ><button
             class="primary"
             type="button"
-            disabled={selectedGroup.source === 'built-in' || selectedGroupVersionId !== latestGroupVersion?.id}
+            disabled={selectedGroup.source === 'built-in' ||
+              selectedGroupVersionId !== latestGroupVersion?.id}
             on:click={() => startVersion('group')}
             ><Edit3 size={14} />新版本</button
           ></FormActions
         >{/if}
     </aside>{/if}
   {#if editor}<ModalDialog
-      title={editorMode === 'create' ? '新增专家' : `发布${editor === 'expert' ? '专家' : '专家组'}新版本`}
+      title={editorMode === 'create'
+        ? '新增专家'
+        : `发布${editor === 'expert' ? '专家' : '专家组'}新版本`}
       description="发布后生成不可分叉的版本快照。"
       confirmLabel="发布"
       confirmForm="expert-editor-form"
@@ -740,10 +860,23 @@
         class="expert-editor-form"
         on:submit|preventDefault={() => saveEditor()}
       >
-        {#if editorMode === 'create'}{#if canManageExperts && canManageGroups}<div class="expert-create-kind" role="group" aria-label="类型">
-            <button class:active={editor === 'expert'} type="button" on:click={() => setCreateKind('expert')}>专家</button>
-            <button class:active={editor === 'group'} type="button" on:click={() => setCreateKind('group')}>专家组</button>
-          </div>{/if}<div class="expert-editor-grid">
+        {#if editorMode === 'create'}{#if canManageExperts && canManageGroups}<div
+              class="expert-create-kind"
+              role="group"
+              aria-label="类型"
+            >
+              <button
+                class:active={editor === 'expert'}
+                type="button"
+                on:click={() => setCreateKind('expert')}>专家</button
+              >
+              <button
+                class:active={editor === 'group'}
+                type="button"
+                on:click={() => setCreateKind('group')}>专家组</button
+              >
+            </div>{/if}
+          <div class="expert-editor-grid">
             <FormField label="专家标识" required
               ><TextInput
                 bind:value={id}
@@ -760,7 +893,8 @@
               /></FormField
             >
           </div>
-          {/if}<div class="expert-editor-grid">
+        {/if}
+        <div class="expert-editor-grid">
           <FormField label="专家标签"
             ><DropdownSelect
               value={tags}
@@ -774,9 +908,17 @@
               ariaLabel="专家标签"
               on:change={(event) => (tags = event.detail as string[])}
             /></FormField
-            ><FormField label="版本号" required
-              ><TextInput type="number" bind:value={versionNumber} min="1" step={1} required /></FormField
-          ></div><FormField label="专家描述" required asLabel={false}
+          ><FormField label="版本号" required
+            ><TextInput
+              type="number"
+              bind:value={versionNumber}
+              min="1"
+              step={1}
+              required
+            /></FormField
+          >
+        </div>
+        <FormField label="专家描述" required asLabel={false}
           ><MarkdownEditor
             bind:value={instruction}
             rows={8}
@@ -784,7 +926,15 @@
             placeholder="描述专家的专业领域、判断方法和输出要求。"
           /></FormField
         ><FormField label="辅助资源（MCP / 知识库）" asLabel={false}
-          ><DropdownSelect bind:value={selectedAuxiliaryResourceIDs} options={auxiliaryResourceOptions} multiple taggedSelection searchable showIcons placeholder="选择可供专家参考的辅助资源" /></FormField
+          ><DropdownSelect
+            bind:value={selectedAuxiliaryResourceIDs}
+            options={auxiliaryResourceOptions}
+            multiple
+            taggedSelection
+            searchable
+            showIcons
+            placeholder="选择可供专家参考的辅助资源"
+          /></FormField
         >{#if editor === 'expert'}<FormField label="允许工具"
             ><TextInput
               bind:value={allowedTools}
@@ -813,7 +963,7 @@
                   updateSelectedSkillVersion(skillId, String(event.detail))}
               /></FormField
             >{/each}
-          {:else}<FormField label="成员专家" asLabel={false}
+        {:else}<FormField label="成员专家" asLabel={false}
             ><DropdownSelect
               bind:value={selectedMemberIds}
               options={expertOptions}

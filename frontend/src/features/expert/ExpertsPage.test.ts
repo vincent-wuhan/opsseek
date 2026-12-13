@@ -46,7 +46,9 @@ it('shows all experts and groups when no kind filters are selected', async () =>
       onError: () => {}
     }
   });
-  await vi.waitFor(() => expect(document.body.textContent).toContain('测试专家组'));
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('测试专家组')
+  );
 
   const filters = document.querySelectorAll<HTMLButtonElement>(
     '.expert-kind-filters button'

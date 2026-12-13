@@ -291,8 +291,7 @@
     window.addEventListener('scroll', updateTargetMask, true);
     return () => {
       cancelAnimationFrame(frame);
-      if (fullscreenFrame !== undefined)
-        cancelAnimationFrame(fullscreenFrame);
+      if (fullscreenFrame !== undefined) cancelAnimationFrame(fullscreenFrame);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', handleWindowResize);
       window.removeEventListener('scroll', updateTargetMask, true);

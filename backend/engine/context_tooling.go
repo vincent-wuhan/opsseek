@@ -66,7 +66,11 @@ func NewContextTooling(resources ContextResourceReader, providers ...ContextProv
 		if definition.ResourceID != call.ResourceID {
 			return fmt.Errorf("tool resource does not match call resource")
 		}
-		return AuthorizeResourceUse(ctx, ContextResource{ID: call.ResourceID, ScopeID: call.ScopeID})
+		item, err := resources.Get(ctx, call.ResourceID)
+		if err != nil || item.Status == "disabled" {
+			return ErrToolDenied
+		}
+		return AuthorizeResourceUse(ctx, item)
 	}, 60*time.Second, 0, 0)
 	tooling.Resolver = NewResourceContextResolver(resources, registry, providers...)
 	tooling.Resolver.Authorize = AuthorizeResourceUse
@@ -78,7 +82,23 @@ func NewContextTooling(resources ContextResourceReader, providers ...ContextProv
 type ResourceServiceReader struct {
 	Reader interface {
 		Get(context.Context, string) (resource.Resource, error)
+		GetMetadataMany(context.Context, []string) ([]resource.Resource, error)
 	}
+}
+
+func (r ResourceServiceReader) GetMetadataMany(ctx context.Context, ids []string) ([]ContextResource, error) {
+	if r.Reader == nil {
+		return nil, fmt.Errorf("resource service is unavailable")
+	}
+	resources, err := r.Reader.GetMetadataMany(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ContextResource, 0, len(resources))
+	for _, item := range resources {
+		items = append(items, ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Status: item.Status, Subtype: item.Subtype, AgentRef: item.AgentRef})
+	}
+	return items, nil
 }
 
 func (r ResourceServiceReader) Get(ctx context.Context, id string) (ContextResource, error) {
@@ -89,5 +109,5 @@ func (r ResourceServiceReader) Get(ctx context.Context, id string) (ContextResou
 	if err != nil {
 		return ContextResource{}, err
 	}
-	return ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Subtype: item.Subtype, AgentRef: item.AgentRef, Config: item.Config}, nil
+	return ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Status: item.Status, Subtype: item.Subtype, AgentRef: item.AgentRef, Config: item.Config}, nil
 }

@@ -21,6 +21,7 @@ type DiagnosisSessionAPI = {
   cancelDiagnosis: (id: string) => Promise<void>;
   startDiagnosis: (body: {
     scope_id: string;
+    require_coverage?: boolean;
     title?: string;
     question: string;
     target_resource_ids: string[];
@@ -103,10 +104,12 @@ export function createDiagnosisSessionController(
   let eventCursor = 0;
   const handledEventIds = new Set<number>();
   let refreshToken = 0;
+  let snapshotLoadToken = 0;
   let stopping = false;
   let reconnecting = false;
 
   function close() {
+    snapshotLoadToken++;
     eventStream?.();
     eventStream = null;
   }
@@ -529,8 +532,16 @@ export function createDiagnosisSessionController(
     return options.api.diagnosisSessions(scopeID);
   }
 
-  function loadSnapshot(sessionID: string) {
-    return options.api.diagnosisSession(sessionID);
+  async function loadSnapshot(sessionID: string) {
+    const token = ++snapshotLoadToken;
+    const snapshot = await options.api.diagnosisSession(sessionID);
+    if (
+      token !== snapshotLoadToken ||
+      sessionID !== options.getSelectedDiagnosisId()
+    ) {
+      return null;
+    }
+    return snapshot;
   }
 
   function askDiagnosis(

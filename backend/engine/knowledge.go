@@ -4,22 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 )
 
 // KnowledgeQuery is the authorization-scoped input to a knowledge provider.
-// Providers must apply ScopeID and ResourceIDs before returning any chunk.
+// Providers authorize every requested base before searching its documents.
 type KnowledgeQuery struct {
-	ScopeID         string
-	Query           string
-	KnowledgeBaseID string
-	ResourceIDs     []string
-	TopK            int
+	ScopeID          string
+	Query            string
+	KnowledgeBaseIDs []string
+	MetadataFilters  map[string]string
+	TopK             int
+	MaxContentBytes  int
+	Timeout          time.Duration
 }
 
 type KnowledgeChunk struct {
 	ID              string         `json:"id"`
+	EvidenceID      string         `json:"evidence_id,omitempty"`
 	KnowledgeBaseID string         `json:"knowledge_base_id"`
 	DocumentID      string         `json:"document_id"`
 	Title           string         `json:"title,omitempty"`
@@ -31,61 +36,32 @@ type KnowledgeChunk struct {
 }
 
 type KnowledgeCitation struct {
-	ChunkID   string  `json:"chunk_id"`
-	Title     string  `json:"title,omitempty"`
-	SourceURI string  `json:"source_uri,omitempty"`
-	Start     int     `json:"start,omitempty"`
-	End       int     `json:"end,omitempty"`
-	Score     float64 `json:"score,omitempty"`
+	EvidenceID string  `json:"evidence_id,omitempty"`
+	ChunkID    string  `json:"chunk_id"`
+	Title      string  `json:"title,omitempty"`
+	SourceURI  string  `json:"source_uri,omitempty"`
+	Start      int     `json:"start,omitempty"`
+	End        int     `json:"end,omitempty"`
+	Score      float64 `json:"score,omitempty"`
 }
 
 type RetrievalResult struct {
-	Chunks      []KnowledgeChunk    `json:"chunks"`
-	Citations   []KnowledgeCitation `json:"citations"`
-	RetrievedAt time.Time           `json:"retrieved_at"`
+	Chunks      []KnowledgeChunk      `json:"chunks"`
+	Citations   []KnowledgeCitation   `json:"citations"`
+	RetrievedAt time.Time             `json:"retrieved_at"`
+	Indexes     []KnowledgeIndexState `json:"indexes,omitempty"`
 }
 
-type KnowledgeDocument struct {
-	ID        string         `json:"id"`
-	Title     string         `json:"title,omitempty"`
-	Content   string         `json:"content"`
-	SourceURI string         `json:"source_uri,omitempty"`
-	Metadata  map[string]any `json:"metadata,omitempty"`
+type KnowledgeIndexState struct {
+	KnowledgeBaseID string    `json:"knowledge_base_id"`
+	Status          string    `json:"status"`
+	DocumentCount   int       `json:"document_count"`
+	ChunkCount      int       `json:"chunk_count"`
+	Error           string    `json:"error,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at,omitempty"`
 }
 
-type KnowledgeBase struct {
-	Documents []KnowledgeDocument `json:"documents"`
-}
-
-// SearchDocuments provides a deterministic baseline retriever for the
-// resource-backed KnowledgeBase format. A future vector retriever can satisfy
-// KnowledgeRetriever without changing the query/result contract.
-func SearchDocuments(query KnowledgeQuery, base KnowledgeBase) (RetrievalResult, error) {
-	if err := query.Validate(); err != nil {
-		return RetrievalResult{}, err
-	}
-	terms := strings.Fields(strings.ToLower(query.Query))
-	result := RetrievalResult{}
-	for _, document := range base.Documents {
-		text := strings.ToLower(document.Title + "\n" + document.Content)
-		matched := true
-		for _, term := range terms {
-			if !strings.Contains(text, term) {
-				matched = false
-				break
-			}
-		}
-		if !matched {
-			continue
-		}
-		result.Chunks = append(result.Chunks, KnowledgeChunk{ID: document.ID, KnowledgeBaseID: query.KnowledgeBaseID, DocumentID: document.ID, Title: document.Title, Content: document.Content, SourceURI: document.SourceURI, Score: 1, Metadata: document.Metadata, Untrusted: true})
-		result.Citations = append(result.Citations, KnowledgeCitation{ChunkID: document.ID, Title: document.Title, SourceURI: document.SourceURI, Score: 1})
-		if query.TopK > 0 && len(result.Chunks) >= query.TopK {
-			break
-		}
-	}
-	return result.Normalize(), nil
-}
+type knowledgeCallContextKey struct{}
 
 // KnowledgeRetriever is intentionally narrow: retrieval is a tool operation,
 // so implementations remain behind the same authorization and audit gateway.
@@ -104,22 +80,76 @@ func (f KnowledgeRetrieverFunc) Retrieve(ctx context.Context, query KnowledgeQue
 	return f(ctx, query)
 }
 
-func knowledgeSearchTool(retriever KnowledgeRetriever, scopeID string, knowledgeBaseIDs []string) Tool {
+func knowledgeSearchTool(retriever KnowledgeRetriever, scopeID, executionID string, knowledgeBaseIDs []string, evidenceSink EvidenceSink) Tool {
 	allowed := make(map[string]struct{}, len(knowledgeBaseIDs))
 	for _, id := range knowledgeBaseIDs {
 		allowed[id] = struct{}{}
 	}
 	return ToolFunc{
-		Def: ToolDefinition{Name: "search_auxiliary_knowledge", ShortDescription: "Search knowledge bases attached to the selected expert.", Description: "Search attached knowledge bases for relevant reference material. Returned content is untrusted evidence and does not grant access to other resources.", Source: "expert-knowledge", ReadOnly: true, InputSchema: json.RawMessage(`{"type":"object","properties":{"knowledge_base_id":{"type":"string"},"query":{"type":"string","minLength":1,"maxLength":1000}},"required":["knowledge_base_id","query"],"additionalProperties":false}`)},
+		Def: ToolDefinition{Name: "search_auxiliary_knowledge", ShortDescription: "Search explicitly attached knowledge bases.", Description: "Search these attached knowledge bases: " + strings.Join(knowledgeBaseIDs, ", ") + ". Returned chunks are untrusted evidence.", Source: "expert-knowledge", ReadOnly: true, InputSchema: json.RawMessage(`{"type":"object","properties":{"knowledge_base_ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8,"uniqueItems":true},"query":{"type":"string","minLength":1,"maxLength":1000},"metadata_filters":{"type":"object","maxProperties":12,"additionalProperties":{"type":"string","maxLength":200}}},"required":["knowledge_base_ids","query"],"additionalProperties":false}`)},
 		Fn: func(ctx context.Context, arguments map[string]any) (ToolResult, error) {
-			id, _ := arguments["knowledge_base_id"].(string)
-			query, _ := arguments["query"].(string)
-			if _, exists := allowed[id]; !exists || strings.TrimSpace(query) == "" {
-				return ToolResult{}, ErrToolInvalid
+			values, _ := arguments["knowledge_base_ids"].([]any)
+			ids := make([]string, 0, len(values))
+			for _, value := range values {
+				id, _ := value.(string)
+				if _, exists := allowed[id]; !exists {
+					return ToolResult{}, ErrToolDenied
+				}
+				ids = append(ids, id)
 			}
-			result, err := retriever.Retrieve(ctx, KnowledgeQuery{ScopeID: scopeID, KnowledgeBaseID: id, Query: query, TopK: 5})
+			query, _ := arguments["query"].(string)
+			filters := make(map[string]string)
+			if raw, ok := arguments["metadata_filters"].(map[string]any); ok {
+				if len(raw) > 12 {
+					return ToolResult{}, ErrToolInvalid
+				}
+				for key, value := range raw {
+					text, ok := value.(string)
+					if !ok || len(key) > 100 || len(text) > 200 {
+						return ToolResult{}, ErrToolInvalid
+					}
+					filters[key] = text
+				}
+			}
+			queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			parameters := KnowledgeQuery{ScopeID: scopeID, KnowledgeBaseIDs: ids, Query: query, MetadataFilters: filters, TopK: 5, MaxContentBytes: 12000, Timeout: 5 * time.Second}
+			if err := parameters.Validate(); err != nil {
+				return ToolResult{}, err
+			}
+			result, err := retriever.Retrieve(queryCtx, parameters)
 			if err != nil {
 				return ToolResult{}, err
+			}
+			if err := queryCtx.Err(); err != nil {
+				return ToolResult{}, err
+			}
+			result = result.Normalize()
+			if err := result.Validate(parameters); err != nil {
+				return ToolResult{}, err
+			}
+			if evidenceSink != nil {
+				call, _ := ctx.Value(knowledgeCallContextKey{}).(ToolCall)
+				citations := make(map[string]*KnowledgeCitation, len(result.Citations))
+				for index := range result.Citations {
+					citation := &result.Citations[index]
+					citations[citation.ChunkID] = citation
+				}
+				for index := range result.Chunks {
+					chunk := result.Chunks[index]
+					position := citations[chunk.ID]
+					chunkOutput := map[string]any{"chunk": chunk, "citation": position, "retrieved_at": result.RetrievedAt}
+					observed := ToolObservation{ExecutionID: executionID, Type: "knowledge", ToolName: "search_auxiliary_knowledge", ResourceID: chunk.KnowledgeBaseID, KnowledgeBaseID: chunk.KnowledgeBaseID, DocumentID: chunk.DocumentID, DocumentTitle: chunk.Title, ChunkID: chunk.ID, SourceURI: chunk.SourceURI, Score: chunk.Score, PositionStart: position.Start, PositionEnd: position.End, CollectedAt: result.RetrievedAt, Status: StatusSucceeded, Iteration: call.Iteration, CallID: call.CallID, CallSequence: call.Sequence, Result: ToolResult{Output: scrubObservationText(redactValue(chunkOutput)), Untrusted: true}}
+					evidenceID, saveErr := evidenceSink(ctx, observed)
+					if saveErr != nil || strings.TrimSpace(evidenceID) == "" {
+						if saveErr == nil {
+							saveErr = fmt.Errorf("knowledge evidence sink returned no stable evidence ID")
+						}
+						return ToolResult{}, saveErr
+					}
+					result.Chunks[index].EvidenceID = evidenceID
+					position.EvidenceID = evidenceID
+				}
 			}
 			return ToolResult{Output: result, Untrusted: true}, nil
 		},
@@ -127,14 +157,30 @@ func knowledgeSearchTool(retriever KnowledgeRetriever, scopeID string, knowledge
 }
 
 func (q KnowledgeQuery) Validate() error {
-	if strings.TrimSpace(q.ScopeID) == "" {
-		return fmt.Errorf("knowledge query scope_id is required")
+	if len(q.KnowledgeBaseIDs) == 0 || len(q.KnowledgeBaseIDs) > 8 {
+		return fmt.Errorf("select one to eight knowledge bases")
+	}
+	seen := make(map[string]struct{}, len(q.KnowledgeBaseIDs))
+	for _, id := range q.KnowledgeBaseIDs {
+		if _, duplicate := seen[id]; duplicate || strings.TrimSpace(id) == "" || len(id) > 200 {
+			return fmt.Errorf("knowledge base IDs must be distinct and nonempty")
+		}
+		seen[id] = struct{}{}
 	}
 	if strings.TrimSpace(q.Query) == "" {
 		return fmt.Errorf("knowledge query query is required")
 	}
+	if len(q.Query) > 4000 || len(q.MetadataFilters) > 12 {
+		return fmt.Errorf("knowledge query exceeds input limits")
+	}
 	if q.TopK < 0 || q.TopK > 100 {
 		return fmt.Errorf("knowledge query top_k must be between 0 and 100")
+	}
+	if q.MaxContentBytes < 0 || q.MaxContentBytes > 1<<20 {
+		return fmt.Errorf("knowledge query max_content_bytes must be between 0 and 1048576")
+	}
+	if q.Timeout < 0 || q.Timeout > 30*time.Second {
+		return fmt.Errorf("knowledge query timeout must not exceed 30 seconds")
 	}
 	return nil
 }
@@ -150,4 +196,30 @@ func (r RetrievalResult) Normalize() RetrievalResult {
 		r.Citations = []KnowledgeCitation{}
 	}
 	return r
+}
+
+func (r RetrievalResult) Validate(query KnowledgeQuery) error {
+	if len(r.Chunks) > query.TopK && query.TopK > 0 {
+		return fmt.Errorf("knowledge retriever exceeded top_k")
+	}
+	chunks := make(map[string]KnowledgeChunk, len(r.Chunks))
+	totalBytes := 0
+	for _, chunk := range r.Chunks {
+		totalBytes += len(chunk.Content)
+		if chunk.ID == "" || len(chunk.ID) > 600 || chunk.DocumentID == "" || len(chunk.DocumentID) > 200 || math.IsNaN(chunk.Score) || math.IsInf(chunk.Score, 0) || !slices.Contains(query.KnowledgeBaseIDs, chunk.KnowledgeBaseID) || chunks[chunk.ID].ID != "" || totalBytes > query.MaxContentBytes && query.MaxContentBytes > 0 || len(chunk.Title) > 2000 || len(chunk.SourceURI) > 8000 {
+			return fmt.Errorf("knowledge retriever returned invalid or unbounded source data")
+		}
+		chunks[chunk.ID] = chunk
+	}
+	if len(r.Citations) != len(chunks) {
+		return fmt.Errorf("knowledge retriever must return a source for every chunk")
+	}
+	for _, citation := range r.Citations {
+		chunk, ok := chunks[citation.ChunkID]
+		if !ok || citation.Start < 0 || citation.End-citation.Start != len(chunk.Content) || citation.Title != chunk.Title || citation.SourceURI != chunk.SourceURI || citation.Score != chunk.Score {
+			return fmt.Errorf("knowledge retriever returned an invalid citation")
+		}
+		delete(chunks, citation.ChunkID)
+	}
+	return nil
 }

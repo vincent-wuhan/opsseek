@@ -573,13 +573,15 @@ assistant.progress  {kind:"analysis", text:"初步评估已完成……接下来
 1. **上下文窗口感知。** Provider Model 的 `context_window_tokens` 和 `max_output_tokens` 会随模型解析结果传入运行时；`BeforeModelCallback` 在每轮调用前按序列化请求大小估算输入 Token，动态压缩上下文并计算本轮可用输出上限。
 2. **滑动窗口与历史压缩。** 保留系统约束、初始任务和最近的完整回合；较早普通文本和工具响应被替换为压缩标记。模型调用与函数响应按成对消息保留，避免裁剪出非法的 Tool Calling 历史。每次实际裁掉历史时，Engine 发送 `context.compacted`，让诊断过程显示“压缩执行上下文”及裁掉的消息/Observation 数量。
 3. **Observation 压缩。** 工具结果先递归脱敏，再限制文本字段和整体字节数；错误、状态、统计等结构化字段优先保留，超大日志不会原样复制到每一轮 Prompt。
-4. **结构化诊断状态。** 执行级状态维护 `confirmed_facts`、`hypotheses`、`eliminated_causes`、`open_questions` 和 `next_actions`，以短状态快照注入下一轮系统指令，减少模型反复阅读旧历史。被裁掉回合中已有的工具 Observation 会追加为受限的证据账本条目（工具名、状态、脱敏摘要和 `observation_id`）；这些条目不是模型生成的结论，精确内容仍需通过 `read_observation` 按需读取。
+4. **带引用的观察摘要。** 裁剪较早回合时保留工具名、采集状态、脱敏摘要、证据 ID 和 `observation_id`。摘要标注来源并可通过 `read_observation` 回查。事实、推断、待核实项与建议写入最终报告，引用在报告提交前由 Engine 校验。
 5. **Observation 按需回读。** 完整脱敏结果保存在执行级 Observation Store；模型只收到 `observation_id` 与摘要。具备长上下文窗口的模型可通过受控 `read_observation(observation_id, offset, limit)` 分页读取精确内容，读取动作同样计入工具预算和审计事件。
 6. **分层预算。** `MaxOutputTokens` 是单轮输出上限，`context_window_tokens` 是 Provider 输入/输出总窗口，`MaxTokens` 是执行累计 Token 上限；`MaxIterations`、`MaxToolCalls`、`MaxOutputBytes` 和 `Timeout` 分别约束回合、工具、最终文本和总耗时。任一硬上限触发时发送带原因的终态事件。
 
 这些限制用于保护 Provider 上下文容量、避免单次异常日志耗尽预算、控制成本并保证 SSE 事件和审计记录可持续写入；它们不会把长程任务降级成单轮执行，因为历史压缩与 Observation 回读为后续推理保留了可追溯路径。
 
-Engine 不直接读取数据库、容器或 MCP Server。所有外部信息必须通过 Context Resolver 和 Tool Gateway：
+诊断和巡检统一调用 `Runtime.Execute`。ADK Go v2.9.2 的 `llmagent.Toolsets` 按模型步骤刷新声明。Engine 用 `tool.FilterToolset` 保留当前授权目标的原生函数和 Schema，用 `platform.WithTaskRunner` 限制同轮工具并发。目标切换在同一 Agent Flow 内发生。诊断和巡检由业务层冻结目标，使用相同的有界分批调度，每批在同一个执行入口下分析。平台根据持久化的目标与证据记录计算覆盖，模型撰写结论。
+
+Engine 对数据库、容器或 MCP Server 的运维查询通过 Context Resolver 和 Tool Gateway 执行。
 
 当一次执行选择了多个资源，而这些资源暴露了同名工具时，Context Resolver 保留每个资源自己的工具实现；AgentRunner 只在模型声明侧为冲突名称生成稳定的资源限定别名（例如 `query_logs__resource_2`）。网关、审计记录、Observation 和前端时间线继续使用规范工具名及 `resource_id`，因此别名不会改变权限边界或隐藏实际调用目标。
 
@@ -597,10 +599,21 @@ Scope 和检索词，`KnowledgeRetriever` 返回不可信知识片段及可追�
 无环校验。`WorkflowRun` 使用显式的 pending/running/waiting_approval/succeeded/
 failed/cancelled 状态迁移，为后续持久化快照、审批恢复和断点续跑提供状态机边界。
 
+KnowledgeBase 资源的 `subtype` 独立决定检索路径：`Direct` 由受控的来源适配器检索，`Agent`
+由知识检索层调用关联 MCP 的 `knowledge_search` 工具；模型始终只看到 Engine 的统一知识检索工具。
+`config.source_type` 选择 `local` 或 `dify` 来源。Local 使用 PostgreSQL/pgvector 索引；Dify
+Direct 调用 Dataset Retrieve API。Agent MCP 工具接收 `knowledge_base_id`、`source_type`、`source_id`、
+`query`、`top_k` 和 `metadata_filters`，返回 `chunks`（每项含 `document_id`、`title`、`content`、可选
+`source_uri` 和 `score`）或等价 `records`。适配层将两者归一化到同一证据契约并校验授权库范围。
+知识检索在 Engine 事件中使用 `knowledge.*` 生命周期，和 `tool.*` 运维工具调用分开展示。
+结论使用 `[evidence:ID]` 引用；界面从本次执行证据中读取文档标题和来源地址，来源地址缺失时不推造链接。
+
 当前最小管理 API：
 
 ```text
 POST /api/v1/knowledge-bases/{id}/search
+GET  /api/v1/knowledge-bases/{id}/index
+POST /api/v1/knowledge-bases/{id}/index
 POST /api/v1/workflows/{id}/runs
 GET  /api/v1/workflows/{id}/runs
 GET  /api/v1/workflow-runs/{id}
@@ -611,8 +624,11 @@ POST /api/v1/workflow-runs/{id}/cancel
 PATCH /api/v1/workflow-runs/{id}
 ```
 
-KnowledgeBase 和 Workflow 本体使用 Resource API 管理；`0027_knowledge_workflow`
-增加对应 Schema，并为 WorkflowRun 保存工作流版本、执行 ID、当前节点、尝试次数、
+KnowledgeBase 和 Workflow 本体使用 Resource API 管理；当前初始化 Schema 位于
+`0001_initial`，巡检目标状态、Engine 执行证据、知识索引和知识库源元数据分别由
+`0002` 至 `0008` 维护。知识库源哈希、Provider、模型、来源类型和文档数在配置写入时由数据库触发器
+更新；查询索引状态仅读取这些元数据，Worker 重建时才加载文档配置。WorkflowRun 保存
+工作流版本、执行 ID、当前节点、尝试次数、
 输入和状态快照。运行 API 在每次操作前重新读取 Workflow Resource 并检查资源权限，
 因此不能通过猜测运行 ID 跨 Scope 访问数据。`WorkflowService` 将 Agent/Skill 节点转换为
 统一 `engine.Request`，Tool 节点强制经过 `PolicyGateway`，Retrieval 节点强制经过
@@ -620,6 +636,17 @@ KnowledgeBase 和 Workflow 本体使用 Resource API 管理；`0027_knowledge_wo
 重试策略终止运行，审批节点进入 `waiting_approval`，恢复后从未完成节点继续。并行节点使用
 配置中的 `branches` 声明式分支，每次最多 32 个分支，并传播取消。所有工作流生命周期和
 节点状态事件会写入 Engine 事件存储。
+
+知识库索引由 `knowledge_indexes` 保存状态、内容哈希和当前 generation，`knowledge_index_jobs`
+以 PostgreSQL 租约队列调度。Worker 按文档和固定 chunk 批次调用已授权 Provider 的 embedding
+接口，写入 pgvector、关键词 terms、元数据和原文位置；提交时在单一事务内切换 generation，旧代
+只在切换成功后清理。中断任务保留已提交 chunk 游标并有限退避重试。索引 API 只读状态需要
+`resource:use`，手动重建需要 `resource:update`。
+
+检索会分别取关键词和向量候选，以 Reciprocal Rank Fusion 合并，再按查询覆盖率、标题命中和短语
+命中做确定性轻量重排。该重排是词项特征排序，不是 cross-encoder 语义模型；是否引入更重的重排器
+应由代表性标注集的 Recall@K、MRR、延迟与成本对照决定。当前自动评估集用于来源位置和关键词策略
+回归，尚不足以证明线上语义质量提升。
 
 节点配置只允许引用 Provider/模型、资源 ID、Skill/Agent ID 或检索参数，禁止注入 Provider
 地址、凭据或任意代码。Condition 节点只支持受限的 `state` 键与 `equals` 值比较。
@@ -642,7 +669,7 @@ KnowledgeBase 和 Workflow 本体使用 Resource API 管理；`0027_knowledge_wo
 ```
 
 `tool` 节点的配置为 `resource_id`、`name` 和可选 `arguments`；`retrieval` 节点的配置
-为 `knowledge_base_id`、`query` 和可选 `top_k`；`parallel` 节点的配置为 `branches` 数组，
+为 `knowledge_base_ids`、`query` 和可选 `top_k`；`parallel` 节点的配置为 `branches` 数组，
 每个分支使用同样的节点契约。Agent/Skill 节点执行结果、工具输出和检索引用都会写入
 WorkflowRun 的脱敏 `state.node_outputs` 快照。
 
@@ -651,10 +678,11 @@ WorkflowRun 的脱敏 `state.node_outputs` 快照。
 Engine 提供：
 
 ```text
-POST /api/v1/ai-executions
 GET  /api/v1/ai-executions/{id}/events
-POST /api/v1/ai-executions/{id}/cancel
 ```
+
+执行和取消通过诊断、巡检、工作流各自的业务 API 完成；各业务服务调用同一个 Engine 实例，
+并由对应入口建立目标覆盖、证据和授权契约。通用 Engine HTTP API 只提供执行记录读取。
 
 SSE 使用事件 `id` 作为游标，支持：
 
@@ -739,19 +767,17 @@ DELETE /api/v1/scopes/{scopeID}/provider-bindings/{tag}
 ### Engine 执行
 
 ```text
-POST /api/v1/ai-executions
 GET  /api/v1/ai-executions/{executionID}/events
-POST /api/v1/ai-executions/{executionID}/cancel
 GET  /api/v1/ai-executions/{executionID}/tool-calls
 ```
 
-业务请求只传 Provider ID、模型名称、用途、上下文和任务，不得传 `base_url`、API Key 或任意上游请求头。
+业务请求只传 Provider ID、模型名称、诊断上下文和任务，不得传 `base_url`、API Key 或任意上游请求头。
 
 ## 14. 前端页面
 
 ### 引擎页面
 
-当前版本通过独立的“模型”页面管理 Provider（渠道）和 Engine（引擎）。Engine 能力由后端统一执行入口提供；AI 诊断和 Skill 页面只展示可用的 Provider/模型选择器。页面包含：
+当前版本通过独立的“模型”页面管理 Provider（渠道）和 Engine（引擎）。诊断、巡检和工作流由各自的业务入口调用统一 Engine；AI 诊断和 Skill 页面只展示可用的 Provider/模型选择器。页面包含：
 
 1. **渠道列表**：展示 Provider、服务地址摘要、场景默认标签、模型数量和健康状态。
 2. **模型目录详情**：每个模型单行展示名称、温度、上下文窗口、能力标签和状态。

@@ -15,6 +15,7 @@ import (
 
 type ResourceReader interface {
 	Get(context.Context, string) (resource.Resource, error)
+	GetMetadataMany(context.Context, []string) ([]resource.Resource, error)
 }
 
 type ApplicationReader interface {
@@ -25,6 +26,7 @@ type ApplicationReader interface {
 
 type Service struct {
 	defaultCollaboration int
+	coverageKinds        []string
 	store                Store
 	resources            ResourceReader
 	applications         ApplicationReader
@@ -39,6 +41,11 @@ func NewService(store Store, resources ResourceReader, applications ApplicationR
 
 func (s *Service) WithDefaultCollaboration(value int) *Service {
 	s.defaultCollaboration = collaborationOrDefault(value)
+	return s
+}
+
+func (s *Service) WithCoverageKinds(kinds []string) *Service {
+	s.coverageKinds = distinctIDs(kinds)
 	return s
 }
 
@@ -107,6 +114,9 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	if input.ScopeID == "" || input.ActorUserID == "" || input.Question == "" {
 		return Session{}, invalid("scope_id, actor_user_id and question are required")
 	}
+	if !allowsScope(ctx, input.ScopeID) {
+		return Session{}, authorization.ErrForbidden
+	}
 	if len([]rune(input.Title)) > 200 || len([]rune(input.Question)) > 16000 {
 		return Session{}, invalid("diagnosis title or question is too long")
 	}
@@ -118,7 +128,7 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 			return Session{}, invalid("application context is unavailable")
 		}
 		contexts := make([]application.DiagnosticContext, 0, len(input.ApplicationIDs))
-		associatedTargetIDs := make([]string, 0)
+		var associatedResourceIDs []string
 		for _, applicationID := range input.ApplicationIDs {
 			app, err := s.applications.Get(ctx, applicationID)
 			if err != nil {
@@ -143,23 +153,33 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 			if err != nil {
 				return Session{}, err
 			}
-			// An application may reference resources the caller cannot use. The
-			// application itself remains selectable, but only its visible, active
-			// resources become diagnosis targets.
-			for _, resourceID := range associated {
-				item, getErr := s.resources.Get(ctx, resourceID)
-				if getErr != nil {
-					if errors.Is(getErr, resource.ErrNotFound) || errors.Is(getErr, authorization.ErrForbidden) {
-						continue
-					}
-					return Session{}, getErr
-				}
-				if !applicationResourceVisible(ctx, item.ScopeID, item.ID) {
+			associatedResourceIDs = append(associatedResourceIDs, associated...)
+		}
+		// Resolve all application resources together. The application itself
+		// remains selectable when some of its resources are hidden or unavailable.
+		if len(associatedResourceIDs) > 0 {
+			if s.resources == nil {
+				return Session{}, invalid("application resources are unavailable")
+			}
+			associatedResourceIDs = distinctIDs(associatedResourceIDs)
+			items, readErr := s.resources.GetMetadataMany(ctx, associatedResourceIDs)
+			if readErr != nil {
+				return Session{}, readErr
+			}
+			resourcesByID := make(map[string]resource.Resource, len(items))
+			for _, item := range items {
+				resourcesByID[item.ID] = item
+			}
+			associatedTargetIDs := make([]string, 0, len(associatedResourceIDs))
+			for _, resourceID := range associatedResourceIDs {
+				item, exists := resourcesByID[resourceID]
+				if !exists || !applicationResourceVisible(ctx, item.ScopeID, item.ID) {
 					continue
 				}
 				associatedTargetIDs = append(associatedTargetIDs, resourceID)
 				associatedTargetSet[resourceID] = struct{}{}
 			}
+			input.TargetResourceIDs = append(associatedTargetIDs, input.TargetResourceIDs...)
 		}
 		applicationContextJSON, err := json.Marshal(struct {
 			Applications []application.DiagnosticContext `json:"applications"`
@@ -173,14 +193,19 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 			return Session{}, invalid("application diagnostic context is too large")
 		}
 		input.ApplicationContext = applicationContextJSON
-		input.TargetResourceIDs = append(associatedTargetIDs, input.TargetResourceIDs...)
 	}
 	input.TargetResourceIDs = distinctIDs(input.TargetResourceIDs)
-	if len(input.TargetResourceIDs) > 20 {
-		return Session{}, invalid("a session may load at most 20 context resources")
+	if input.RequireCoverage && len(input.TargetResourceIDs) == 0 {
+		if len(input.ApplicationIDs) > 0 {
+			return Session{}, invalid("selected applications have no authorized inspection targets")
+		}
+		if len(s.coverageKinds) == 0 {
+			return Session{}, invalid("scope coverage is unavailable")
+		}
+		input.coverageKinds = s.coverageKinds
 	}
-	if !allowsScope(ctx, input.ScopeID) {
-		return Session{}, authorization.ErrForbidden
+	if !input.RequireCoverage && len(input.TargetResourceIDs) > 20 {
+		return Session{}, invalid("a session may load at most 20 context resources")
 	}
 	for _, resourceID := range input.TargetResourceIDs {
 		if _, associated := associatedTargetSet[resourceID]; associated {
@@ -219,9 +244,22 @@ func (s *Service) Get(ctx context.Context, sessionID string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	hypotheses, err := s.store.Hypotheses(ctx, session.ID)
-	if err != nil {
-		return Snapshot{}, err
+	if filter, ok := authorization.ResourceReadFilterFromContext(ctx); ok {
+		visible := make(map[string]bool)
+		readCtx := authorization.WithResourceFilter(ctx, filter)
+		evidence = slices.DeleteFunc(evidence, func(item Evidence) bool {
+			id := dereference(item.SourceResourceID)
+			if id == "" || s.resources == nil {
+				return true
+			}
+			allowed, seen := visible[id]
+			if !seen {
+				source, err := s.resources.Get(readCtx, id)
+				allowed = err == nil && filter.Allows(source.ScopeID, id)
+				visible[id] = allowed
+			}
+			return !allowed
+		})
 	}
 	// Keep enough history for long-running Agentic loops. The SSE endpoint
 	// remains the live transport; this snapshot bound is only the reconnect and
@@ -238,7 +276,7 @@ func (s *Service) Get(ctx context.Context, sessionID string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	result := Snapshot{Session: session, Targets: targets, Messages: messages, Evidence: evidence, Runs: runs, CausalChains: chains, Hypotheses: hypotheses, Events: events}
+	result := Snapshot{Session: session, Targets: targets, Messages: messages, Evidence: evidence, Runs: runs, CausalChains: chains, Events: events}
 	if plan, err := s.store.Plan(ctx, session.ID); err == nil {
 		result.Plan = &plan
 	} else if !errors.Is(err, ErrNotFound) {
@@ -282,6 +320,9 @@ func (s *Service) AddTarget(ctx context.Context, sessionID, resourceID string) (
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return Target{}, err
 	}
+	if session.RequireCoverage {
+		return Target{}, invalid("start a new full-coverage session to change the frozen targets")
+	}
 	if session.Status == StatusSucceeded || session.Status == StatusFailed || session.Status == StatusCancelled {
 		if _, err := s.store.Reopen(ctx, session.ID); err != nil {
 			return Target{}, err
@@ -306,6 +347,9 @@ func (s *Service) RemoveTarget(ctx context.Context, sessionID, resourceID string
 	}
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return err
+	}
+	if session.RequireCoverage {
+		return invalid("start a new full-coverage session to change the frozen targets")
 	}
 	if session.Status == StatusSucceeded || session.Status == StatusFailed || session.Status == StatusCancelled {
 		if _, err := s.store.Reopen(ctx, session.ID); err != nil {
@@ -534,8 +578,13 @@ func (s *Service) validateSessionTargets(ctx context.Context, session Session, r
 }
 
 func allowsScope(ctx context.Context, scopeID string) bool {
-	filter, ok := authorization.ScopeFilterFromContext(ctx)
-	return !ok || filter.Allows(scopeID)
+	if filter, ok := authorization.ScopeFilterFromContext(ctx); ok {
+		return filter.Allows(scopeID)
+	}
+	if filter, ok := authorization.ResourceFilterFromContext(ctx); ok && (filter.Permission == authorization.DiagnosisStart || filter.Permission == authorization.DiagnosisRead) {
+		return filter.Allows(scopeID, "")
+	}
+	return true
 }
 
 func diagnosisActorID(ctx context.Context) string {
@@ -597,16 +646,7 @@ func applicationResourceVisible(ctx context.Context, resourceScopeID, resourceID
 	return resourceVisible(ctx, resourceScopeID, resourceID, true)
 }
 
-func distinctIDs(values []string) []string {
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value != "" && !slices.Contains(result, value) {
-			result = append(result, value)
-		}
-	}
-	return result
-}
+func distinctIDs(values []string) []string { return distinctStrings(values) }
 
 func titleFromQuestion(question string) string {
 	runes := []rune(question)

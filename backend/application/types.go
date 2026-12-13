@@ -154,29 +154,26 @@ type DiagnosticContext struct {
 	Dependents   []DiagnosticApplicationReference `json:"dependents"`
 }
 
-// DiagnosticScopeApplicationPage is the bounded result returned by the
-// on-demand scope application query. It intentionally has no database IDs;
-// the server resolves the human-facing team/project selectors before querying.
-type DiagnosticScopeApplicationPage struct {
-	Items  []DiagnosticScopeApplication `json:"items"`
-	Total  int                          `json:"total"`
-	Offset int                          `json:"offset"`
-	Limit  int                          `json:"limit"`
+type DiagnosticScopePage[T any] struct {
+	Items      []T  `json:"items"`
+	Total      int  `json:"total"`
+	Offset     int  `json:"offset"`
+	Limit      int  `json:"limit"`
+	NextOffset *int `json:"next_offset,omitempty"`
 }
+
 type DiagnosticScopeTeam struct {
-	Name         string                   `json:"name"`
-	Status       string                   `json:"status"`
-	ProjectCount int                      `json:"project_count"`
-	Projects     []DiagnosticScopeProject `json:"projects,omitempty"`
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	ProjectCount int    `json:"project_count"`
 }
 
 type DiagnosticScopeProject struct {
-	TeamName         string                       `json:"team_name,omitempty"`
-	ID               string                       `json:"id"`
-	Name             string                       `json:"name"`
-	Status           string                       `json:"status"`
-	ApplicationCount int                          `json:"application_count"`
-	Applications     []DiagnosticScopeApplication `json:"applications,omitempty"`
+	TeamName         string `json:"team_name,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Status           string `json:"status"`
+	ApplicationCount int    `json:"application_count"`
 }
 
 type DiagnosticScopeContext struct {

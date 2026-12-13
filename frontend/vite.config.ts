@@ -8,7 +8,8 @@ const mermaidPackagePattern =
   /\/node_modules\/(?:mermaid|@mermaid-js|@braintree|@upsetjs|chevrotain|cytoscape(?:-[^/]+)?|d3(?:-[^/]+)?|dagre-d3-es|dayjs|dompurify|elkjs|es-toolkit|katex|khroma|roughjs|stylis|ts-dedent)\//;
 const maxRegularChunkBytes = 800 * 1024;
 const maxElkChunkBytes = 1600 * 1024;
-const isElkChunk = (fileName: string) => fileName.split('/').at(-1)?.startsWith('elk-') ?? false;
+const isElkChunk = (fileName: string) =>
+  fileName.split('/').at(-1)?.startsWith('elk-') ?? false;
 
 function enforceBundleBudget(): Plugin {
   return {
@@ -18,7 +19,9 @@ function enforceBundleBudget(): Plugin {
         (item): item is OutputChunk => item.type === 'chunk'
       );
       const oversized = chunks.filter(
-        (chunk) => !isElkChunk(chunk.fileName) && chunk.code.length > maxRegularChunkBytes
+        (chunk) =>
+          !isElkChunk(chunk.fileName) &&
+          chunk.code.length > maxRegularChunkBytes
       );
       if (oversized.length) {
         this.error(
@@ -34,14 +37,22 @@ function enforceBundleBudget(): Plugin {
       const chunksByFileName = new Map<string, OutputChunk>(
         chunks.map((chunk) => [chunk.fileName, chunk])
       );
-      const reachesElk = (chunk: OutputChunk | undefined, seen = new Set<string>()): boolean => {
+      const reachesElk = (
+        chunk: OutputChunk | undefined,
+        seen = new Set<string>()
+      ): boolean => {
         if (!chunk || !seen.add(chunk.fileName)) return false;
         return chunk.imports.some(
-          (fileName: string) => isElkChunk(fileName) || reachesElk(chunksByFileName.get(fileName), seen)
+          (fileName: string) =>
+            isElkChunk(fileName) ||
+            reachesElk(chunksByFileName.get(fileName), seen)
         );
       };
       for (const entry of chunks.filter((chunk) => chunk.isEntry)) {
-        if (reachesElk(entry)) this.error(`Entry chunk statically imports Mermaid ELK: ${entry.fileName}`);
+        if (reachesElk(entry))
+          this.error(
+            `Entry chunk statically imports Mermaid ELK: ${entry.fileName}`
+          );
       }
     }
   };

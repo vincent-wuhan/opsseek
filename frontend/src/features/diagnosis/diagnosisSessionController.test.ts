@@ -69,13 +69,15 @@ function snapshot(
     evidence: [],
     runs: [],
     causal_chains: [],
-    hypotheses: [],
     events: [],
     ...overrides
   };
 }
 
-function createHarness(remote: DiagnosisSnapshot) {
+function createHarness(
+  remote: DiagnosisSnapshot,
+  getSelectedDiagnosisId: () => string = () => 'session-1'
+) {
   let current = snapshot();
   let streamState = {
     text: '',
@@ -89,7 +91,7 @@ function createHarness(remote: DiagnosisSnapshot) {
   const updatedSessions: DiagnosisSession[] = [];
   const api = {
     diagnosisSessions: vi.fn(async () => []),
-    diagnosisSession: vi.fn(async () => remote),
+    diagnosisSession: vi.fn(async (_id: string) => remote),
     diagnosisEventsURL: vi.fn(() => '/events'),
     cancelDiagnosis: vi.fn(async () => {}),
     startDiagnosis: vi.fn(),
@@ -101,7 +103,7 @@ function createHarness(remote: DiagnosisSnapshot) {
   };
   const controller = createDiagnosisSessionController({
     api,
-    getSelectedDiagnosisId: () => 'session-1',
+    getSelectedDiagnosisId,
     getSnapshot: () => current,
     setSnapshot: (value) => (current = value),
     getHiddenMessageIds: () => [],
@@ -133,6 +135,32 @@ describe('diagnosis session controller lifecycle', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     ControllerEventSource.current = null;
+  });
+
+  it('ignores a session snapshot that resolves after the user switched sessions', async () => {
+    let selectedSessionID = 'session-1';
+    const harness = createHarness(snapshot(), () => selectedSessionID);
+    let resolveFirst!: (value: DiagnosisSnapshot) => void;
+    let resolveSecond!: (value: DiagnosisSnapshot) => void;
+    harness.api.diagnosisSession.mockImplementation(
+      (id: string) =>
+        new Promise<DiagnosisSnapshot>((resolve) => {
+          if (id === 'session-1') resolveFirst = resolve;
+          else resolveSecond = resolve;
+        })
+    );
+
+    const firstLoad = harness.controller.loadSnapshot('session-1');
+    selectedSessionID = 'session-2';
+    const secondLoad = harness.controller.loadSnapshot('session-2');
+    const secondSnapshot = snapshot({
+      session: { ...snapshot().session, id: 'session-2', title: '新会话' }
+    });
+    resolveSecond(secondSnapshot);
+
+    await expect(secondLoad).resolves.toBe(secondSnapshot);
+    resolveFirst(snapshot());
+    await expect(firstLoad).resolves.toBeNull();
   });
 
   it('reconciles a durable report terminal event and stops generation', async () => {

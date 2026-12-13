@@ -60,17 +60,15 @@ describe('fetchLiveness', () => {
     const base = document.createElement('base');
     base.href = 'http://localhost:5173/opsseek/';
     document.head.append(base);
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            version: 'v1.2.3',
-            commit: 'abc123',
-            build_time: '2026-11-27T00:00:00Z'
-          })
-        )
-      );
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          version: 'v1.2.3',
+          commit: 'abc123',
+          build_time: '2026-11-27T00:00:00Z'
+        })
+      )
+    );
 
     await expect(fetchLiveness()).resolves.toEqual({
       version: 'v1.2.3',

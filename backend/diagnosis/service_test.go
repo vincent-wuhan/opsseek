@@ -221,11 +221,11 @@ func TestServiceListsSessionsForCurrentActor(t *testing.T) {
 
 func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 	store := &memoryStore{}
-	resources := fakeResources{items: map[string]resource.Resource{
+	resources := &countingFakeResources{fakeResources: fakeResources{items: map[string]resource.Resource{
 		"runtime-1":  {ID: "runtime-1", ScopeID: "scope-1"},
 		"database-1": {ID: "database-1", ScopeID: "scope-1"},
 		"explicit-1": {ID: "explicit-1", ScopeID: "scope-1"},
-	}}
+	}}}
 	applications := fakeApplications{
 		item:      appdomain.Application{ID: "app-1", ProjectScopeID: "scope-1", Status: "active"},
 		resources: []string{"runtime-1", "database-1"},
@@ -239,6 +239,9 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope-1"}})
 	if _, err := service.Start(ctx, StartInput{ScopeID: "scope-1", ActorUserID: "actor-1", ApplicationIDs: []string{"app-1", "app-2"}, Question: "inspect", TargetResourceIDs: []string{"explicit-1"}}); err != nil {
 		t.Fatalf("Start() error = %v", err)
+	}
+	if resources.metadataCalls != 1 {
+		t.Fatalf("application resource metadata queries = %d, want one batch", resources.metadataCalls)
 	}
 	want := []string{"runtime-1", "database-1", "explicit-1"}
 	if len(store.started.TargetResourceIDs) != len(want) {
@@ -265,12 +268,32 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 
 type fakeResources struct{ items map[string]resource.Resource }
 
+type countingFakeResources struct {
+	fakeResources
+	metadataCalls int
+}
+
+func (f *countingFakeResources) GetMetadataMany(ctx context.Context, ids []string) ([]resource.Resource, error) {
+	f.metadataCalls++
+	return f.fakeResources.GetMetadataMany(ctx, ids)
+}
+
 func (f fakeResources) Get(_ context.Context, id string) (resource.Resource, error) {
 	item, ok := f.items[id]
 	if !ok {
 		return resource.Resource{}, resource.ErrNotFound
 	}
 	return item, nil
+}
+
+func (f fakeResources) GetMetadataMany(_ context.Context, ids []string) ([]resource.Resource, error) {
+	items := make([]resource.Resource, 0, len(ids))
+	for _, id := range ids {
+		if item, ok := f.items[id]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
 }
 
 type fakeApplications struct {
@@ -370,12 +393,8 @@ func (*memoryStore) SaveCausalChain(context.Context, CausalChain) (CausalChain, 
 	return CausalChain{}, nil
 }
 func (*memoryStore) CausalChains(context.Context, string) ([]CausalChain, error) { return nil, nil }
-func (*memoryStore) SaveHypothesis(context.Context, Hypothesis) (Hypothesis, error) {
-	return Hypothesis{}, nil
-}
-func (*memoryStore) Hypotheses(context.Context, string) ([]Hypothesis, error) { return nil, nil }
-func (*memoryStore) SaveReport(context.Context, Report) (Report, error)       { return Report{}, nil }
-func (*memoryStore) Report(context.Context, string) (Report, error)           { return Report{}, ErrNotFound }
+func (*memoryStore) SaveReport(context.Context, Report) (Report, error)          { return Report{}, nil }
+func (*memoryStore) Report(context.Context, string) (Report, error)              { return Report{}, ErrNotFound }
 func (m *memoryStore) SetStatus(context.Context, string, Status) (Session, error) {
 	return m.session, nil
 }

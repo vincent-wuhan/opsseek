@@ -1,8 +1,11 @@
 <script lang="ts">
   import ResourceUpdated from './ResourceUpdated.svelte';
-  import { onMount } from 'svelte';
-  import type { Resource } from '../../lib/api';
-  import { appURL } from '../../lib/health';
+  import { onDestroy } from 'svelte';
+  import { request, type Resource } from '../../lib/api';
+  import {
+    createRepositoryPreviewController,
+    type RepositoryPreviewPayload
+  } from './repositoryPreviewController';
   import { repositoryRevisionFromEndpoint } from './repositoryPreview';
   import { resourceEndpointFor } from './resourceCatalog';
   import RepositoryPreviewContent from './RepositoryPreviewContent.svelte';
@@ -14,6 +17,8 @@
   export let resource: Resource;
   export let canUpdate = false;
   export let formatDate: (value: string) => string = (value) => value || '—';
+  const previewController = createRepositoryPreviewController();
+  let previewResourceID = '';
   let busy = false;
   let failed = false;
   let failureReason = '';
@@ -34,50 +39,52 @@
     commitID = selectedCommit,
     directory = ''
   ) {
-    if (busy) return;
-    busy = true;
-    failed = false;
-    failureReason = '';
-    try {
-      const response = await fetch(
-        appURL(
-          'api/v1/resources/' +
-            resource.id +
-            '/repository/tree?' +
-            new URLSearchParams({ branch, commit_id: commitID, directory })
+    await previewController.preview(
+      (signal) =>
+        request<RepositoryPreviewPayload>(
+          `api/v1/resources/${resource.id}/repository/tree?${new URLSearchParams({ branch, commit_id: commitID, directory })}`,
+          { signal }
         ),
-        { credentials: 'include' }
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok)
-        throw new Error(
-          data?.error?.message ?? data?.message ?? '仓库预览失败'
-        );
-      const entries: RepositoryPreviewEntry[] = Array.isArray(data.entries)
-        ? data.entries
-        : [];
-      if (directory) {
-        const existing = new Set(previewEntries.map((entry) => entry.path));
-        previewEntries = [
-          ...previewEntries,
-          ...entries.filter((entry) => !existing.has(entry.path))
-        ];
-        loadedDirectories = [...loadedDirectories, directory];
-      } else {
-        previewEntries = entries;
-        loadedDirectories = [''];
+      directory,
+      {
+        onStart: (path) => {
+          busy = true;
+          failed = false;
+          failureReason = '';
+          if (!path) {
+            previewEntries = [];
+            loadedDirectories = [];
+          }
+        },
+        onSuccess: (data, path) => {
+          const entries = Array.isArray(data.entries) ? data.entries : [];
+          if (path) {
+            const existing = new Set(previewEntries.map((entry) => entry.path));
+            previewEntries = [
+              ...previewEntries,
+              ...entries.filter((entry) => !existing.has(entry.path))
+            ];
+            loadedDirectories = [...loadedDirectories, path];
+          } else {
+            previewEntries = entries;
+            loadedDirectories = [''];
+          }
+          branches = Array.isArray(data.branches) ? data.branches : [];
+          selectedBranch = String(data.default_branch ?? '');
+          selectedCommit = String(data.commit_id ?? '');
+        },
+        onError: (error) => {
+          failed = true;
+          failureReason =
+            error instanceof Error
+              ? error.message
+              : '仓库预览失败，请稍后重试。';
+        },
+        onFinish: () => {
+          busy = false;
+        }
       }
-      branches = Array.isArray(data.branches) ? data.branches : [];
-      selectedBranch = String(data.default_branch ?? '');
-      selectedCommit = String(data.commit_id ?? '');
-    } catch (error) {
-      failed = true;
-      failureReason =
-        error instanceof Error ? error.message : '仓库预览失败，请稍后重试。';
-      previewEntries = [];
-    } finally {
-      busy = false;
-    }
+    );
   }
 
   async function selectRevision(
@@ -88,7 +95,14 @@
     await preview(branch, commitID);
   }
 
-  onMount(() => void preview());
+  $: if (resource.id !== previewResourceID) {
+    previewResourceID = resource.id;
+    branches = [];
+    selectedBranch = '';
+    selectedCommit = '';
+    void preview();
+  }
+  onDestroy(() => previewController.cancel());
 </script>
 
 <div class="provider-resource-details">

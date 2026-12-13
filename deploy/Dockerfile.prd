@@ -9,7 +9,7 @@ WORKDIR /src
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|g" /etc/apk/repositories
 RUN apk add --no-cache bash make
 COPY Makefile ./
-COPY frontend/package.json frontend/package-lock.json frontend/
+COPY frontend/package.json frontend/package-lock.json frontend/.npmrc frontend/
 RUN cd frontend && npm_config_registry="${NPM_REGISTRY}" npm ci
 COPY frontend/ frontend/
 RUN make frontend-build VERSION="${VERSION}" COMMIT="${COMMIT}" BUILD_TIME="${BUILD_TIME}"

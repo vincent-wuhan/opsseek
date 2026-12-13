@@ -1872,7 +1872,9 @@
                       <div>
                         <small>运行时</small><strong
                           >{row.instances.length
-                            ? runtimeLabel(row.runtime_kind)
+                            ? runtimeLabel(
+                                row.runtime_kind as ApplicationRuntimeKind
+                              )
                             : '未知'}</strong
                         >
                       </div>
@@ -1922,7 +1924,10 @@
                             className="status-label"
                             tone={instance.tone}
                             label={instance.status}
-                          />{:else}{instance[column.key]}{/if}
+                          />{:else}{String(
+                            (instance as Record<string, unknown>)[column.key] ??
+                              ''
+                          )}{/if}
                       </svelte:fragment>
                     </ReadonlyTable>
                   </div>

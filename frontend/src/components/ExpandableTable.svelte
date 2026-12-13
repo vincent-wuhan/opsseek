@@ -1,26 +1,27 @@
-<script lang="ts">
+<script lang="ts" generics="Row extends object">
   import { ChevronDown, ChevronRight } from 'lucide-svelte';
   import type { ReadonlyTableColumn } from './ReadonlyTable.svelte';
 
   export let columns: ReadonlyTableColumn[] = [];
-  export let rows: any[] = [];
-  export let rowKey: (row: any) => string = (row) => String(row.id);
+  export let rows: Row[] = [];
+  export let rowKey: (row: Row) => string = (row) =>
+    String((row as { id?: unknown }).id);
   export let expandable = false;
   export let singleExpand = false;
   export let selectable = false;
   export let selectedIds: string[] = [];
-  export let canSelectRow: (row: any) => boolean = () => true;
+  export let canSelectRow: (row: Row) => boolean = () => true;
   export let onSelectionChange: (ids: string[]) => void = () => {};
-  export let onRowToggle: (row: any, expanded: boolean) => void = () => {};
-  export let onRowClick: (row: any) => void = () => {};
+  export let onRowToggle: (row: Row, expanded: boolean) => void = () => {};
+  export let onRowClick: (row: Row) => void = () => {};
   export let filterable = false;
   export let filterValue = '';
   export let filterPlaceholder = '筛选';
   export let filterLabel = '';
-  export let filterFn: (row: any, query: string) => boolean = (row, query) =>
+  export let filterFn: (row: Row, query: string) => boolean = (row, query) =>
     JSON.stringify(row).toLowerCase().includes(query.toLowerCase());
   export let onFilterChange: (value: string) => void = () => {};
-  export let rowClass: (row: any) => string = () => '';
+  export let rowClass: (row: Row) => string = () => '';
   export let className = '';
   export let togglePlacement: 'column' | 'cell' = 'column';
   export let emptyText = '';
@@ -42,20 +43,19 @@
   $: if (selectAllInput)
     selectAllInput.indeterminate = someSelected && !allSelected;
 
-  function toggleExpanded(row: any) {
+  function toggleExpanded(row: Row) {
     const id = rowKey(row);
     const next = new Set(expandedIds);
     const expanded = !next.has(id);
     if (expanded) {
       if (singleExpand) next.clear();
       next.add(id);
-    }
-    else next.delete(id);
+    } else next.delete(id);
     expandedIds = next;
     onRowToggle(row, expanded);
   }
 
-  function setRowSelected(row: any, checked: boolean) {
+  function setRowSelected(row: Row, checked: boolean) {
     const id = rowKey(row);
     const next = checked
       ? [...new Set([...selectedIds, id])]
@@ -143,7 +143,7 @@
                 <button
                   type="button"
                   class="expandable-table-toggle"
-                  aria-label={`${expanded ? '折叠' : '展开'} ${row.name ?? id}`}
+                  aria-label={`${expanded ? '折叠' : '展开'} ${(row as { name?: unknown }).name ?? id}`}
                   aria-expanded={expanded}
                   on:click|stopPropagation={() => toggleExpanded(row)}
                 >
@@ -158,7 +158,7 @@
               <td class="expandable-table-select-cell">
                 <input
                   type="checkbox"
-                  aria-label={`选择 ${row.name ?? row.display_name ?? id}`}
+                  aria-label={`选择 ${(row as { name?: unknown; display_name?: unknown }).name ?? (row as { display_name?: unknown }).display_name ?? id}`}
                   checked={selectedIds.includes(id)}
                   disabled={!canSelectRow(row)}
                   on:change={(event) =>
@@ -175,7 +175,7 @@
                   {expanded}
                   toggle={() => toggleExpanded(row)}
                 >
-                  {String(row[column.key] ?? '')}
+                  {String((row as Record<string, unknown>)[column.key] ?? '')}
                 </slot>
               </td>
             {/each}

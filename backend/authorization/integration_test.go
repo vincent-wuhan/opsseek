@@ -37,7 +37,8 @@ func TestRoleInheritanceAndOrganizationFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProject(A) error = %v", err)
 	}
-	projectB, err := organizationService.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamB.ID, Name: "Project B", ID: "project-b", ImportanceLevel: "ITP4"})
+	const projectBID = "febb64c1-6c42-4d03-991b-faecb678ac8e"
+	projectB, err := organizationService.CreateProject(ctx, organization.CreateProjectInput{TeamID: teamB.ID, Name: "Project B", ID: projectBID, ImportanceLevel: "ITP4"})
 	if err != nil {
 		t.Fatalf("CreateProject(B) error = %v", err)
 	}
@@ -70,7 +71,7 @@ func TestRoleInheritanceAndOrganizationFiltering(t *testing.T) {
 	if _, err := organizationService.GetTeam(filteredContext, teamB.ID); !errors.Is(err, organization.ErrNotFound) {
 		t.Fatalf("GetTeam(out of scope) error = %v", err)
 	}
-	if _, err := organizationService.GetProject(filteredContext, projectB.ID); !errors.Is(err, organization.ErrNotFound) {
+	if _, err := organizationService.GetProject(filteredContext, projectBID); !errors.Is(err, organization.ErrNotFound) {
 		t.Fatalf("GetProject(out of scope) error = %v", err)
 	}
 

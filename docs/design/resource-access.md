@@ -230,6 +230,12 @@ agent:
 
 `subtype` 和 `agent_ref` 是唯一权威来源，不再保留 `access_mode` 或 `mcp_server_resource_id`。
 
+KnowledgeBase 也使用 `Direct` / `Agent`，但 Agent 不把 MCP 工具集合直接暴露给模型。知识检索层
+调用固定的只读 `knowledge_search` MCP 契约，再将返回结果归一化为 Engine `KnowledgeRetriever`
+响应。来源由 `config.source_type` 选择：`local` 使用平台托管文档与本地索引；`dify` 使用
+Dify Dataset ID，Direct 由平台调用 Dify Dataset Retrieve API，Agent 由 MCP 服务执行检索。
+所有来源都必须返回文档标识、标题、片段和可用来源地址；缺少来源地址时只显示文档名，不伪造链接。
+
 ## 8. Engine 上下文解析
 
 用户勾选资源后，Context Resolver 按资源的 `subtype` 选择唯一路径：

@@ -207,14 +207,7 @@ func fallbackCausalChain(sessionID, runID, conclusion string, evidence []Evidenc
 			ids = append(ids, item.ID)
 		}
 	}
-	status := "unverified"
-	confidence := 0.0
-	chainStatus := "partial"
-	if len(ids) > 0 {
-		status = "likely"
-		confidence = 0.4
-	}
-	return CausalChain{SessionID: sessionID, RunID: runID, Status: chainStatus, Summary: "本轮尚未形成可确认的完整因果链；以下结论仅保留可追溯来源。", Nodes: []CausalNode{{ID: "n1", Kind: "unknown", Statement: safeText(strings.TrimSpace(conclusion), 800), Status: status, Confidence: confidence, EvidenceIDs: ids}}}
+	return CausalChain{SessionID: sessionID, RunID: runID, Status: "partial", Summary: "本轮尚未形成可确认的完整因果链。", Nodes: []CausalNode{{ID: "n1", Kind: "unknown", Statement: safeText(strings.TrimSpace(conclusion), 800), Status: "unverified", EvidenceIDs: ids}}}
 }
 
 func validReferences(ids []string, available map[string]struct{}) []string {

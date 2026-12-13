@@ -88,8 +88,13 @@
     label: resource.name
   }));
   $: candidateOptions = candidates.map((candidate) => {
-    const proposedID = candidate.key === selectedCandidateKey ? id : slugify(candidate.name);
-    const conflict = hasCodeConflict(proposedID, applications, initialApplication);
+    const proposedID =
+      candidate.key === selectedCandidateKey ? id : slugify(candidate.name);
+    const conflict = hasCodeConflict(
+      proposedID,
+      applications,
+      initialApplication
+    );
     return {
       value: candidate.key,
       label: `${candidate.name}${conflict ? ' · 标识冲突' : ''}`,
@@ -228,8 +233,13 @@
     initialApplication: Application | null
   ) {
     const normalized = value.trim().toLowerCase();
-    return Boolean(normalized) && applications.some(
-      (application) => application.id !== initialApplication?.id && application.id.toLowerCase() === normalized
+    return (
+      Boolean(normalized) &&
+      applications.some(
+        (application) =>
+          application.id !== initialApplication?.id &&
+          application.id.toLowerCase() === normalized
+      )
     );
   }
 
@@ -373,7 +383,13 @@
         }))
       });
     } catch (cause) {
-      if (cause instanceof Error && /application identity already exists|应用标识.*(冲突|重复|存在)/i.test(cause.message) && projectId) {
+      if (
+        cause instanceof Error &&
+        /application identity already exists|应用标识.*(冲突|重复|存在)/i.test(
+          cause.message
+        ) &&
+        projectId
+      ) {
         try {
           applications = (await api.applications(projectId)).items;
         } catch {
@@ -428,10 +444,12 @@
     <section class="topology-application-runtime">
       <div class="topology-application-section-heading">
         <span
-          ><span class="project-runtime-icon"><ResourceBrandIcon
+          ><span class="project-runtime-icon"
+            ><ResourceBrandIcon
               resource={{ kind: runtimeLabelText }}
               size={16}
-            /></span></span
+            /></span
+          ></span
         >
         <div>
           <strong>{runtimeLabelText} 运行时</strong><small
@@ -576,7 +594,9 @@
                   placeholder="payments-api"
                   invalid={(attempted && !id.trim()) || codeConflict}
                   invalidMode="bubble"
-                  invalidMessage={codeConflict ? '应用标识已存在' : '请填写应用标识'}
+                  invalidMessage={codeConflict
+                    ? '应用标识已存在'
+                    : '请填写应用标识'}
                 /></FormField
               >
               <FormField label="应用名称" required

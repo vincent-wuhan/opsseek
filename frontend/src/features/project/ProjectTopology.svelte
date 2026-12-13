@@ -140,9 +140,7 @@
   $: applicationsByID = new Map(
     applications.map((application) => [application.id, application])
   );
-  $: userNames = new Map(
-    users.map((user) => [user.id, user.name])
-  );
+  $: userNames = new Map(users.map((user) => [user.id, user.name]));
   $: edges = topology?.edges ?? [];
   $: displayNodes = nodes.filter((node) => node.kind !== 'project');
   $: normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();

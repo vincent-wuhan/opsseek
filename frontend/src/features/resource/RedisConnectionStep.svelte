@@ -25,15 +25,33 @@
 
 {#if accessMode === 'agent'}
   <div class="docker-agent-connection-row">
-    <FormField label="关联 MCP" required asLabel={false} invalid={configurationAttempted && !mcpServerResourceId}><DropdownSelect bind:value={mcpServerResourceId} options={mcpServerOptions} placeholder="请选择活动的 MCP" ariaLabel="关联 MCP" invalid={configurationAttempted && !mcpServerResourceId} on:change={onConfigurationChange} /></FormField>
-    <button class="agent-advanced-link" type="button" on:click={() => (showTargetConfiguration = !showTargetConfiguration)}>{showTargetConfiguration ? '收起高级选项' : '高级选项'}</button>
+    <FormField
+      label="关联 MCP"
+      required
+      asLabel={false}
+      invalid={configurationAttempted && !mcpServerResourceId}
+      ><DropdownSelect
+        bind:value={mcpServerResourceId}
+        options={mcpServerOptions}
+        placeholder="请选择活动的 MCP"
+        ariaLabel="关联 MCP"
+        invalid={configurationAttempted && !mcpServerResourceId}
+        on:change={onConfigurationChange}
+      /></FormField
+    >
+    <button
+      class="agent-advanced-link"
+      type="button"
+      on:click={() => (showTargetConfiguration = !showTargetConfiguration)}
+      >{showTargetConfiguration ? '收起高级选项' : '高级选项'}</button
+    >
   </div>
   <p class="docker-field-help">
     {resourceLabel} Agent 通过关联 MCP 提供统一只读工具。
   </p>
 {/if}
 {#if accessMode !== 'agent' || showTargetConfiguration}
-<div class="docker-form-grid">
+  <div class="docker-form-grid">
     <FormField
       label={`${resourceLabel} 主机`}
       required

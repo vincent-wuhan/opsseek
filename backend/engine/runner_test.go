@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,12 @@ type outputCapModel struct {
 }
 
 type internalDelegationModel struct{ turns int }
+type dynamicContextModel struct {
+	discover            bool
+	turns               int
+	loadDeclaration     string
+	resourceDeclaration string
+}
 
 type streamedCanonicalModel struct{}
 
@@ -177,6 +184,136 @@ func (m *internalDelegationModel) GenerateContent(_ context.Context, request *mo
 	}
 }
 
+func (*dynamicContextModel) Name() string                     { return "dynamic-context-test" }
+func (*dynamicContextModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (m *dynamicContextModel) GenerateContent(_ context.Context, request *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		m.turns++
+		var names []string
+		if request.Config != nil {
+			for _, group := range request.Config.Tools {
+				if group == nil {
+					continue
+				}
+				for _, declaration := range group.FunctionDeclarations {
+					if declaration != nil {
+						names = append(names, declaration.Name)
+					}
+				}
+			}
+		}
+		turn := m.turns
+		if m.discover {
+			if turn == 1 {
+				yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "discovery", Name: "diagnosis_application_context", Args: map[string]any{}}}}}}, nil)
+				return
+			}
+			turn--
+		}
+		if turn == 1 {
+			if !slices.Contains(names, "load_resource_context") || slices.Contains(names, "host_processes") {
+				yield(nil, fmt.Errorf("initial dynamic declarations = %v", names))
+				return
+			}
+			yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "load", Name: "load_resource_context", Args: map[string]any{"resource_ref": "target_1"}}}}}}, nil)
+			return
+		}
+		if turn == 2 {
+			if !slices.Contains(names, "host_processes") {
+				yield(nil, fmt.Errorf("dynamic declarations = %v", names))
+				return
+			}
+			yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "inspect", Name: "host_processes", Args: map[string]any{}}}}}}, nil)
+			return
+		}
+		yield(&model.LLMResponse{Content: genai.NewContentFromText("动态工具调用完成", genai.RoleModel)}, nil)
+	}
+}
+
+func TestAgentRunnerDynamicallyAddsNativeResourceToolsBetweenSteps(t *testing.T) {
+	modelClient := &dynamicContextModel{}
+	reader := fakeContextResourceReader{resources: map[string]ContextResource{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL"}}}
+	provider := fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"PostgreSQL"}, modes: []string{"direct"}}, value: "ok"}
+	resolver := ResourceContextResolver{Resources: reader, Providers: []ContextProvider{provider}, Authorize: func(context.Context, ContextResource) error { return nil }}
+	audit := &memoryToolCallStore{}
+	gateway := NewPolicyGateway(NewToolRegistry(), func(_ context.Context, call ToolCall, definition ToolDefinition) error {
+		if call.ResourceID != "resource-1" || !definition.ReadOnly {
+			return ErrToolDenied
+		}
+		return nil
+	}, 0, 4096, 1)
+	gateway.AuditStore = audit
+	runtime := NewWithContext(NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling"}}, nil
+	}), resolver, gateway)
+	result, err := runtime.Execute(context.Background(), Request{ExecutionID: "dynamic-tools", ActorID: "actor-1", ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true}, Budget: Budget{MaxIterations: 4, MaxToolCalls: 4, MaxTokens: 2000, MaxOutputBytes: 4096}})
+	if err != nil || result.Output != "动态工具调用完成" {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if len(audit.records) != 1 || audit.records[0].ToolName != "host_processes" {
+		t.Fatalf("dynamic native tool audit=%+v", audit.records)
+	}
+	if len(result.TargetStates) != 0 {
+		t.Fatalf("dynamic target state = %+v", result.TargetStates)
+	}
+}
+
+func TestAgentLoadsToolsForResourceDiscoveredByScopeQuery(t *testing.T) {
+	modelClient := &dynamicContextModel{discover: true}
+	item := ContextResource{ID: "db-1", ScopeID: "scope-1", Kind: "PostgreSQL"}
+	resolver := ResourceContextResolver{
+		Resources: fakeContextResourceReader{resources: map[string]ContextResource{item.ID: item}},
+		Providers: []ContextProvider{fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"PostgreSQL"}, modes: []string{"direct"}}, value: "ok"}},
+	}
+	runtime := NewWithContext(NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling"}}, nil
+	}), resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 4096, 1))
+	scopeTool := ToolFunc{Def: ToolDefinition{Name: "diagnosis_application_context", Source: "diagnosis-scope", ReadOnly: true},
+		Fn: func(context.Context, map[string]any) (ToolResult, error) {
+			return ToolResult{Output: "application detail", DiscoveredResources: []ContextResource{item}}, nil
+		},
+	}
+	result, err := runtime.Execute(t.Context(), Request{ScopeID: item.ScopeID, ActorID: "operator", Task: "inspect",
+		Context: ContextRequest{DynamicResources: true}, InternalTools: []Tool{scopeTool},
+		Budget: Budget{MaxIterations: 5, MaxToolCalls: 5, MaxTokens: 3000},
+	})
+	if err != nil || result.Output != "动态工具调用完成" || modelClient.turns != 4 {
+		t.Fatalf("discovery result=%+v model calls=%d err=%v", result, modelClient.turns, err)
+	}
+}
+
+func TestRuntimeCoverageRequirementFailsOnUnloadedTarget(t *testing.T) {
+	resolver := fakeRuntimeContextResolver{resolved: ResolvedContext{Resources: []ContextResource{{ID: "resource-1", ScopeID: "scope-1", Name: "one"}, {ID: "resource-2", ScopeID: "scope-1", Name: "two"}}}}
+	runtime := NewWithContext(fakeRunner{run: func(context.Context, Request) (Result, error) {
+		return Result{Status: StatusSucceeded, Output: "done"}, nil
+	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, RequireCoverage: true}})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if result.Status != StatusFailed || result.ErrorCode != "target_coverage_incomplete" || len(result.TargetStates) != 2 {
+		t.Fatalf("coverage result = %+v", result)
+	}
+}
+
+func TestRuntimeDynamicCoverageRetainsUnavailableTarget(t *testing.T) {
+	resolver := fakeRuntimeContextResolver{resolved: ResolvedContext{Resources: []ContextResource{{ID: "resource-1", ScopeID: "scope-1", Name: "one"}}}}
+	runtime := NewWithContext(fakeRunner{run: func(ctx context.Context, request Request) (Result, error) {
+		for _, item := range request.InternalTools {
+			if item.Definition().Name == "load_resource_context" {
+				if _, err := item.Invoke(ctx, map[string]any{"resource_ref": "target_2"}); err == nil {
+					t.Fatal("unavailable target was loaded")
+				}
+			}
+		}
+		return Result{Status: StatusSucceeded, Output: "done"}, nil
+	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, RequireCoverage: true}})
+	if err != nil || result.Status != StatusFailed || result.ErrorCode != "target_coverage_incomplete" || len(result.TargetStates) != 2 || result.TargetStates[1].ResourceID != "resource-2" || result.TargetStates[1].Status != "failed" {
+		t.Fatalf("result=%+v err=%v, want both targets retained and unavailable one failed", result, err)
+	}
+}
+
 func TestAgentRunnerRunsInternalDelegationWithoutResourceGateway(t *testing.T) {
 	modelClient := &internalDelegationModel{}
 	var invoked atomic.Int64
@@ -226,14 +363,14 @@ func TestTrimContextReturnsEvictedObservationReferences(t *testing.T) {
 	if !stored {
 		t.Fatal("observation was not stored")
 	}
-	state.observe("query", observationID, map[string]any{"status": "ok", "rows": 2})
+	state.observe("query", observationID, "evidence-1", StatusSucceeded, map[string]any{"status": "ok", "rows": 2})
 	request := &model.LLMRequest{Contents: []*genai.Content{
 		genai.NewContentFromText("initial task", genai.RoleUser),
 		{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "call-1", Name: "query"}}}},
 		{Role: genai.RoleUser, Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{Name: "query", ID: "call-1", Response: map[string]any{"output": map[string]any{"observation_id": observationID}}}}}},
 		genai.NewContentFromText("latest turn", genai.RoleModel),
 	}}
-	ids, evicted := trimContext(request, 520)
+	ids, evicted := trimContextMessages(request, 8)
 	if evicted == 0 {
 		t.Fatal("expected context compaction")
 	}
@@ -242,7 +379,7 @@ func TestTrimContextReturnsEvictedObservationReferences(t *testing.T) {
 	}
 	state.markCompacted(ids)
 	prompt := state.prompt()
-	if !strings.Contains(prompt, observationID) || !strings.Contains(prompt, "compacted_observations") {
+	if !strings.Contains(prompt, observationID) || !strings.Contains(prompt, "evidence-1") {
 		t.Fatalf("compaction prompt omitted evidence reference: %s", prompt)
 	}
 	value, ok := state.read(observationID, 0, 1000)
@@ -273,7 +410,7 @@ func TestTrimContextDoesNotReportReferencesWhenNothingIsEvicted(t *testing.T) {
 		genai.NewContentFromText("latest question", genai.RoleUser),
 		genai.NewContentFromText("latest answer", genai.RoleModel),
 	}}
-	if ids, evicted := trimContext(request, 100000); len(ids) != 0 || evicted != 0 {
+	if ids, evicted := trimContextMessages(request, 100000); len(ids) != 0 || evicted != 0 {
 		t.Fatalf("unexpected compaction references = %#v", ids)
 	}
 }
@@ -1181,7 +1318,54 @@ func TestAgentRunnerRunUsesRequestEventSinkForProgress(t *testing.T) {
 	t.Fatalf("request event sink did not receive assistant.completed: %+v", events)
 }
 
+func TestAgentRunnerStopsInternalToolBeforeInvocationWhenRequestEventFails(t *testing.T) {
+	var calls atomic.Int32
+	eventErr := errors.New("tool request event could not be persisted")
+	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+		return ModelBuildResult{Client: &loopTestModel{}, Capabilities: []string{"text", "tool_calling"}}, nil
+	})
+	internal := ToolFunc{
+		Def: ToolDefinition{Name: "lookup", Source: "diagnosis-scope", ReadOnly: true},
+		Fn: func(context.Context, map[string]any) (ToolResult, error) {
+			calls.Add(1)
+			return ToolResult{Output: map[string]any{"result": "private scope data"}}, nil
+		},
+	}
+	_, err := runner.Run(context.Background(), Request{
+		ExecutionID: "internal-tool-event-failure", ScopeID: "scope-1", Task: "inspect scope",
+		Budget:        Budget{MaxIterations: 3, MaxToolCalls: 3, MaxTokens: 1000, MaxOutputBytes: 4096},
+		InternalTools: []Tool{internal},
+		EventSink: func(event Event) error {
+			if event.Type == "tool.requested" {
+				return eventErr
+			}
+			return nil
+		},
+	})
+	if err == nil || calls.Load() != 0 {
+		t.Fatalf("Run() error=%v internal calls=%d, want event failure before invocation", err, calls.Load())
+	}
+}
+
 type secretAnswerModel struct{}
+
+func (*loopTestModel) Capabilities() model.Capabilities          { return model.Capabilities{} }
+func (*duplicateToolModel) Capabilities() model.Capabilities     { return model.Capabilities{} }
+func (*outputCapModel) Capabilities() model.Capabilities         { return model.Capabilities{} }
+func (internalDelegationModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (streamedCanonicalModel) Capabilities() model.Capabilities  { return model.Capabilities{} }
+func (*parallelBatchModel) Capabilities() model.Capabilities     { return model.Capabilities{} }
+func (usageTestModel) Capabilities() model.Capabilities          { return model.Capabilities{} }
+func (tokenBudgetPartialModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (correctionTestModel) Capabilities() model.Capabilities     { return model.Capabilities{} }
+func (unknownToolModel) Capabilities() model.Capabilities        { return model.Capabilities{} }
+func (validationTestModel) Capabilities() model.Capabilities     { return model.Capabilities{} }
+func (emptyAnswerModel) Capabilities() model.Capabilities        { return model.Capabilities{} }
+func (thoughtOnlyAnswerModel) Capabilities() model.Capabilities  { return model.Capabilities{} }
+func (*flakyProviderModel) Capabilities() model.Capabilities     { return model.Capabilities{} }
+func (*retryAnswerModel) Capabilities() model.Capabilities       { return model.Capabilities{} }
+func (partialOnlyAnswerModel) Capabilities() model.Capabilities  { return model.Capabilities{} }
+func (secretAnswerModel) Capabilities() model.Capabilities       { return model.Capabilities{} }
 
 func (secretAnswerModel) Name() string { return "secret-answer-model" }
 func (secretAnswerModel) GenerateContent(context.Context, *model.LLMRequest, bool) iter.Seq2[*model.LLMResponse, error] {

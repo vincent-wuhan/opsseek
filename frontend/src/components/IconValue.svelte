@@ -6,12 +6,14 @@
   export let value = '';
   export let size = 18;
 
-  let LucideIcon: any;
+  let LucideIcon: typeof lucideIcons.AArrowDown | undefined;
   $: iconifyIcon = iconifyIconForValue(value);
   $: lucideName = value.startsWith('lucide:')
     ? value.slice('lucide:'.length)
     : '';
-  $: LucideIcon = lucideIcons[lucideName as keyof typeof lucideIcons] as any;
+  $: LucideIcon = lucideIcons[
+    lucideName as keyof typeof lucideIcons
+  ] as typeof lucideIcons.AArrowDown;
 </script>
 
 {#if value.startsWith('data:image/')}

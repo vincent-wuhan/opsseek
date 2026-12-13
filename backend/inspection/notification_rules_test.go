@@ -35,24 +35,20 @@ func TestRuleConditionsCanMixAndAndOr(t *testing.T) {
 }
 
 func TestRuleActiveCalendarUsesRuntimeLocalDate(t *testing.T) {
-	previousLocal := time.Local
-	time.Local = time.FixedZone("UTC+8", 8*60*60)
-	defer func() { time.Local = previousLocal }()
+	location := time.FixedZone("UTC+8", 8*60*60)
 	rule := NotificationRule{ActiveDays: []string{"holiday"}, ActiveDates: []string{"2026-10-01"}}
-	if !ruleIsActiveAt(rule, time.Date(2026, 10, 1, 4, 0, 0, 0, time.UTC)) {
+	if !ruleIsActiveAtLocation(rule, time.Date(2026, 10, 1, 4, 0, 0, 0, time.UTC), location) {
 		t.Fatal("expected holiday date in runtime timezone to match")
 	}
-	if ruleIsActiveAt(rule, time.Date(2026, 10, 2, 4, 0, 0, 0, time.UTC)) {
+	if ruleIsActiveAtLocation(rule, time.Date(2026, 10, 2, 4, 0, 0, 0, time.UTC), location) {
 		t.Fatal("unexpected match outside configured holiday date")
 	}
 }
 
 func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
-	previousLocal := time.Local
-	time.Local = time.FixedZone("UTC+8", 8*60*60)
-	defer func() { time.Local = previousLocal }()
+	location := time.FixedZone("UTC+8", 8*60*60)
 	rule := NotificationRule{ActiveStart: "22:00", ActiveEnd: "06:00"}
-	if !ruleIsActiveAt(rule, time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC)) || !ruleIsActiveAt(rule, time.Date(2026, 1, 1, 21, 0, 0, 0, time.UTC)) || ruleIsActiveAt(rule, time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC)) {
+	if !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC), location) || !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 21, 0, 0, 0, time.UTC), location) || ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC), location) {
 		t.Fatal("cross-midnight active window mismatch")
 	}
 }

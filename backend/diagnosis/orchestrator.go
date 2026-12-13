@@ -6,14 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/resource"
 )
 
 type Orchestrator struct {
@@ -368,367 +368,64 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 	for _, target := range targets {
 		targetIDs = append(targetIDs, target.ResourceID)
 	}
-	conversation := make([]map[string]string, 0, len(messages))
-	engineMessages := make([]engine.Message, 0, len(messages))
-	for _, message := range messages {
-		content := diagnosisMessageContent(message)
-		conversation = append(conversation, map[string]string{"role": message.Role, "content": content})
-		engineMessages = append(engineMessages, engine.Message{Role: message.Role, Content: content})
-	}
-	instruction := "你是 OpsSeek AI 助手。当前没有选择资源，请按用户意图进行自然、直接的普通对话，不要把问候或一般问题强行解释为故障诊断。"
-	if len(targetIDs) > 0 {
-		instruction = "你是 OpsSeek AI 助手。用户选择了受控资源；仅在问题需要时调用可用的只读工具，并清楚区分工具事实、推断和待验证内容。"
-	}
-	hasApplicationContext := session.ApplicationID != "" || len(session.ApplicationIDs) > 0 || len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "{}" && string(session.ApplicationContext) != "null"
-	if hasApplicationContext {
-		instruction += " 当前选择了应用；按应用诊断规则理解其 application_context 与关联关系，并使用已授权工具。"
-	}
-	scopeTools := o.diagnosticScopeTools(ctx, session.ScopeID)
-	if len(scopeTools) > 0 {
-		instruction += " 只有当前上下文不足以回答用户所问的范围信息时才查询；依据工具描述选择集合查询或单对象查询，并使用与目标范围类型匹配的名称。"
-	}
-	instruction = buildResponseInstructionFor(instruction)
-	var assistantMu sync.Mutex
-	assistantPersisted := false
-	var assistantPersistErr error
-	assistantText := ""
-	// Keep streamed text by model iteration. A turn that later resolves to a
-	// function call is process narration, not answer content; retaining the
-	// boundary lets timeout/error persistence preserve only actual answer text.
-	assistantTurnText := make(map[int]string)
-	toolDecisionTurns := make(map[int]bool)
-	var pendingAssistantCompleted *engine.Event
-	var pendingTerminalEvents []engine.Event
-	partialAnswerText := func() string {
-		iterations := make([]int, 0, len(assistantTurnText))
-		for iteration := range assistantTurnText {
-			if !toolDecisionTurns[iteration] {
-				iterations = append(iterations, iteration)
-			}
+	coverageStore, persistsCoverage := o.store.(interface {
+		saveTargetStates(context.Context, string, json.RawMessage) error
+	})
+	var plannedTargets []engine.TargetExecutionState
+	if session.RequireCoverage {
+		for _, id := range targetIDs {
+			plannedTargets = append(plannedTargets, engine.TargetExecutionState{ResourceID: id, Status: "pending"})
 		}
-		sort.Ints(iterations)
-		var text strings.Builder
-		for _, iteration := range iterations {
-			text.WriteString(assistantTurnText[iteration])
-		}
-		return text.String()
-	}
-	persistPartialAssistant := func(fallback string) string {
-		assistantMu.Lock()
-		defer assistantMu.Unlock()
-		if assistantPersisted || assistantPersistErr != nil {
-			return ""
-		}
-		text := strings.TrimSpace(partialAnswerText())
-		if text == "" {
-			text = strings.TrimSpace(fallback)
-		}
-		if text == "" {
-			return ""
-		}
-		_, persistErr := o.store.AppendMessage(context.Background(), session.ID, AppendMessageInput{Role: "assistant", Content: safeText(text, 8000)})
-		if persistErr != nil {
-			assistantPersistErr = persistErr
-			return ""
-		}
-		assistantPersisted = true
-		assistantText = safeText(text, 8000)
-		pendingAssistantCompleted = nil
-		return assistantText
-	}
-	emitPartialAssistant := func(fallback string) {
-		if text := persistPartialAssistant(fallback); text != "" {
-			_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "assistant.partial", Payload: map[string]any{"text": text}})
-		}
-	}
-	flushPendingTerminalEvents := func() {
-		assistantMu.Lock()
-		pendingTerminal := append([]engine.Event(nil), pendingTerminalEvents...)
-		pendingTerminalEvents = nil
-		assistantMu.Unlock()
-		for _, event := range pendingTerminal {
-			_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: event.Type, Payload: event.Payload})
-		}
-	}
-	latestMessage := messages[len(messages)-1]
-	effectiveSkillID, effectiveSkillVersionID := effectiveUserSkillSelection(messages)
-	effectiveExpertID, effectiveExpertVersionID, effectiveExpertGroupID, effectiveExpertGroupVersionID := effectiveExpertSelection(messages)
-	var resolvedExpert *engine.Expert
-	var resolvedExpertGroup *engine.ExpertGroup
-	if effectiveExpertID != "" {
-		resolver, ok := o.engine.(interface {
-			ResolveExpert(context.Context, string, string) (engine.Expert, error)
-			ResolveExpertVersion(context.Context, string, string, string) (engine.Expert, error)
-		})
-		if !ok {
-			o.fail(session.ID, "expert_resolution", errors.New("expert resolver is unavailable"))
+		if !persistsCoverage || len(plannedTargets) == 0 {
+			o.fail(session.ID, "target_coverage", errors.New("coverage snapshot is unavailable"))
 			return
 		}
-		profile, resolveErr := resolver.ResolveExpert(ctx, session.ScopeID, effectiveExpertID)
-		if effectiveExpertVersionID != "" {
-			profile, resolveErr = resolver.ResolveExpertVersion(ctx, session.ScopeID, effectiveExpertID, effectiveExpertVersionID)
-		}
-		if resolveErr != nil {
-			o.fail(session.ID, "expert_resolution", resolveErr)
+		if err := coverageStore.saveTargetStates(ctx, run.ID, mustJSON(plannedTargets)); err != nil {
+			o.fail(session.ID, "target_coverage", err)
 			return
 		}
-		resolvedExpert = &profile
-		effectiveExpertVersionID = profile.ExpertVersionID
 	}
-	if effectiveExpertGroupID != "" {
-		resolver, ok := o.engine.(interface {
-			ResolveExpertGroup(context.Context, string, string) (engine.ExpertGroup, error)
-			ResolveExpertGroupVersion(context.Context, string, string, string) (engine.ExpertGroup, error)
-		})
-		if !ok {
-			o.fail(session.ID, "expert_group_resolution", errors.New("expert group resolver is unavailable"))
-			return
-		}
-		group, resolveErr := resolver.ResolveExpertGroup(ctx, session.ScopeID, effectiveExpertGroupID)
-		if effectiveExpertGroupVersionID != "" {
-			group, resolveErr = resolver.ResolveExpertGroupVersion(ctx, session.ScopeID, effectiveExpertGroupID, effectiveExpertGroupVersionID)
-		}
-		if resolveErr != nil {
-			o.fail(session.ID, "expert_group_resolution", resolveErr)
-			return
-		}
-		resolvedExpertGroup = &group
-		effectiveExpertGroupVersionID = group.ExpertGroupVersionID
-	}
-	if effectiveExpertID != "" || effectiveExpertGroupID != "" {
-		pinned, pinErr := o.store.PinMessageExecutionVersions(context.WithoutCancel(ctx), session.ID, latestMessage.ID, AppendMessageInput{SkillID: latestMessage.SkillID, SkillVersionID: latestMessage.SkillVersionID, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID})
-		if pinErr != nil {
-			o.fail(session.ID, "execution_snapshot", pinErr)
-			return
-		}
-		latestMessage = pinned
-	}
-	investigationTools, investigationInstruction, investigationErr := o.investigationTools(ctx, session, run, resolvedExpert, resolvedExpertGroup)
-	if investigationErr != nil {
-		o.fail(session.ID, "investigation_context", investigationErr)
+	request, batchCoverage, requireEvidence, events, requestReady := o.buildDiagnosisRequest(ctx, &session, run, targets, messages)
+	if !requestReady {
 		return
 	}
-	scopeTools = append(scopeTools, investigationTools...)
-	instruction += investigationInstruction
-	// IDs remain in Context for server-side resource resolution and authorization,
-	// but are deliberately absent from the model-facing input. Exposing them
-	// invites the model to mistake database identities for external locators.
-	input := map[string]any{"question": diagnosisMessageContent(latestMessage), "conversation": conversation}
-	priorEvidence, evidenceErr := o.store.RecentEvidence(ctx, session.ID, 8)
-	if evidenceErr != nil {
-		_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "evidence.history.unavailable", Payload: map[string]any{"code": "evidence_history_unavailable"}})
-	} else if summary := summarizePriorEvidence(priorEvidence); len(summary) > 0 {
-		input["prior_evidence"] = summary
+	var result engine.Result
+	if batchCoverage {
+		result, err = o.executeCoverageBatches(ctx, request)
+	} else {
+		result, err = o.engine.Execute(ctx, request)
 	}
-	if scopeReader, ok := o.applications.(diagnosticScopeContextReader); ok {
-		currentScope, scopeErr := scopeReader.DiagnosticScopeContext(ctx, session.ScopeID)
-		if scopeErr != nil {
-			_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "scope.context.unavailable", Payload: map[string]any{"code": "scope_context_unavailable"}})
-			instruction += " 当前范围上下文不可用；不要推测范围名称。若回答依赖缺失的范围信息且用户未提供，应先澄清；不依赖该信息的问题仍可继续处理。"
-		} else {
-			input["current_scope"] = currentScope
-			if len(scopeTools) > 0 {
-				instruction += " current_scope 是服务端解析的范围标识，分别提供团队和项目字段，不包含该范围的对象清单；使用范围工具时必须按用户所问的范围类型选取对应字段。"
+	coverageIncomplete := false
+	if session.RequireCoverage {
+		states := result.TargetStates
+		if len(states) == 0 {
+			states = plannedTargets
+			for index := range states {
+				states[index].Status = "not_checked"
 			}
 		}
-	}
-	if len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "null" {
-		if applicationContext, sanitizeErr := sanitizeModelJSON(session.ApplicationContext); sanitizeErr == nil {
-			if envelope, ok := applicationContext.(map[string]any); ok {
-				if _, exists := envelope["scope_context"]; exists {
-					// Legacy sessions may contain a full platform tree. Scope data is
-					// now queried on demand, so never replay that potentially huge tree.
-					delete(envelope, "scope_context")
-				}
-			}
-			input["application_context"] = applicationContext
-			if focus := buildApplicationResourceFocus(session.ApplicationContext); len(focus.Resources) > 0 {
-				input["application_resource_focus"] = focus
-			}
+		for _, state := range states {
+			coverageIncomplete = coverageIncomplete || state.Status != "succeeded"
 		}
-	}
-	objectKinds := []string{}
-	if hasApplicationContext {
-		objectKinds = append(objectKinds, "application")
-	}
-	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), Versions: automaticSkillSnapshot(session.SkillSnapshot)}
-	result, err := o.engine.Execute(ctx, engine.Request{ExecutionID: diagnosisExecutionID(session.ID, run.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext)}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error {
-		if event.Type == "execution.skill.activated" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(event.Payload["source"])), "user") {
-			skillID, _ := event.Payload["skill_id"].(string)
-			skillVersionID, _ := event.Payload["skill_version_id"].(string)
-			if skillID == "" || skillVersionID == "" {
-				return errors.New("resolved user skill is missing its identifier or version")
-			}
-			pinned, pinErr := o.store.PinMessageSkillVersion(context.WithoutCancel(ctx), session.ID, latestMessage.ID, skillID, skillVersionID)
-			if pinErr != nil {
-				return pinErr
-			}
-			latestMessage = pinned
-		}
-		if event.Type == "execution.skill.activated" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(event.Payload["source"])), "context") {
-			identifier, _ := event.Payload["identifier"].(string)
-			versionID, _ := event.Payload["skill_version_id"].(string)
-			if identifier != "" && versionID != "" {
-				versions := automaticSkillSnapshot(session.SkillSnapshot)
-				versions[identifier] = versionID
-				updated, snapshotErr := o.store.PinSessionSkillSnapshot(context.WithoutCancel(ctx), session.ID, versions)
-				if snapshotErr != nil {
-					return snapshotErr
-				}
-				session = updated
-			}
-		}
-		if event.Type == "assistant.delta" {
-			if text, ok := event.Payload["text"].(string); ok && text != "" {
-				assistantMu.Lock()
-				iteration, _ := event.Payload["iteration"].(int)
-				if iteration == 0 {
-					if value, ok := event.Payload["iteration"].(float64); ok {
-						iteration = int(value)
-					}
-				}
-				assistantTurnText[iteration] += text
-				assistantMu.Unlock()
-			}
-		}
-		if event.Type == "assistant.progress" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(event.Payload["kind"])), "tool_decision") {
-			assistantMu.Lock()
-			iteration, _ := event.Payload["iteration"].(int)
-			if iteration == 0 {
-				if value, ok := event.Payload["iteration"].(float64); ok {
-					iteration = int(value)
-				}
-			}
-			toolDecisionTurns[iteration] = true
-			assistantMu.Unlock()
-		}
-		if event.Type == "tool.requested" {
-			// Some adapters expose the tool lifecycle before the explanatory
-			// progress event. Treat that iteration as process narration too.
-			assistantMu.Lock()
-			iteration, _ := event.Payload["iteration"].(int)
-			if iteration == 0 {
-				if value, ok := event.Payload["iteration"].(float64); ok {
-					iteration = int(value)
-				}
-			}
-			toolDecisionTurns[iteration] = true
-			assistantMu.Unlock()
-		}
-		if event.Type == "assistant.completed" {
-			assistantMu.Lock()
-			defer assistantMu.Unlock()
-			if assistantPersisted {
-				return nil
-			}
-			text, _ := event.Payload["text"].(string)
-			// Persist exactly the source that was streamed to the client. The
-			// completion payload is a fallback for non-streaming adapters; when
-			// deltas exist, using a separately aggregated completion can change
-			// whitespace/newlines and make history render differently.
-			if canonical := strings.TrimSpace(partialAnswerText()); canonical != "" {
-				text = partialAnswerText()
-			}
-			if !assistantPersisted && assistantPersistErr == nil {
-				// An adapter may emit an empty completion marker and only expose
-				// the final text in Execute's Result. Hold the marker until the
-				// fallback message has been persisted below.
-				if strings.TrimSpace(text) == "" {
-					copy := event
-					pendingAssistantCompleted = &copy
-					return nil
-				}
-				assistantContent := safeText(text, 8000)
-				_, assistantPersistErr = o.store.AppendMessage(context.WithoutCancel(ctx), session.ID, AppendMessageInput{Role: "assistant", Content: assistantContent})
-				if assistantPersistErr == nil {
-					assistantPersisted = true
-					assistantText = assistantContent
-					pendingAssistantCompleted = nil
-				}
-			}
-			if assistantPersistErr != nil {
-				return assistantPersistErr
-			}
-			payload := event.Payload
-			if text != "" {
-				copied := make(map[string]any, len(payload)+1)
-				for key, value := range payload {
-					copied[key] = value
-				}
-				copied["text"] = text
-				payload = copied
-			}
-			return o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: event.Type, Payload: payload})
-		}
-		if event.Type == "execution.completed" || event.Type == "execution.failed" || event.Type == "execution.cancelled" {
-			assistantMu.Lock()
-			defer assistantMu.Unlock()
-			if !assistantPersisted {
-				pendingTerminalEvents = append(pendingTerminalEvents, event)
-				return nil
-			}
-		}
-		return o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: event.Type, Payload: event.Payload})
-	}, ObservationSink: func(observed engine.ToolObservation) { o.captureObservation(ctx, session.ID, run.ID, observed) }})
-	if err != nil {
-		if leased && o.workerCtx != nil && o.workerCtx.Err() != nil {
-			runStatus = "cancelled"
-			_ = leaseStore.ReleaseRunLease(context.Background(), session.ID, o.leaseOwner)
-			finishRun("cancelled")
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		saveErr := coverageStore.saveTargetStates(saveCtx, run.ID, mustJSON(states))
+		cancel()
+		if saveErr != nil {
+			o.fail(session.ID, "target_coverage", saveErr)
 			return
 		}
-		// Preserve a useful partial answer before writing the terminal event. A
-		// timeout can interrupt the model between streamed deltas and its final
-		// completion marker.
-		emitPartialAssistant(result.Output)
-		// A terminal Engine event can arrive before Execute returns. Flush it
-		// before closing the diagnosis session so cancellation and failure are
-		// visible to reconnecting clients even when no assistant answer exists.
-		flushPendingTerminalEvents()
-		code := strings.TrimSpace(result.ErrorCode)
-		if code == "" {
-			code = runnerErrorCode(err)
-		}
-		cause := err
-		if message := strings.TrimSpace(result.ErrorMessage); message != "" {
-			cause = errors.New(message)
-		}
-		if result.Status == engine.StatusCancelled || errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			runStatus = "cancelled"
-			o.cancel(session.ID, code, cause)
-			finishRun("cancelled")
-		} else {
-			o.fail(session.ID, code, cause)
-			finishRun("failed")
-		}
+	}
+	if err != nil && leased && o.workerCtx != nil && o.workerCtx.Err() != nil {
+		runStatus = "cancelled"
+		_ = leaseStore.ReleaseRunLease(context.Background(), session.ID, o.leaseOwner)
+		finishRun("cancelled")
 		return
 	}
-	if result.Status == engine.StatusFailed || result.Status == engine.StatusCancelled {
-		emitPartialAssistant(result.Output)
-		flushPendingTerminalEvents()
-		code := strings.TrimSpace(result.ErrorCode)
-		message := strings.TrimSpace(result.ErrorMessage)
-		if result.Status == engine.StatusCancelled {
-			if code == "" {
-				code = "cancelled"
-			}
-			runStatus = "cancelled"
-			o.cancel(session.ID, code, errors.New(message))
-			finishRun("cancelled")
-		} else {
-			if code == "" {
-				code = "engine"
-			}
-			o.fail(session.ID, code, errors.New(message))
-			finishRun("failed")
-		}
+	acceptedPartialReport := coverageIncomplete && result.ErrorCode == "target_coverage_incomplete" && strings.TrimSpace(result.Output) != ""
+	if !acceptedPartialReport && o.finishDiagnosisExecutionFailure(ctx, session.ID, result, err, requireEvidence, events, &runStatus, finishRun) {
 		return
 	}
-	assistantMu.Lock()
-	assistantError := assistantPersistErr
-	assistantDone := assistantPersisted
-	persistedAssistantText := assistantText
-	assistantMu.Unlock()
+	assistantError, assistantDone, persistedAssistantText := events.AssistantState()
 	if assistantError != nil {
 		o.fail(session.ID, "assistant_message", assistantError)
 		return
@@ -749,48 +446,225 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 	// returns. The production AgentRunner emits assistant.completed before it
 	// returns, so this branch is normally not taken.
 	if !assistantDone {
-		output = safeText(output, 8000)
-		if _, err := o.store.AppendMessage(context.WithoutCancel(ctx), session.ID, AppendMessageInput{Role: "assistant", Content: output}); err != nil {
+		output = safeText(output, 0)
+		if err := events.PersistFinal(output); err != nil {
 			o.fail(session.ID, "assistant_message", err)
 			return
 		}
-		assistantMu.Lock()
-		assistantPersisted = true
-		assistantMu.Unlock()
 	}
 	// Complete the event stream only after the assistant message is durable.
 	// Replace an empty adapter marker with the final result so consumers never
 	// observe a completion event without a corresponding answer.
-	assistantMu.Lock()
-	pendingAssistant := pendingAssistantCompleted
-	assistantMu.Unlock()
-	if pendingAssistant != nil {
-		payload := pendingAssistant.Payload
-		if payload == nil {
-			payload = map[string]any{}
+	if err := events.Finalize(output); err != nil {
+		o.fail(session.ID, "assistant_event", err)
+		return
+	}
+	o.completeDiagnosisReport(ctx, session, run, plan, result, output, targetIDs, requireEvidence, coverageIncomplete, &runStatus, finishRun)
+}
+
+func (o *Orchestrator) finishDiagnosisExecutionFailure(
+	ctx context.Context,
+	sessionID string,
+	result engine.Result,
+	executeErr error,
+	requireEvidence bool,
+	events *executionEventCoordinator,
+	runStatus *string,
+	finishRun func(string),
+) bool {
+	if executeErr == nil && result.Status != engine.StatusFailed && result.Status != engine.StatusCancelled {
+		return false
+	}
+	if !requireEvidence && len(result.Evidence) == 0 && (executeErr == nil || result.ErrorCode != "evidence_storage") {
+		// A timeout can interrupt the model between streamed deltas and its
+		// final completion marker. Preserve useful narration before termination.
+		events.EmitPartial(result.Output)
+	}
+	// The terminal Engine event may arrive before Execute returns. Flush it
+	// before closing the diagnosis session so reconnecting clients see failure.
+	events.FlushPendingTerminalEvents()
+
+	code := strings.TrimSpace(result.ErrorCode)
+	message := strings.TrimSpace(result.ErrorMessage)
+	cause := executeErr
+	if message != "" {
+		cause = errors.New(message)
+	}
+	if executeErr != nil {
+		if code == "" {
+			code = runnerErrorCode(executeErr)
+		}
+	} else if result.Status == engine.StatusCancelled {
+		if code == "" {
+			code = "cancelled"
+		}
+	} else if code == "" {
+		code = "engine"
+	}
+
+	cancelled := result.Status == engine.StatusCancelled
+	if executeErr != nil {
+		cancelled = cancelled || errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+	}
+	if cancelled {
+		*runStatus = "cancelled"
+		o.cancel(sessionID, code, cause)
+		finishRun("cancelled")
+	} else {
+		o.fail(sessionID, code, cause)
+		finishRun("failed")
+	}
+	return true
+}
+
+func (o *Orchestrator) buildDiagnosisRequest(
+	ctx context.Context,
+	session *Session,
+	run Run,
+	targets []Target,
+	messages []Message,
+) (request engine.Request, batchCoverage bool, requireEvidence bool, events *executionEventCoordinator, ready bool) {
+	targetIDs := make([]string, 0, len(targets))
+	for _, target := range targets {
+		targetIDs = append(targetIDs, target.ResourceID)
+	}
+	engineMessages := make([]engine.Message, 0, len(messages))
+	for _, message := range messages {
+		content := diagnosisMessageContent(message)
+		engineMessages = append(engineMessages, engine.Message{Role: message.Role, Content: content})
+	}
+	instruction := "你是 OpsSeek AI 助手。当前没有选择资源，请按用户意图进行自然、直接的普通对话，不要把问候或一般问题强行解释为故障诊断。"
+	if len(targetIDs) > 0 {
+		instruction = "你是 OpsSeek AI 助手。用户选择了受控资源；仅在问题需要时调用可用的只读工具，并清楚区分工具事实、推断和待验证内容。"
+	}
+	if session.RequireCoverage {
+		instruction += " 本会话开启全覆盖，每轮调查所有冻结的目标，并明确记录每个目标的完成情况。"
+	}
+	hasApplicationContext := session.ApplicationID != "" || len(session.ApplicationIDs) > 0 || len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "{}" && string(session.ApplicationContext) != "null"
+	if hasApplicationContext {
+		instruction += " 当前选择了应用；按应用诊断规则理解其 application_context 与关联关系，并使用已授权工具。"
+	}
+	scopeTools := o.diagnosticScopeTools(ctx, session.ScopeID)
+	if len(scopeTools) > 0 {
+		instruction += " 只有当前上下文不足以回答用户所问的范围信息时才查询；依据工具描述选择集合查询或单对象查询，并使用与目标范围类型匹配的名称。"
+	}
+	instruction = buildResponseInstructionFor(instruction)
+	profile, profileReady := o.resolveDiagnosisProfile(ctx, *session, messages)
+	if !profileReady {
+		return
+	}
+	latestMessage := profile.latestMessage
+	effectiveSkillID, effectiveSkillVersionID := profile.skillID, profile.skillVersionID
+	effectiveExpertID, effectiveExpertVersionID := profile.expertID, profile.expertVersionID
+	effectiveExpertGroupID, effectiveExpertGroupVersionID := profile.expertGroupID, profile.expertGroupVersionID
+	resolvedExpert, resolvedExpertGroup := profile.resolvedExpert, profile.resolvedExpertGroup
+	batchCoverage = session.RequireCoverage && len(targetIDs) > engine.TargetBatchSize
+	if !batchCoverage {
+		investigationTools, investigationInstruction, investigationErr := o.investigationTools(ctx, *session, run, resolvedExpert, resolvedExpertGroup)
+		if investigationErr != nil {
+			o.fail(session.ID, "investigation_context", investigationErr)
+			return
+		}
+		scopeTools = append(scopeTools, investigationTools...)
+		instruction += investigationInstruction
+	}
+	// IDs remain in Context for server-side resource resolution and authorization,
+	// but are deliberately absent from the model-facing input. Exposing them
+	// invites the model to mistake database identities for external locators.
+	input := map[string]any{}
+	priorEvidence, evidenceErr := o.store.RecentEvidence(ctx, session.ID, 8)
+	if evidenceErr != nil {
+		_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "evidence.history.unavailable", Payload: map[string]any{"code": "evidence_history_unavailable"}})
+	} else {
+		references := make([]engine.EvidenceReference, 0, len(priorEvidence))
+		for _, item := range priorEvidence {
+			references = append(references, engine.EvidenceReference{ID: item.ID, ResourceID: dereference(item.SourceResourceID)})
+		}
+		permitted := o.canUseEvidence(ctx, references)
+		priorEvidence = slices.DeleteFunc(priorEvidence, func(item Evidence) bool {
+			return !permitted[item.ID]
+		})
+		if summary := summarizePriorEvidence(priorEvidence); len(summary) > 0 {
+			input["prior_evidence"] = summary
+		}
+	}
+	if scopeReader, ok := o.applications.(diagnosticScopeContextReader); ok {
+		currentScope, scopeErr := scopeReader.DiagnosticScopeContext(ctx, session.ScopeID)
+		if scopeErr != nil {
+			_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "scope.context.unavailable", Payload: map[string]any{"code": "scope_context_unavailable"}})
+			instruction += " 当前范围上下文不可用；不要推测范围名称。若回答依赖缺失的范围信息且用户未提供，应先澄清；不依赖该信息的问题仍可继续处理。"
 		} else {
-			copied := make(map[string]any, len(payload)+1)
-			for key, value := range payload {
-				copied[key] = value
+			input["current_scope"] = currentScope
+			if len(scopeTools) > 0 {
+				instruction += " current_scope 是服务端解析的范围标识，分别提供团队和项目字段，不包含该范围的对象清单；使用范围工具时必须按用户所问的范围类型选取对应字段。"
 			}
-			payload = copied
-		}
-		payload["text"] = safeText(output, 8000)
-		if err := o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "assistant.completed", Payload: payload}); err != nil {
-			o.fail(session.ID, "assistant_event", err)
-			return
 		}
 	}
-	assistantMu.Lock()
-	pendingTerminal := append([]engine.Event(nil), pendingTerminalEvents...)
-	pendingTerminalEvents = nil
-	assistantMu.Unlock()
-	for _, event := range pendingTerminal {
-		if err := o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: event.Type, Payload: event.Payload}); err != nil {
-			o.fail(session.ID, "execution_event", err)
-			return
+	if len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "null" {
+		if applicationContext, sanitizeErr := sanitizeModelJSON(session.ApplicationContext); sanitizeErr == nil {
+			input["application_context"] = applicationContext
+			if focus := buildApplicationResourceFocus(session.ApplicationContext); len(focus.Resources) > 0 {
+				input["application_resource_focus"] = focus
+			}
 		}
 	}
+	objectKinds := []string{}
+	if hasApplicationContext {
+		objectKinds = append(objectKinds, "application")
+	}
+	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), Versions: automaticSkillSnapshot(session.SkillSnapshot)}
+	requireEvidence = len(targetIDs) > 0 || hasApplicationContext
+	events = newExecutionEventCoordinator(o, session.ID, requireEvidence, func(event engine.Event) error {
+		if event.Type != "execution.skill.activated" {
+			return nil
+		}
+		source := strings.ToLower(strings.TrimSpace(fmt.Sprint(event.Payload["source"])))
+		if source == "user" {
+			skillID, _ := event.Payload["skill_id"].(string)
+			skillVersionID, _ := event.Payload["skill_version_id"].(string)
+			if skillID == "" || skillVersionID == "" {
+				return errors.New("resolved user skill is missing its identifier or version")
+			}
+			pinned, pinErr := o.store.PinMessageSkillVersion(context.WithoutCancel(ctx), session.ID, latestMessage.ID, skillID, skillVersionID)
+			if pinErr != nil {
+				return pinErr
+			}
+			latestMessage = pinned
+		}
+		if source == "context" {
+			identifier, _ := event.Payload["identifier"].(string)
+			versionID, _ := event.Payload["skill_version_id"].(string)
+			if identifier != "" && versionID != "" {
+				versions := automaticSkillSnapshot(session.SkillSnapshot)
+				versions[identifier] = versionID
+				updated, snapshotErr := o.store.PinSessionSkillSnapshot(context.WithoutCancel(ctx), session.ID, versions)
+				if snapshotErr != nil {
+					return snapshotErr
+				}
+				*session = updated
+			}
+		}
+		return nil
+	})
+	request = engine.Request{ExecutionID: diagnosisExecutionID(session.ID, run.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext), DynamicResources: true, RequireCoverage: session.RequireCoverage}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
+	}, RequireEvidence: requireEvidence, EvidenceAccess: o.canUseEvidence}
+	return request, batchCoverage, requireEvidence, events, true
+}
+
+func (o *Orchestrator) completeDiagnosisReport(
+	ctx context.Context,
+	session Session,
+	run Run,
+	plan Plan,
+	result engine.Result,
+	output string,
+	targetIDs []string,
+	requireEvidence bool,
+	coverageIncomplete bool,
+	runStatus *string,
+	finishRun func(string),
+) {
 	for _, step := range plan.Steps {
 		if step.Phase == "collect" {
 			status, detail := "skipped", "本轮未选择上下文资源，直接完成对话。"
@@ -803,7 +677,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 			_, _ = o.store.UpdateStep(ctx, step.ID, status, detail)
 		}
 	}
-	if _, err = o.store.SetStatus(ctx, session.ID, StatusAnalyzing); err != nil {
+	if _, err := o.store.SetStatus(ctx, session.ID, StatusAnalyzing); err != nil {
 		return
 	}
 	_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "phase.changed", Payload: map[string]any{"phase": StatusAnalyzing}})
@@ -812,16 +686,16 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 		o.fail(session.ID, "evidence", err)
 		return
 	}
-	output = safeText(output, 8000)
-	evidenceIDs := make([]string, 0, len(evidence))
-	for _, item := range evidence {
-		evidenceIDs = append(evidenceIDs, item.ID)
+	output = safeText(output, 0)
+	evidenceIDs := result.CitedEvidenceIDs
+	if evidenceIDs == nil {
+		evidenceIDs = []string{}
 	}
 	for _, step := range plan.Steps {
 		if step.Phase == "verify" {
-			status, detail := "succeeded", "已核验本会话中可引用的 Evidence。"
-			if len(targetIDs) == 0 {
-				status, detail = "skipped", "本轮未选择上下文资源，不需要 Evidence 核验。"
+			status, detail := "succeeded", "已核验本轮引用的来源和读取权限。"
+			if !requireEvidence && len(evidenceIDs) == 0 {
+				status, detail = "skipped", "本轮无需核验证据引用。"
 			} else if len(evidenceIDs) == 0 {
 				status, detail = "skipped", "未采集到 Evidence；涉及资源的结论需要进一步核验。"
 			}
@@ -829,16 +703,22 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 		}
 	}
 	reportStatus, conclusion := "succeeded", output
+	for _, item := range result.Evidence {
+		if item.Status != engine.StatusSucceeded || item.Partial {
+			reportStatus = "warning"
+			break
+		}
+	}
 	if len(targetIDs) > 0 && len(evidenceIDs) == 0 {
 		reportStatus = "warning"
 		conclusion = output + "\n\n> 未采集到工具证据；涉及资源状态或内容的结论请进一步核验。"
-		_, _ = o.store.SaveHypothesis(ctx, Hypothesis{SessionID: session.ID, Statement: output, Status: "needs_verification", Confidence: 0})
-	} else if len(evidenceIDs) > 0 {
-		_, _ = o.store.SaveHypothesis(ctx, Hypothesis{SessionID: session.ID, Statement: output, Status: "supported", Confidence: 0.5, EvidenceIDs: evidenceIDs})
 	}
 	recommendations := json.RawMessage(`[]`)
 	if len(evidenceIDs) > 0 {
 		recommendations, _ = json.Marshal([]string{"查看已引用 Evidence 的来源、时间窗口和原始内容后再执行任何变更。"})
+	}
+	if coverageIncomplete {
+		reportStatus = "warning"
 	}
 	report, err := o.store.SaveReport(ctx, Report{SessionID: session.ID, Status: reportStatus, Conclusion: conclusion, Recommendations: recommendations, EvidenceIDs: evidenceIDs})
 	if err != nil {
@@ -854,12 +734,18 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 			_, _ = o.store.UpdateStep(ctx, step.ID, "succeeded", detail)
 		}
 	}
+	if coverageIncomplete {
+		_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "report.ready", Payload: map[string]any{"report_id": report.ID, "evidence_ids": evidenceIDs, "status": report.Status}})
+		o.fail(session.ID, "target_coverage_incomplete", errors.New("部分目标尚未完成，请查看覆盖记录和证据。"))
+		finishRun("failed")
+		return
+	}
 	if _, err = o.store.Finish(ctx, session.ID, StatusSucceeded, "", ""); err != nil {
-		runStatus = "failed"
+		*runStatus = "failed"
 		o.fail(session.ID, "session_finish", err)
 		return
 	}
-	runStatus = "succeeded"
+	*runStatus = "succeeded"
 	finishRun("succeeded")
 	_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "report.ready", Payload: map[string]any{"report_id": report.ID, "evidence_ids": evidenceIDs, "status": report.Status}})
 	// Causal-chain compilation is a supplemental, second Engine request. The
@@ -916,12 +802,64 @@ func terminalDiagnosisStatus(status Status) bool {
 	return status == StatusSucceeded || status == StatusFailed || status == StatusCancelled
 }
 
-func (o *Orchestrator) captureObservation(ctx context.Context, sessionID, runID string, observed engine.ToolObservation) {
-	content := mustJSON(observed.Result.Output)
-	item, err := o.store.SaveEvidence(ctx, sessionID, CreateEvidenceInput{RunID: runID, TargetResourceID: observed.ResourceID, SourceResourceID: observed.ResourceID, Capability: observed.ToolName, CollectedAt: time.Now().UTC(), Summary: mustJSON(map[string]any{"tool": observed.ToolName, "iteration": observed.Iteration, "call_id": observed.CallID}), Content: content, Untrusted: observed.Result.Untrusted})
-	if err == nil {
-		_ = o.appendEvent(ctx, sessionID, CreateEventInput{Type: "evidence.collected", Payload: map[string]any{"evidence_id": item.ID, "source_resource_id": item.SourceResourceID, "capability": item.Capability, "untrusted": item.Untrusted}})
+func (o *Orchestrator) captureObservation(ctx context.Context, sessionID, runID string, observed engine.ToolObservation) (string, error) {
+	source := observed.ResourceID
+	if observed.KnowledgeBaseID != "" {
+		source = observed.KnowledgeBaseID
 	}
+	summary := map[string]any{
+		"execution_id": observed.ExecutionID, "type": observed.Type, "status": observed.Status, "error_code": observed.ErrorCode,
+		"tool": observed.ToolName, "iteration": observed.Iteration, "call_id": observed.CallID, "call_sequence": observed.CallSequence,
+		"observation_id": observed.ObservationID, "knowledge_base_id": observed.KnowledgeBaseID, "document_id": observed.DocumentID, "document_title": observed.DocumentTitle,
+		"chunk_id": observed.ChunkID, "source_uri": observed.SourceURI, "position_start": observed.PositionStart,
+		"position_end": observed.PositionEnd, "score": observed.Score,
+	}
+	item, err := o.store.SaveEvidence(ctx, sessionID, CreateEvidenceInput{
+		RunID: runID, TargetResourceID: observed.ResourceID, SourceResourceID: source,
+		Capability: observed.ToolName, CollectedAt: observed.CollectedAt, Summary: mustJSON(summary),
+		Content: mustJSON(map[string]any{"value": observed.Result.Output}), Partial: observed.Result.Truncated, Untrusted: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := o.appendEvent(ctx, sessionID, CreateEventInput{Type: "evidence.collected", Payload: map[string]any{"evidence_id": item.ID, "source_resource_id": item.SourceResourceID, "capability": item.Capability, "untrusted": item.Untrusted}}); err != nil {
+		return "", err
+	}
+	return item.ID, nil
+}
+
+func (o *Orchestrator) canUseEvidence(ctx context.Context, evidence []engine.EvidenceReference) map[string]bool {
+	permitted := make(map[string]bool, len(evidence))
+	ids := make([]string, 0, len(evidence))
+	idByEvidence := make(map[string]string, len(evidence))
+	for _, item := range evidence {
+		id := item.ResourceID
+		if item.KnowledgeBaseID != "" {
+			id = item.KnowledgeBaseID
+		}
+		if id == "" {
+			permitted[item.ID] = true
+			continue
+		}
+		idByEvidence[item.ID] = id
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 || o.resources == nil {
+		return permitted
+	}
+	resources, err := o.resources.GetMetadataMany(ctx, ids)
+	if err != nil {
+		return permitted
+	}
+	resourcesByID := make(map[string]resource.Resource, len(resources))
+	for _, item := range resources {
+		resourcesByID[item.ID] = item
+	}
+	for evidenceID, resourceID := range idByEvidence {
+		item, exists := resourcesByID[resourceID]
+		permitted[evidenceID] = exists && item.Status != "disabled" && applicationResourceVisible(ctx, item.ScopeID, resourceID)
+	}
+	return permitted
 }
 
 func diagnosisExecutionID(sessionID, runID string) string {

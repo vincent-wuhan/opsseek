@@ -9,8 +9,7 @@ export function parseRocketMQNameServers(input: string): string[] {
 
 export function resourceAddStepTitle(step: number, kind: string, subtype = '') {
   if (step === 1) return '基础配置';
-  if (kind === 'MCP')
-    return ['MCP 配置', '总结核验'][step - 2] ?? 'MCP 配置';
+  if (kind === 'MCP') return ['MCP 配置', '总结核验'][step - 2] ?? 'MCP 配置';
   if (kind === 'Docker')
     return ['Docker 配置', '总结核验'][step - 2] ?? 'Docker 配置';
   if (kind === 'Kubernetes')
@@ -193,7 +192,11 @@ export function dockerHostValid(value: string) {
   if (!raw) return true;
   try {
     const parsed = new URL(raw);
-    if (!['http:', 'https:', 'tcp:', 'unix:', 'grpc:', 'grpcs:'].includes(parsed.protocol))
+    if (
+      !['http:', 'https:', 'tcp:', 'unix:', 'grpc:', 'grpcs:'].includes(
+        parsed.protocol
+      )
+    )
       return false;
     if (parsed.username || parsed.password || parsed.search || parsed.hash)
       return false;
@@ -210,7 +213,9 @@ export function dockerHostValid(value: string) {
 export function dockerHostSupportsTLS(value: string) {
   try {
     const protocol = new URL(value.trim()).protocol.toLowerCase();
-    return protocol === 'tcp:' || protocol === 'https:' || protocol === 'grpcs:';
+    return (
+      protocol === 'tcp:' || protocol === 'https:' || protocol === 'grpcs:'
+    );
   } catch {
     return false;
   }
@@ -297,14 +302,16 @@ export function dockerConnectionConfigurationValid(
   if (draft.accessMode === 'agent' && !draft.mcpServerResourceId.trim())
     return false;
   if (draft.accessMode === 'agent' && !draft.connectionOverride) return true;
-  if (draft.daemonType === 'containerd' && !draft.namespace.trim()) return false;
+  if (draft.daemonType === 'containerd' && !draft.namespace.trim())
+    return false;
   if (!draft.host.trim() || !dockerHostValid(draft.host)) return false;
   const protocol = new URL(draft.host.trim()).protocol.toLowerCase();
   if (
     draft.daemonType === 'containerd'
       ? !['unix:', 'tcp:', 'grpc:', 'grpcs:', 'https:'].includes(protocol)
       : ['grpc:', 'grpcs:'].includes(protocol)
-  ) return false;
+  )
+    return false;
   const tlsSupported = dockerHostSupportsTLS(draft.host);
   const tlsConfigured = Boolean(
     draft.caBase64.trim() ||
@@ -374,8 +381,14 @@ export function hostConnectionConfigurationValid(draft: HostConnectionDraft) {
   if (draft.port < 1 || draft.port > 65535 || !draft.username.trim())
     return false;
   if (draft.authMethod === 'password')
-    return (Boolean(draft.password.trim()) || draft.credentialConfigured === true) && !draft.privateKey.trim();
-  return (Boolean(draft.privateKey.trim()) || draft.credentialConfigured === true) && !draft.password.trim();
+    return (
+      (Boolean(draft.password.trim()) || draft.credentialConfigured === true) &&
+      !draft.privateKey.trim()
+    );
+  return (
+    (Boolean(draft.privateKey.trim()) || draft.credentialConfigured === true) &&
+    !draft.password.trim()
+  );
 }
 
 export function hostConfigForSave(
@@ -409,9 +422,10 @@ export function hostCredentialForSave(
 export function dockerConfigForSave(
   draft: DockerConnectionDraft
 ): Record<string, unknown> {
-	if (draft.accessMode === 'agent' && !draft.connectionOverride) return {};
+  if (draft.accessMode === 'agent' && !draft.connectionOverride) return {};
   const config: Record<string, unknown> = { daemon_type: draft.daemonType };
-  if (draft.daemonType === 'containerd') config.namespace = draft.namespace.trim();
+  if (draft.daemonType === 'containerd')
+    config.namespace = draft.namespace.trim();
   if (draft.host.trim()) config.host = draft.host.trim();
   config.timeout = draft.timeoutSeconds;
   if (dockerHostSupportsTLS(draft.host)) {
@@ -461,7 +475,8 @@ export function databaseCredentialComplete(
 
 export function normalizeResourceFieldValue(
   value: string,
-  type?: string
+  type?: string,
+  arrayItemType?: string
 ): unknown {
   if (type === 'integer' || type === 'number') return Number(value);
   if (type === 'boolean') return value === 'true';
@@ -470,8 +485,11 @@ export function normalizeResourceFieldValue(
       const parsed: unknown = JSON.parse(value);
       if (Array.isArray(parsed)) return parsed;
     } catch {
-      // Simple string arrays can still be entered as comma-separated values.
+      if (arrayItemType === 'object') {
+        throw new Error('请输入有效的 JSON 数组');
+      }
     }
+    if (arrayItemType === 'object') throw new Error('请输入有效的 JSON 数组');
     return value
       .split(',')
       .map((item) => item.trim())
@@ -494,7 +512,16 @@ export function buildResourceSchemaConfig(
       )
       .map(([key, field]) => [
         key,
-        normalizeResourceFieldValue(values[key], field.type)
+        normalizeResourceFieldValue(
+          values[key],
+          field.type,
+          typeof field.items === 'object' &&
+            field.items !== null &&
+            'type' in field.items &&
+            typeof field.items.type === 'string'
+            ? field.items.type
+            : undefined
+        )
       ])
   );
 }

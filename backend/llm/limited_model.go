@@ -14,7 +14,8 @@ type limitedModel struct {
 	concurrency, perMinute int
 }
 
-func (m *limitedModel) Name() string { return m.delegate.Name() }
+func (m *limitedModel) Name() string                     { return m.delegate.Name() }
+func (m *limitedModel) Capabilities() model.Capabilities { return m.delegate.Capabilities() }
 func (m *limitedModel) GenerateContent(ctx context.Context, request *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		release, err := m.gate.AcquireProviderSlot(ctx, m.providerID, m.concurrency, m.perMinute)

@@ -29,6 +29,19 @@ func TestRuntimeAllowsExplicitlyUnboundedExecution(t *testing.T) {
 	}
 }
 
+func TestRuntimeRejectsEvidenceCitationOutsideCurrentExecution(t *testing.T) {
+	runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
+		return Result{Status: StatusSucceeded, Output: "状态异常 [evidence:forged]"}, nil
+	}})
+	result, err := runtime.Execute(context.Background(), Request{
+		ExecutionID: "diagnosis-evidence-validation", ScopeID: "scope-1", Purpose: PurposeDiagnosis,
+		Task: "核验状态", RequireEvidence: true, EvidenceReferences: []EvidenceReference{{ID: "real-evidence"}},
+	})
+	if err == nil || result.Status != StatusFailed || result.ErrorCode != "evidence_citation_invalid" {
+		t.Fatalf("Execute() = %#v, %v; want invalid citation failure", result, err)
+	}
+}
+
 func TestRuntimeSharesExecutionBudgetsWithNestedRuns(t *testing.T) {
 	var runtime *Runtime
 	var rootBudget *executionBudget
@@ -433,6 +446,30 @@ func TestRuntimeEmitsFailedLifecycleEventForFailedResult(t *testing.T) {
 	}
 }
 
+func TestRuntimeSuppressesUnverifiedFailureOutputWhenEvidenceIsRequired(t *testing.T) {
+	for _, status := range []Status{StatusFailed, StatusCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			var events []Event
+			runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
+				return Result{Status: status, Output: "未核验的部分结论"}, nil
+			}})
+			result, err := runtime.Execute(context.Background(), Request{
+				ScopeID: "scope-1", Task: "inspect", RequireEvidence: true,
+				EventSink: func(event Event) error {
+					events = append(events, event)
+					return nil
+				},
+			})
+			if err != nil || result.Status != status || result.Output != "" {
+				t.Fatalf("result=%+v err=%v, want output-free %s result", result, err, status)
+			}
+			if len(events) != 2 || events[1].Type != "execution."+string(status) {
+				t.Fatalf("events=%+v, want terminal %s event", events, status)
+			}
+		})
+	}
+}
+
 func TestRuntimePreservesRunnerErrorCode(t *testing.T) {
 	runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
 		return Result{Status: StatusFailed, ErrorCode: "empty_output", ErrorMessage: "模型未返回可展示的最终回答，请重试。"}, errors.New("model returned an empty final response")
@@ -487,6 +524,7 @@ type fakeRuntimeContextResolver struct {
 	resolved ResolvedContext
 	err      error
 	request  *ContextRequest
+	calls    *int
 }
 
 type fakeEventStore struct{ events []Event }
@@ -579,10 +617,40 @@ func TestRuntimeDoesNotCompleteWhenEventPersistenceFails(t *testing.T) {
 }
 
 func (f fakeRuntimeContextResolver) Resolve(_ context.Context, request ContextRequest) (ResolvedContext, error) {
+	if f.calls != nil {
+		(*f.calls)++
+	}
 	if f.request != nil {
 		*f.request = request
 	}
 	return f.resolved, f.err
+}
+
+func TestRuntimeResolvesAttachedKnowledgeBasesInOneBatch(t *testing.T) {
+	var request ContextRequest
+	calls := 0
+	retriever := KnowledgeRetrieverFunc(func(context.Context, KnowledgeQuery) (RetrievalResult, error) {
+		return RetrievalResult{}, nil
+	})
+	runtime := NewWithContext(fakeRunner{}, fakeRuntimeContextResolver{
+		request: &request,
+		calls:   &calls,
+		resolved: ResolvedContext{Resources: []ContextResource{
+			{ID: "kb-1", ScopeID: "scope-1", Status: "active"},
+			{ID: "kb-2", ScopeID: "scope-1", Status: "disabled"},
+			{ID: "kb-3", ScopeID: "scope-2", Status: "active"},
+		}},
+	}, nil).WithKnowledgeRetriever(retriever)
+	available := runtime.availableKnowledgeBases(context.Background(), "scope-1", []string{"kb-1", "kb-2", "kb-3"})
+	if calls != 1 {
+		t.Fatalf("resolver calls = %d, want one batch call", calls)
+	}
+	if !request.MetadataOnly || !request.RestrictKinds || len(request.ResourceIDs) != 3 {
+		t.Fatalf("resolver request = %+v, want one metadata-only KnowledgeBase batch", request)
+	}
+	if len(available) != 1 || available[0] != "kb-1" {
+		t.Fatalf("available knowledge bases = %v, want active KB in the requested Scope", available)
+	}
 }
 
 func TestRuntimeLoadsContextBeforeRunner(t *testing.T) {
@@ -602,6 +670,81 @@ func TestRuntimeLoadsContextBeforeRunner(t *testing.T) {
 	}
 	if len(events) != 3 || events[1].Type != "context.loaded" {
 		t.Fatalf("unexpected events: %+v", events)
+	}
+}
+
+func TestRuntimeStopsBeforeRunnerWhenContextLoadedEventFails(t *testing.T) {
+	var runnerCalled atomic.Bool
+	contextEventErr := errors.New("context event could not be delivered")
+	resolver := fakeRuntimeContextResolver{resolved: ResolvedContext{
+		Resources: []ContextResource{{ID: "resource-1"}},
+		Tools:     []ToolDefinition{{Name: "read", ResourceID: "resource-1"}},
+	}}
+	runtime := NewWithContext(fakeRunner{run: func(context.Context, Request) (Result, error) {
+		runnerCalled.Store(true)
+		return Result{Status: StatusSucceeded, Output: "should not run"}, nil
+	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	result, err := runtime.Execute(context.Background(), Request{
+		ScopeID: "scope-1", Task: "inspect",
+		Context: ContextRequest{ResourceIDs: []string{"resource-1"}},
+		EventSink: func(event Event) error {
+			if event.Type == "context.loaded" {
+				return contextEventErr
+			}
+			return nil
+		},
+	})
+	if !errors.Is(err, contextEventErr) || result.Status != StatusFailed || result.ErrorCode != "event_sink" {
+		t.Fatalf("result=%+v err=%v, want context event failure", result, err)
+	}
+	if runnerCalled.Load() {
+		t.Fatal("model runner was called after context loading could not be recorded")
+	}
+}
+
+func TestRuntimeStopsWhenResolvedContextCannotBeRecorded(t *testing.T) {
+	contextEventErr := errors.New("context event delivery failed")
+	var runnerCalled atomic.Bool
+	resolver := fakeRuntimeContextResolver{resolved: ResolvedContext{
+		Resources: []ContextResource{{ID: "resource-1"}},
+		Tools:     []ToolDefinition{{Name: "read", ResourceID: "resource-1"}},
+	}}
+	runtime := NewWithContext(fakeRunner{run: func(context.Context, Request) (Result, error) {
+		runnerCalled.Store(true)
+		return Result{Status: StatusSucceeded, Output: "should not execute"}, nil
+	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	result, err := runtime.Execute(context.Background(), Request{
+		ScopeID: "scope-1", Task: "inspect",
+		Context: ContextRequest{ResourceIDs: []string{"resource-1"}},
+		EventSink: func(event Event) error {
+			if event.Type == "context.loaded" {
+				return contextEventErr
+			}
+			return nil
+		},
+	})
+	if !errors.Is(err, contextEventErr) || result.Status != StatusFailed || result.ErrorCode != "event_sink" {
+		t.Fatalf("result=%+v err=%v, want context event failure", result, err)
+	}
+	if runnerCalled.Load() {
+		t.Fatal("runner executed after context loading could not be recorded")
+	}
+}
+
+func TestRuntimeDynamicContextSkipsInitialResolution(t *testing.T) {
+	var last ContextRequest
+	resolver := fakeRuntimeContextResolver{request: &last, resolved: ResolvedContext{Resources: []ContextResource{{ID: "resource-1", Name: "one"}}}}
+	runtime := NewWithContext(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
+		if request.ResolvedContext == nil || len(request.ResolvedContext.Tools) != 0 || len(request.InternalTools) == 0 {
+			t.Fatalf("dynamic context should start with only its loader: %+v", request)
+		}
+		return Result{}, nil
+	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	if _, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if last.DynamicResources || !last.MetadataOnly || len(last.ResourceIDs) != 1 {
+		t.Fatalf("resource resolver ran before the model selected a target: %+v", last)
 	}
 }
 

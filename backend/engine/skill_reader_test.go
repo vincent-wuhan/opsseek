@@ -144,6 +144,8 @@ type skillReadingModel struct {
 	turns int
 }
 
+func (*skillReadingModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
 func (*skillReadingModel) Name() string { return "skill-reader-test" }
 func (m *skillReadingModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {

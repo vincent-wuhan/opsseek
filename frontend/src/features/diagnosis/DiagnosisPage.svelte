@@ -66,6 +66,7 @@
   import {
     diagnosisEvidenceSourceTools as getDiagnosisEvidenceSourceTools,
     diagnosisEvidenceSummary as getDiagnosisEvidenceSummary,
+    diagnosisCitationSources,
     diagnosisHasPersistedNewAnswer as getDiagnosisHasPersistedNewAnswer,
     diagnosisProcessText as getDiagnosisProcessText,
     diagnosisResourceName as getDiagnosisResourceName,
@@ -127,6 +128,7 @@
   let diagnosisApplicationCandidates: Application[] = [];
   let selectedApplicationResourceIDs = new Set<string>();
   let diagnosisCollaboration = 2;
+  let requireCoverage = false;
   let diagnosisCollaborationExplicit = false;
   let diagnosisGenerating = false;
   export let busy = false;
@@ -244,7 +246,10 @@
     );
   }
 
-  function toggleComposerMenu(kind: 'skill' | 'expert' | 'expert-group', event: MouseEvent) {
+  function toggleComposerMenu(
+    kind: 'skill' | 'expert' | 'expert-group',
+    event: MouseEvent
+  ) {
     diagnosisComposerMenu = diagnosisComposerMenu === kind ? '' : kind;
     diagnosisComposerMenuSearch = '';
     diagnosisComposerTokenStart =
@@ -265,6 +270,8 @@
 
   let diagnosisLoadedScopeId = '';
   let diagnosisLoadedProjectId = '';
+  let diagnosisLoadToken = 0;
+  let diagnosisSessionSelectionToken = 0;
   let diagnosisTargets: Resource[] = [];
   let diagnosisStopRequested = false;
   let diagnosisSubmissionPending = false;
@@ -349,6 +356,7 @@
       links: diagnosisComposerLinks,
       attachments: diagnosisComposerAttachments,
       targetIDs: diagnosisTargetIds,
+      requireCoverage,
       providerID: selectedProviderId,
       modelName: llmModelName,
       collaboration: diagnosisCollaboration,
@@ -415,12 +423,18 @@
       (diagnosisStreamingAssistantBaseline = count)
   });
 
-  async function loadDiagnosis() {
-    if (!scopeId) return;
+  async function loadDiagnosis(
+    token = diagnosisLoadToken,
+    selectionToken = diagnosisSessionSelectionToken
+  ) {
+    const targetScopeId = scopeId;
+    if (!targetScopeId) return;
     try {
-      diagnosisApplicationCandidates = (
-        await api.diagnosisApplications(scopeId)
-      ).filter((item) => item.status !== 'disabled');
+      const applications = await api.diagnosisApplications(targetScopeId);
+      if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
+      diagnosisApplicationCandidates = applications.filter(
+        (item) => item.status !== 'disabled'
+      );
       if (
         applicationId &&
         !diagnosisApplicationCandidates.some(
@@ -429,14 +443,17 @@
       )
         applicationId = '';
     } catch (error) {
+      if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
       diagnosisApplicationCandidates = [];
       onError(describeError(error, '可用应用加载失败'));
     }
     try {
-      diagnosisAvailableProviders = await api.availableProviders(
-        scopeId,
+      const providers = await api.availableProviders(
+        targetScopeId,
         'diagnosis'
       );
+      if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
+      diagnosisAvailableProviders = providers;
       if (
         diagnosisAvailableProviders.length > 0 &&
         (!selectedProviderId ||
@@ -448,20 +465,32 @@
         llmModelName = diagnosisAvailableProviders[0].models[0]?.name ?? '';
       }
     } catch (error) {
+      if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
       diagnosisAvailableProviders = [];
       onError(describeError(error, '可用渠道加载失败'));
     }
-    await loadDiagnosisSessions();
+    await loadDiagnosisSessions(targetScopeId, token, selectionToken);
   }
 
-  async function loadDiagnosisSessions() {
-    if (!scopeId) return;
+  async function loadDiagnosisSessions(
+    targetScopeId = scopeId,
+    token = diagnosisLoadToken,
+    selectionToken = diagnosisSessionSelectionToken
+  ) {
+    if (!targetScopeId) return;
     try {
-      diagnosisSessions =
-        await diagnosisSessionController.loadSessions(scopeId);
-      if (!selectedDiagnosisId && diagnosisSessions[0])
+      const sessions =
+        await diagnosisSessionController.loadSessions(targetScopeId);
+      if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
+      diagnosisSessions = sessions;
+      if (
+        !selectedDiagnosisId &&
+        selectionToken === diagnosisSessionSelectionToken &&
+        diagnosisSessions[0]
+      )
         await openDiagnosis(diagnosisSessions[0].id);
     } catch (error) {
+      if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
       onError(describeError(error, '诊断会话历史加载失败'));
     }
   }
@@ -474,7 +503,9 @@
     diagnosisInterruptedReason = '';
     resetDiagnosisStreamState();
     try {
-      diagnosisSnapshot = await diagnosisSessionController.loadSnapshot(id);
+      const snapshot = await diagnosisSessionController.loadSnapshot(id);
+      if (!snapshot || selectedDiagnosisId !== id) return;
+      diagnosisSnapshot = snapshot;
       diagnosisSnapshot = {
         ...diagnosisSnapshot,
         messages: diagnosisSnapshot.messages.filter(
@@ -508,9 +539,11 @@
       // its session row still reports an active phase, then subscribe for any
       // events written after this baseline.
       await diagnosisSessionController.refresh(id);
+      if (selectedDiagnosisId !== id) return;
       diagnosisSessionController.open(id);
     } catch (error) {
-      onError(describeError(error, '诊断详情加载失败'));
+      if (selectedDiagnosisId === id)
+        onError(describeError(error, '诊断详情加载失败'));
     }
   }
 
@@ -562,7 +595,8 @@
     if (!textarea || start < 0) return;
     const skill = kind === 'skill' ? (item as SkillCatalogItem) : null;
     const expert = kind === 'expert' ? (item as ExpertCatalogItem) : null;
-    const expertGroup = kind === 'expert-group' ? (item as ExpertGroupCatalogItem) : null;
+    const expertGroup =
+      kind === 'expert-group' ? (item as ExpertGroupCatalogItem) : null;
     const tokenValue = skill?.id ?? expert?.id ?? '';
     const tokenName = skill?.name ?? expert?.name ?? '';
     const groupTokenValue = expertGroup?.id ?? '';
@@ -590,9 +624,9 @@
           ? previous
             ? `#${(previous as ExpertGroupCatalogItem).id}(${(previous as ExpertGroupCatalogItem).name})`
             : ''
-        : previous
-          ? `@${(previous as ExpertCatalogItem).id}(${(previous as ExpertCatalogItem).name})`
-          : '';
+          : previous
+            ? `@${(previous as ExpertCatalogItem).id}(${(previous as ExpertCatalogItem).name})`
+            : '';
     const otherToken =
       kind === 'expert'
         ? (() => {
@@ -891,6 +925,7 @@
   }
 
   function newDiagnosisSession() {
+    diagnosisSessionSelectionToken++;
     diagnosisCommands.newDiagnosisSession();
     diagnosisApplicationIds = [];
     applicationId = '';
@@ -926,10 +961,11 @@
   }
 
   $: if (
-    scopeId &&
-    (scopeId !== diagnosisLoadedScopeId ||
-      projectId !== diagnosisLoadedProjectId)
+    scopeId !== diagnosisLoadedScopeId ||
+    projectId !== diagnosisLoadedProjectId
   ) {
+    diagnosisLoadToken++;
+    diagnosisSessionSelectionToken++;
     diagnosisLoadedScopeId = scopeId;
     diagnosisLoadedProjectId = projectId;
     diagnosisSessionController.close();
@@ -937,9 +973,12 @@
     diagnosisSnapshot = null;
     diagnosisSessions = [];
     diagnosisTargetIds = [];
+    diagnosisApplicationCandidates = [];
+    diagnosisAvailableProviders = [];
+    requireCoverage = false;
     diagnosisApplicationIds = [];
     resetDiagnosisStreamState();
-    void loadDiagnosis();
+    if (scopeId) void loadDiagnosis(diagnosisLoadToken);
   }
   $: diagnosisApplications = diagnosisApplicationCandidates;
   $: associatedDiagnosisResourceIDs = new Set(
@@ -1414,7 +1453,11 @@
       {diagnosisInterruptedReason}
       {diagnosisStreamingStartedAt}
       {formatDate}
-      renderMarkdown={renderDiagnosisMarkdown}
+      renderMarkdown={(text, options) =>
+        renderDiagnosisMarkdown(text, {
+          ...options,
+          citations: diagnosisCitationSources(diagnosisSnapshot)
+        })}
       diagnosisLiveTimeline={diagnosisLiveTimelineForDisplay}
       diagnosisHistoryTimeline={diagnosisHistoryTimelineForDisplay}
       {diagnosisStatusLabel}
@@ -1565,6 +1608,14 @@
               on:click={(event) => toggleComposerMenu('expert-group', event)}
               ><UsersRound size={15} />专家组</button
             >
+            {#if !selectedDiagnosisId}
+              <label class="diagnosis-tool">
+                <input type="checkbox" bind:checked={requireCoverage} />
+                {diagnosisTargetIds.length || diagnosisApplicationIds.length
+                  ? '覆盖全部所选目标'
+                  : '覆盖当前范围的资源'}
+              </label>
+            {/if}
             <div
               class="diagnosis-collaboration-picker"
               bind:this={diagnosisCollaborationPicker}

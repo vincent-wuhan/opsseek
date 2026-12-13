@@ -192,21 +192,12 @@ func (s *store) List(ctx context.Context, projectID string) ([]Application, erro
 		if err != nil {
 			return nil, err
 		}
-		item.Instances, err = s.listInstances(ctx, item.ID)
-		if err != nil {
-			return nil, err
-		}
-		item.Dependencies, err = s.listDependencies(ctx, item.ID)
-		if err != nil {
-			return nil, err
-		}
-		item.Relations, err = s.listRelations(ctx, item.ID)
-		if err != nil {
-			return nil, err
-		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return s.attachApplicationDetails(ctx, items, true)
 }
 
 // DiagnosticCandidates intentionally has a scope-oriented contract. A user
@@ -226,17 +217,79 @@ func (s *store) DiagnosticCandidates(ctx context.Context, scopeID string) ([]App
 		if err != nil {
 			return nil, err
 		}
-		item.Instances, err = s.listInstances(ctx, item.ID)
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return s.attachApplicationDetails(ctx, items, false)
+}
+
+func (s *store) attachApplicationDetails(ctx context.Context, items []Application, includeRelations bool) ([]Application, error) {
+	if len(items) == 0 {
+		return items, nil
+	}
+	ids := applicationIDs(items)
+	instances, err := s.listInstancesMany(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	dependencies, err := s.listDependenciesMany(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	var relations map[string][]Relation
+	if includeRelations {
+		relations, err = s.listRelationsMany(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
-		item.Dependencies, err = s.listDependencies(ctx, item.ID)
+	}
+	for index := range items {
+		items[index].Instances = instances[items[index].ID]
+		items[index].Dependencies = dependencies[items[index].ID]
+		if includeRelations {
+			items[index].Relations = relations[items[index].ID]
+		}
+	}
+	return items, nil
+}
+
+func (s *store) listTopologyApplications(ctx context.Context, projectID string) ([]Application, error) {
+	query, args := visibleApplications(appSelect+` AND a.project_id=$1::text`, []any{projectID}, ctx)
+	query += ` ORDER BY a.name, a.id`
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list topology applications: %w", err)
+	}
+	defer rows.Close()
+	items := make([]Application, 0)
+	for rows.Next() {
+		item, err := scanApp(rows)
 		if err != nil {
 			return nil, err
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	instances, err := s.listInstancesMany(ctx, applicationIDs(items))
+	if err != nil {
+		return nil, err
+	}
+	for index := range items {
+		items[index].Instances = instances[items[index].ID]
+	}
+	return items, nil
+}
+
+func applicationIDs(items []Application) []string {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	return ids
 }
 
 func (s *store) diagnosticScopeType(ctx context.Context, scopeID string) (string, error) {
@@ -247,12 +300,28 @@ func (s *store) diagnosticScopeType(ctx context.Context, scopeID string) (string
 	return scopeType, nil
 }
 
-func (s *store) DiagnosticScopeTeams(ctx context.Context, scopeID string) ([]DiagnosticScopeTeam, error) {
+func diagnosticScopePageBounds(offset, limit int) (int, int) {
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	return max(offset, 0), limit
+}
+
+func (p *DiagnosticScopePage[T]) setNextOffset() {
+	next := p.Offset + len(p.Items)
+	if next < p.Total {
+		p.NextOffset = &next
+	}
+}
+
+func (s *store) DiagnosticScopeTeams(ctx context.Context, scopeID string, offset, limit int) (DiagnosticScopePage[DiagnosticScopeTeam], error) {
+	offset, limit = diagnosticScopePageBounds(offset, limit)
+	page := DiagnosticScopePage[DiagnosticScopeTeam]{Items: []DiagnosticScopeTeam{}, Offset: offset, Limit: limit}
 	scopeType, err := s.diagnosticScopeType(ctx, scopeID)
 	if err != nil {
-		return nil, err
+		return DiagnosticScopePage[DiagnosticScopeTeam]{}, err
 	}
-	query := `SELECT team.name, team_scope.status, count(DISTINCT project.id)::int
+	query := `SELECT team.name, team_scope.status, count(DISTINCT project.id)::int, count(*) OVER()::int
   FROM teams team
   JOIN scopes team_scope ON team_scope.id=team.scope_id AND team_scope.deleted_at IS NULL
   LEFT JOIN projects project ON project.team_id=team.id AND project.deleted_at IS NULL
@@ -261,30 +330,34 @@ func (s *store) DiagnosticScopeTeams(ctx context.Context, scopeID string) ([]Dia
 	args := []any{scopeID, scopeType}
 	if filter, restricted := authorization.ScopeFilterFromContext(ctx); restricted {
 		if len(filter.ScopeIDs) == 0 {
-			return []DiagnosticScopeTeam{}, nil
+			return page, nil
 		}
 		query += fmt.Sprintf(" AND team_scope.id = ANY($%d::text[])", len(args)+1)
 		args = append(args, filter.ScopeIDs)
 	}
 	query += ` GROUP BY team.id, team.name, team_scope.status ORDER BY team.name, team.id`
+	query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	args = append(args, limit, offset)
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list diagnostic scope teams: %w", err)
+		return DiagnosticScopePage[DiagnosticScopeTeam]{}, fmt.Errorf("list diagnostic scope teams: %w", err)
 	}
 	defer rows.Close()
-	items := make([]DiagnosticScopeTeam, 0)
 	for rows.Next() {
 		var item DiagnosticScopeTeam
-		if err := rows.Scan(&item.Name, &item.Status, &item.ProjectCount); err != nil {
-			return nil, fmt.Errorf("scan diagnostic scope team: %w", err)
+		if err := rows.Scan(&item.Name, &item.Status, &item.ProjectCount, &page.Total); err != nil {
+			return DiagnosticScopePage[DiagnosticScopeTeam]{}, fmt.Errorf("scan diagnostic scope team: %w", err)
 		}
-		items = append(items, item)
+		page.Items = append(page.Items, item)
 	}
-	return items, rows.Err()
+	page.setNextOffset()
+	return page, rows.Err()
 }
 
-func (s *store) DiagnosticScopeProjects(ctx context.Context, scopeID, teamName string) ([]DiagnosticScopeProject, error) {
-	query := `SELECT team.name, project.name, project.id, project_scope.status, count(application.id)::int
+func (s *store) DiagnosticScopeProjects(ctx context.Context, scopeID, teamName string, offset, limit int) (DiagnosticScopePage[DiagnosticScopeProject], error) {
+	offset, limit = diagnosticScopePageBounds(offset, limit)
+	page := DiagnosticScopePage[DiagnosticScopeProject]{Items: []DiagnosticScopeProject{}, Offset: offset, Limit: limit}
+	query := `SELECT team.name, project.name, project.id, project_scope.status, count(application.id)::int, count(*) OVER()::int
   FROM projects project
   JOIN teams team ON team.id=project.team_id AND team.deleted_at IS NULL
   JOIN scopes project_scope ON project_scope.id=project.scope_id AND project_scope.deleted_at IS NULL
@@ -295,26 +368,28 @@ func (s *store) DiagnosticScopeProjects(ctx context.Context, scopeID, teamName s
 	args := []any{scopeID, teamName}
 	if filter, restricted := authorization.ScopeFilterFromContext(ctx); restricted {
 		if len(filter.ScopeIDs) == 0 {
-			return []DiagnosticScopeProject{}, nil
+			return page, nil
 		}
 		query += fmt.Sprintf(" AND project.scope_id = ANY($%d::text[])", len(args)+1)
 		args = append(args, filter.ScopeIDs)
 	}
-	query += ` GROUP BY team.id,team.name,project.id,project.name,project.id,project_scope.status ORDER BY team.name,project.name,project.id`
+	query += ` GROUP BY team.id,team.name,project.id,project.name,project_scope.status ORDER BY team.name,project.name,project.id`
+	query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	args = append(args, limit, offset)
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list diagnostic scope projects: %w", err)
+		return DiagnosticScopePage[DiagnosticScopeProject]{}, fmt.Errorf("list diagnostic scope projects: %w", err)
 	}
 	defer rows.Close()
-	items := make([]DiagnosticScopeProject, 0)
 	for rows.Next() {
 		var item DiagnosticScopeProject
-		if err := rows.Scan(&item.TeamName, &item.Name, &item.ID, &item.Status, &item.ApplicationCount); err != nil {
-			return nil, fmt.Errorf("scan diagnostic scope project: %w", err)
+		if err := rows.Scan(&item.TeamName, &item.Name, &item.ID, &item.Status, &item.ApplicationCount, &page.Total); err != nil {
+			return DiagnosticScopePage[DiagnosticScopeProject]{}, fmt.Errorf("scan diagnostic scope project: %w", err)
 		}
-		items = append(items, item)
+		page.Items = append(page.Items, item)
 	}
-	return items, rows.Err()
+	page.setNextOffset()
+	return page, rows.Err()
 }
 
 func (s *store) DiagnosticScopeContext(ctx context.Context, scopeID string) (DiagnosticScopeContext, error) {
@@ -333,15 +408,8 @@ func (s *store) DiagnosticScopeContext(ctx context.Context, scopeID string) (Dia
 	return item, nil
 }
 
-func (s *store) DiagnosticScopeApplications(ctx context.Context, scopeID, teamName, projectName, projectID string, offset, limit int) (DiagnosticScopeApplicationPage, error) {
-	if offset < 0 {
-		offset = 0
-	}
-	// shortcut: cap each model-facing page at 100 rows; add cursor-based
-	// pagination only if interactive scope searches need larger batches.
-	if limit <= 0 || limit > 100 {
-		limit = 100
-	}
+func (s *store) DiagnosticScopeApplications(ctx context.Context, scopeID, teamName, projectName, projectID string, offset, limit int) (DiagnosticScopePage[DiagnosticScopeApplication], error) {
+	offset, limit = diagnosticScopePageBounds(offset, limit)
 	query := `SELECT team.name, project.id, project.name, application.id, application.name, application.runtime_kind, application.status,
        application.critical, count(instance.id)::int, count(*) OVER()::int
   FROM applications application
@@ -353,34 +421,35 @@ func (s *store) DiagnosticScopeApplications(ctx context.Context, scopeID, teamNa
    AND ($2='' OR team.name=$2)
    AND ($3='' OR project.name=$3)
    AND ($4='' OR project.id=$4)
- GROUP BY team.id,team.name,project.id,project.name,project.id,application.id,application.name,application.id,application.runtime_kind,application.status,application.critical
+ GROUP BY team.id,team.name,project.id,project.name,application.id,application.name,application.runtime_kind,application.status,application.critical
  ORDER BY application.name,application.id
  LIMIT $5 OFFSET $6`
 	args := []any{scopeID, teamName, projectName, projectID, limit, offset}
 	if filter, restricted := authorization.ScopeFilterFromContext(ctx); restricted {
 		if len(filter.ScopeIDs) == 0 {
-			return DiagnosticScopeApplicationPage{Items: []DiagnosticScopeApplication{}, Offset: offset, Limit: limit}, nil
+			return DiagnosticScopePage[DiagnosticScopeApplication]{Items: []DiagnosticScopeApplication{}, Offset: offset, Limit: limit}, nil
 		}
 		query = strings.Replace(query, "   AND ($4='' OR project.id=$4)", "   AND ($4='' OR project.id=$4)\n   AND project.scope_id = ANY($7::text[])", 1)
 		args = append(args, filter.ScopeIDs)
 	}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
-		return DiagnosticScopeApplicationPage{}, fmt.Errorf("list diagnostic scope applications: %w", err)
+		return DiagnosticScopePage[DiagnosticScopeApplication]{}, fmt.Errorf("list diagnostic scope applications: %w", err)
 	}
 	defer rows.Close()
-	page := DiagnosticScopeApplicationPage{Items: make([]DiagnosticScopeApplication, 0, limit), Offset: offset, Limit: limit}
+	page := DiagnosticScopePage[DiagnosticScopeApplication]{Items: make([]DiagnosticScopeApplication, 0, limit), Offset: offset, Limit: limit}
 	for rows.Next() {
 		var item DiagnosticScopeApplication
 		var total int
 		var instanceCount int
 		if err := rows.Scan(&item.TeamName, &item.ProjectID, &item.ProjectName, &item.ID, &item.Name, &item.RuntimeKind, &item.Status, &item.Critical, &instanceCount, &total); err != nil {
-			return DiagnosticScopeApplicationPage{}, fmt.Errorf("scan diagnostic scope application: %w", err)
+			return DiagnosticScopePage[DiagnosticScopeApplication]{}, fmt.Errorf("scan diagnostic scope application: %w", err)
 		}
 		item.InstanceCount = instanceCount
 		page.Items = append(page.Items, item)
 		page.Total = total
 	}
+	page.setNextOffset()
 	return page, rows.Err()
 }
 
@@ -692,6 +761,7 @@ func (s *store) getInstance(ctx context.Context, projectID, applicationID, insta
 		query += ` AND a.project_id=$3::text`
 	}
 	query, args = visibleApplications(query, args, ctx)
+	query, args = appendResourceScopeVisibility(query, args, ctx, "r")
 	var item Instance
 	var selector, logs []byte
 	if err := s.pool.QueryRow(ctx, query, args...).Scan(&item.ID, &item.ApplicationID, &item.Name, &item.RuntimeKind,
@@ -709,11 +779,12 @@ func (s *store) getInstance(ctx context.Context, projectID, applicationID, insta
 }
 
 func (s *store) listInstances(ctx context.Context, applicationID string) ([]Instance, error) {
-	query := `SELECT i.id::text,i.application_id::text,i.name,i.runtime_kind,i.target_resource_id::text,
+	query, args := appendResourceScopeVisibility(`SELECT i.id::text,i.application_id::text,i.name,i.runtime_kind,i.target_resource_id::text,
        r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending
   FROM application_instances i JOIN resources r ON r.id=i.target_resource_id
- WHERE i.application_id=$1::text AND r.deleted_at IS NULL ORDER BY i.name,i.id`
-	rows, err := s.pool.Query(ctx, query, applicationID)
+ WHERE i.application_id=$1::text AND r.deleted_at IS NULL`, []any{applicationID}, ctx, "r")
+	query += ` ORDER BY i.name,i.id`
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list application instances: %w", err)
 	}
@@ -736,6 +807,40 @@ func (s *store) listInstances(ctx context.Context, applicationID string) ([]Inst
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s *store) listInstancesMany(ctx context.Context, applicationIDs []string) (map[string][]Instance, error) {
+	result := make(map[string][]Instance, len(applicationIDs))
+	query, args := appendResourceScopeVisibility(`SELECT i.id::text,i.application_id::text,i.name,i.runtime_kind,i.target_resource_id::text,
+       r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending
+  FROM application_instances i JOIN resources r ON r.id=i.target_resource_id
+	WHERE i.application_id=ANY($1::text[]) AND r.deleted_at IS NULL`, []any{applicationIDs}, ctx, "r")
+	query += ` ORDER BY i.application_id,i.name,i.id`
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list application instances: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item Instance
+		var selector, logs []byte
+		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.Name, &item.RuntimeKind, &item.TargetResourceID,
+			&item.TargetResourceName, &item.TargetResourceKind, &selector, &logs, &item.Status, &item.Endpoints, &item.EndpointsPending); err != nil {
+			return nil, fmt.Errorf("scan application instance: %w", err)
+		}
+		sortInstanceEndpoints(item.Endpoints)
+		if err := json.Unmarshal(selector, &item.Selector); err != nil {
+			return nil, fmt.Errorf("decode application selector: %w", err)
+		}
+		if err := json.Unmarshal(logs, &item.LogBinding); err != nil {
+			return nil, fmt.Errorf("decode application log binding: %w", err)
+		}
+		result[item.ApplicationID] = append(result[item.ApplicationID], item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (s *store) DeleteInstance(ctx context.Context, projectID, applicationID, instanceID string) error {
@@ -761,10 +866,12 @@ func (s *store) DeleteInstance(ctx context.Context, projectID, applicationID, in
 }
 
 func (s *store) listDependencies(ctx context.Context, applicationID string) ([]Dependency, error) {
-	rows, err := s.pool.Query(ctx, `SELECT d.id::text,d.application_id::text,d.target_resource_id::text,r.name,r.kind,
+	query, args := appendResourceScopeVisibility(`SELECT d.id::text,d.application_id::text,d.target_resource_id::text,r.name,r.kind,
        d.dependency_kind,d.binding,d.required,d.status
   FROM application_dependencies d JOIN resources r ON r.id=d.target_resource_id
- WHERE d.application_id=$1::text AND r.deleted_at IS NULL ORDER BY d.dependency_kind,r.name,d.id`, applicationID)
+	WHERE d.application_id=$1::text AND r.deleted_at IS NULL`, []any{applicationID}, ctx, "r")
+	query += ` ORDER BY d.dependency_kind,r.name,d.id`
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list application dependencies: %w", err)
 	}
@@ -783,6 +890,36 @@ func (s *store) listDependencies(ctx context.Context, applicationID string) ([]D
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s *store) listDependenciesMany(ctx context.Context, applicationIDs []string) (map[string][]Dependency, error) {
+	result := make(map[string][]Dependency, len(applicationIDs))
+	query, args := appendResourceScopeVisibility(`SELECT d.id::text,d.application_id::text,d.target_resource_id::text,r.name,r.kind,
+       d.dependency_kind,d.binding,d.required,d.status
+  FROM application_dependencies d JOIN resources r ON r.id=d.target_resource_id
+	WHERE d.application_id=ANY($1::text[]) AND r.deleted_at IS NULL`, []any{applicationIDs}, ctx, "r")
+	query += ` ORDER BY d.application_id,d.dependency_kind,r.name,d.id`
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list application dependencies: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item Dependency
+		var binding []byte
+		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetResourceID, &item.TargetResourceName,
+			&item.TargetResourceKind, &item.DependencyKind, &binding, &item.Required, &item.Status); err != nil {
+			return nil, fmt.Errorf("scan application dependency: %w", err)
+		}
+		if err := json.Unmarshal(binding, &item.Binding); err != nil {
+			return nil, fmt.Errorf("decode application binding: %w", err)
+		}
+		result[item.ApplicationID] = append(result[item.ApplicationID], item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (s *store) ContextResourceIDs(ctx context.Context, scopeID, applicationID string) ([]string, error) {
@@ -1138,7 +1275,7 @@ func (s *store) Workspace(ctx context.Context, projectID string) (Workspace, err
 	if err := s.projectExists(ctx, projectID); err != nil {
 		return Workspace{}, err
 	}
-	apps, err := s.List(ctx, projectID)
+	apps, err := s.listTopologyApplications(ctx, projectID)
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -1850,6 +1987,34 @@ func (s *store) listRelations(ctx context.Context, applicationID string) ([]Rela
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s *store) listRelationsMany(ctx context.Context, applicationIDs []string) (map[string][]Relation, error) {
+	query := `SELECT relation.id::text,relation.application_id::text,relation.target_application_id::text,
+       target.name,'depends_on',relation.status
+  FROM application_relations relation
+  JOIN applications target ON target.id=relation.target_application_id
+	JOIN projects target_project ON target_project.id=target.project_id
+ WHERE relation.application_id=ANY($1::text[]) AND target.deleted_at IS NULL AND target_project.deleted_at IS NULL`
+	query, args := appendApplicationScopeFilter(query, []any{applicationIDs}, "target_project", ctx)
+	query += ` ORDER BY relation.application_id,target.name,relation.id`
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list application relations: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string][]Relation, len(applicationIDs))
+	for rows.Next() {
+		var item Relation
+		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetApplicationID, &item.TargetApplicationName, &item.RelationKind, &item.Status); err != nil {
+			return nil, fmt.Errorf("scan application relation: %w", err)
+		}
+		result[item.ApplicationID] = append(result[item.ApplicationID], item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func normalizeObject(value map[string]any) map[string]any {

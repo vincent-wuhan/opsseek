@@ -14,15 +14,40 @@ type executionBudget struct {
 	iterations       atomic.Int64
 	toolCalls        atomic.Int64
 	tokens           atomic.Int64
+	reservedTokens   atomic.Int64
 	observationBytes atomic.Int64
 }
 
 // InheritExecutionBudget preserves the parent's shared counters across SDK contexts.
 func InheritExecutionBudget(ctx, parent context.Context) context.Context {
 	if budget := executionBudgetFromContext(parent); budget != nil {
-		return context.WithValue(ctx, executionBudgetContextKey{}, budget)
+		ctx = context.WithValue(ctx, executionBudgetContextKey{}, budget)
+	}
+	for _, key := range []any{runtimeExecutionContextKey{}, delegatedEvidenceContextKey{}} {
+		if value := parent.Value(key); value != nil {
+			ctx = context.WithValue(ctx, key, value)
+		}
 	}
 	return ctx
+}
+
+// WithExecutionBudget shares the task limits across a platform-scheduled set
+// of executions. Each child still goes through Runtime.Execute.
+func WithExecutionBudget(ctx context.Context, budget Budget) context.Context {
+	if executionBudgetFromContext(ctx) != nil {
+		return ctx
+	}
+	defaults := DefaultBudget()
+	if budget.MaxIterations <= 0 {
+		budget.MaxIterations = defaults.MaxIterations
+	}
+	if budget.MaxToolCalls <= 0 {
+		budget.MaxToolCalls = defaults.MaxToolCalls
+	}
+	if budget.MaxTokens <= 0 {
+		budget.MaxTokens = defaults.MaxTokens
+	}
+	return context.WithValue(ctx, executionBudgetContextKey{}, newExecutionBudget(budget))
 }
 
 func newExecutionBudget(budget Budget) *executionBudget {
@@ -33,15 +58,19 @@ func newExecutionBudget(budget Budget) *executionBudget {
 	}
 }
 
-func (b *executionBudget) remainingTokens() int64 {
-	if b == nil {
-		return 0
+func (b *executionBudget) reserveModelTokens(prompt, output int) (int, func(), bool) {
+	for {
+		reserved := b.reservedTokens.Load()
+		available := b.maxTokens - b.tokens.Load() - reserved - int64(prompt)
+		if available <= 0 {
+			return 0, nil, false
+		}
+		allowed := min(int64(output), available)
+		total := int64(prompt) + allowed
+		if b.reservedTokens.CompareAndSwap(reserved, reserved+total) {
+			return int(allowed), func() { b.reservedTokens.Add(-total) }, true
+		}
 	}
-	remaining := b.maxTokens - b.tokens.Load()
-	if remaining < 0 {
-		return 0
-	}
-	return remaining
 }
 
 func executionBudgetFromContext(ctx context.Context) *executionBudget {

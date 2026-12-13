@@ -55,25 +55,27 @@
         <ol>
           <li>
             <strong>打包全部本地引用</strong>
-          <pre><code
-              >git bundle create opsseek.bundle --all
+            <pre><code
+                >git bundle create opsseek.bundle --all
 git bundle verify opsseek.bundle</code
-            ></pre>
+              ></pre>
           </li>
           <li>
             <strong>打包指定分支的全部提交</strong>
-          <p>默认使用当前分支；将 <code>BRANCH</code> 改为分支名即可打包其他分支。</p>
-          <pre><code
-              >BRANCH="$(git branch --show-current)"
+            <p>
+              默认使用当前分支；将 <code>BRANCH</code> 改为分支名即可打包其他分支。
+            </p>
+            <pre><code
+                >BRANCH="$(git branch --show-current)"
 git bundle create opsseek.bundle "$BRANCH"
 git bundle verify opsseek.bundle</code
-            ></pre>
+              ></pre>
           </li>
           <li>
             <strong>打包指定分支的指定提交</strong>
-          <p>在临时裸仓库中定位提交，不会修改当前工作副本中的分支。</p>
-          <pre><code
-              >(
+            <p>在临时裸仓库中定位提交，不会修改当前工作副本中的分支。</p>
+            <pre><code
+                >(
   BRANCH=release; COMMIT=&lt;commit-id&gt;; TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
   git clone --quiet --bare . "$TMP/repository.git" &amp;&amp;
@@ -81,17 +83,17 @@ git bundle verify opsseek.bundle</code
     git -C "$TMP/repository.git" bundle create "$PWD/opsseek.bundle" "refs/heads/$BRANCH"
 )
 git bundle verify opsseek.bundle</code
-            ></pre>
+              ></pre>
           </li>
           <li>
             <strong>从已上传的提交增量更新</strong>
-          <p>仅当平台已保存基础提交时使用，首次上传不能使用此方式。</p>
-          <pre><code
-              >BASE_COMMIT=&lt;平台已保存的旧提交&gt;
+            <p>仅当平台已保存基础提交时使用，首次上传不能使用此方式。</p>
+            <pre><code
+                >BASE_COMMIT=&lt;平台已保存的旧提交&gt;
 BRANCH=main
 git bundle create opsseek.bundle "$BASE_COMMIT..$BRANCH"
 git bundle verify opsseek.bundle</code
-            ></pre>
+              ></pre>
           </li>
         </ol>
         <div class="bundle-comparison" aria-label="Bundle 打包方式差异">
@@ -139,12 +141,16 @@ git bundle verify opsseek.bundle</code
           <ol>
             <li>选择或拖入已生成并校验的 <code>.bundle</code> 文件。</li>
             <li>点击上传，依次等待页面显示上传进度、校验、合并和仓库预览。</li>
-            <li>完成后确认目录预览、分支和 commit；编辑已有资源时，不选新文件即可保留当前 Bundle。</li>
+            <li>
+              完成后确认目录预览、分支和
+              commit；编辑已有资源时，不选新文件即可保留当前 Bundle。
+            </li>
           </ol>
         </div>
         <div class="upload-method">
           <div class="api-heading">
-            <h4>API 上传</h4><button
+            <h4>API 上传</h4>
+            <button
               type="button"
               class="copy-button"
               aria-label="复制上传命令"
@@ -157,12 +163,13 @@ git bundle verify opsseek.bundle</code
             >
           </div>
           <p>
-            用 multipart 请求向已创建的 Bundle 仓库资源上传文件。将地址、资源 ID 和 Cookie
-            替换为实际值；账号需有该资源的更新权限。
+            用 multipart 请求向已创建的 Bundle 仓库资源上传文件。将地址、资源 ID
+            和 Cookie 替换为实际值；账号需有该资源的更新权限。
           </p>
           <pre><code>{apiUpload}</code></pre>
           <p>
-            API 返回成功后再视为上传完成；响应会包含合并后的默认分支、commit 和仓库预览。若尚未创建资源，可先创建类型为
+            API 返回成功后再视为上传完成；响应会包含合并后的默认分支、commit
+            和仓库预览。若尚未创建资源，可先创建类型为
             <code>Repository / Bundle</code> 的资源，再使用此接口上传。
           </p>
         </div>

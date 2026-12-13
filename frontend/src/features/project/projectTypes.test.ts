@@ -126,8 +126,8 @@ describe('application search', () => {
     expect(matchesSearchFields(searchable, '', { status: 'failed' })).toBe(
       false
     );
-    expect(
-      matchesSearchFields(searchable, 'payments', { id: 'billing' })
-    ).toBe(false);
+    expect(matchesSearchFields(searchable, 'payments', { id: 'billing' })).toBe(
+      false
+    );
   });
 });

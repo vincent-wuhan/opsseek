@@ -140,7 +140,8 @@
     expert: () => import('./features/expert/ExpertsPage.svelte'),
     diagnosis: () => import('./features/diagnosis/DiagnosisPage.svelte'),
     inspection: () => import('./features/inspection/InspectionPage.svelte'),
-    notification: () => import('./features/notification/NotificationPage.svelte'),
+    notification: () =>
+      import('./features/notification/NotificationPage.svelte'),
     access: () => import('./features/access/AccessPage.svelte')
   };
   let authState: 'loading' | 'login' | 'ready' = 'loading';
@@ -361,7 +362,11 @@
     previousView = view;
     if (view === 'diagnosis') void refreshDiagnosisContextResources();
   }
-  $: if (authState === 'ready' && currentUser && !currentUser.must_change_password) {
+  $: if (
+    authState === 'ready' &&
+    currentUser &&
+    !currentUser.must_change_password
+  ) {
     void loadPage(view);
   }
 
@@ -396,9 +401,18 @@
   function loadPage(nextView: View) {
     if (loadedPage(nextView)) return Promise.resolve();
     if (!pageLoading[nextView]) {
-      pageLoading[nextView] = pageLoaders[nextView]().then(({ default: component }) => {
-        assignPage(nextView, component);
-      });
+      const loading = pageLoaders[nextView]().then(
+        ({ default: component }) => {
+          assignPage(nextView, component);
+        },
+        (error: unknown) => {
+          delete pageLoading[nextView];
+          if (view === nextView) {
+            errorMessage = describeError(error, '页面加载失败，请重试。');
+          }
+        }
+      );
+      pageLoading[nextView] = loading;
     }
     return pageLoading[nextView]!;
   }
@@ -1229,147 +1243,202 @@
 
       {#if view === 'overview'}
         {#if OverviewPage}<OverviewPage
-          {teams}
-          projects={visibleProjects}
-          {visibleResources}
-          {resourceConnectionChecks}
-          scopeId={selectedScopeId}
-          {providers}
-          {skills}
-          {experts}
-          organizationTeamCount={overviewTeamCount}
-          organizationMemberCount={overviewMemberCount}
-          {resourceSchemaName}
-          onOpenProject={(project) => {
-            selectedTeamId = project.team_id;
-            selectedProjectId = project.id;
-            selectedScopeId = project.scope.id;
-            chooseView('project');
-          }}
-          onOpenDiagnosis={() => chooseView('diagnosis')}
-          onOpenInspection={() => chooseView('inspection')}
-          onOpenNotifications={() => chooseView('notification')}
-          onOpenModels={() => chooseView('llm')}
-          onOpenAccess={() => chooseView('access')}
-          onOpenResources={() => chooseView('resource')}
-          onOpenResource={(resource) => {
-            selectedResourceId = resource.id;
-            chooseView('resource');
-          }}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            {teams}
+            projects={visibleProjects}
+            {visibleResources}
+            {resourceConnectionChecks}
+            scopeId={selectedScopeId}
+            {providers}
+            {skills}
+            {experts}
+            organizationTeamCount={overviewTeamCount}
+            organizationMemberCount={overviewMemberCount}
+            {resourceSchemaName}
+            onOpenProject={(project) => {
+              selectedTeamId = project.team_id;
+              selectedProjectId = project.id;
+              selectedScopeId = project.scope.id;
+              chooseView('project');
+            }}
+            onOpenDiagnosis={() => chooseView('diagnosis')}
+            onOpenInspection={() => chooseView('inspection')}
+            onOpenNotifications={() => chooseView('notification')}
+            onOpenModels={() => chooseView('llm')}
+            onOpenAccess={() => chooseView('access')}
+            onOpenResources={() => chooseView('resource')}
+            onOpenResource={(resource) => {
+              selectedResourceId = resource.id;
+              chooseView('resource');
+            }}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'project'}
         {#if ProjectPage}<ProjectPage
-          {teams}
-          allProjects={projects}
-          {visibleProjects}
-          availableResources={visibleResources}
-          bind:selectedProjectId
-          bind:selectedScopeId
-          bind:projectAreaTab
-          focusApplicationId={projectApplicationFocusId}
-          allTeamsSelected={!selectedTeamId}
-          {busy}
-          onSelectTeam={(team) => {
-            selectedTeamId = team.id;
-            selectedProjectId = '';
-            selectedScopeId = team.scope.id;
-          }}
-          onSelectAllTeams={() => chooseTeam('')}
-          onSelectProject={(project) => {
-            selectedProjectId = project.id;
-            selectedScopeId = project.scope.id;
-            selectedTeamId = project.team_id;
-          }}
-          onOpenTeamDialog={openTeamDialog}
-          onProjectCreated={(project) => (projects = [...projects, project])}
-          onProjectUpdated={(project) =>
-            (projects = projects.map((item) =>
-              item.id === project.id ? project : item
-            ))}
-          onProjectDeleted={(project) =>
-            (projects = projects.filter((item) => item.id !== project.id))}
-          canManageProject={(project) =>
-            isPlatformAdmin ||
-            actorPermissionsAtScope(project.scope.id).includes(
-              'project:manage'
-            )}
-          onResourceCreated={(resource) => {
-            resources = [
-              resource,
-              ...resources.filter((item) => item.id !== resource.id)
-            ];
-          }}
-          onRequestResourceCreate={(request) => {
-            applicationResourceResult = null;
-            applicationResourceCancelledId = '';
-            applicationResourceRequest = request;
-            void loadPage('resource');
-          }}
-          resourceCreationResult={applicationResourceResult}
-          resourceCreationCancelledId={applicationResourceCancelledId}
-          onNotice={(message) => (notice = message)}
-          onError={(message) => (errorMessage = message)}
-          onOpenDiagnosis={(project) => {
-            selectedProjectId = project.id;
-            selectedScopeId = project.scope.id;
-            selectedApplicationId = '';
-            chooseView('diagnosis');
-          }}
-          onOpenApplicationDiagnosis={(project, application) => {
-            selectedProjectId = project.id;
-            selectedScopeId = project.scope.id;
-            selectedApplicationId = application.id;
-            chooseView('diagnosis');
-          }}
-          onOpenResource={(resource) => {
-            selectedResourceId = resource.id;
-            selectedScopeId = resource.scope_id;
-            const project = projects.find(
-              (item) => item.scope.id === resource.scope_id
-            );
-            const team = teams.find(
-              (item) => item.scope.id === resource.scope_id
-            );
-            selectedTeamId = project?.team_id ?? team?.id ?? '';
-            selectedProjectId = project?.id ?? '';
-            resourceNavigationToken += 1;
-            resourceNavigationTarget = {
-              id: resource.id,
-              name: resource.name,
-              token: resourceNavigationToken
-            };
-            chooseView('resource');
-          }}
-          onNavigateToProjectApplication={async (project, applicationRef) => {
-            selectedTeamId = project.team_id;
-            selectedProjectId = project.id;
-            selectedScopeId = project.scope.id;
-            projectAreaTab = 'applications';
-            projectApplicationFocusId = '';
-            try {
-              const projectWorkspace = await api.projectWorkspace(project.id);
-              const target =
-                projectWorkspace.applications.find(
-                  (application) => application.id === applicationRef
-                ) ??
-                projectWorkspace.applications.find(
-                  (application) =>
-                    application.name === applicationRef ||
-                    application.id === applicationRef
-                );
-              if (target) projectApplicationFocusId = target.id;
-            } catch (error) {
-              errorMessage = describeError(error, '读取项目应用失败');
-            }
-            chooseView('project');
-          }}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            {teams}
+            allProjects={projects}
+            {visibleProjects}
+            availableResources={visibleResources}
+            bind:selectedProjectId
+            bind:selectedScopeId
+            bind:projectAreaTab
+            focusApplicationId={projectApplicationFocusId}
+            allTeamsSelected={!selectedTeamId}
+            {busy}
+            onSelectTeam={(team) => {
+              selectedTeamId = team.id;
+              selectedProjectId = '';
+              selectedScopeId = team.scope.id;
+            }}
+            onSelectAllTeams={() => chooseTeam('')}
+            onSelectProject={(project) => {
+              selectedProjectId = project.id;
+              selectedScopeId = project.scope.id;
+              selectedTeamId = project.team_id;
+            }}
+            onOpenTeamDialog={openTeamDialog}
+            onProjectCreated={(project) => (projects = [...projects, project])}
+            onProjectUpdated={(project) =>
+              (projects = projects.map((item) =>
+                item.id === project.id ? project : item
+              ))}
+            onProjectDeleted={(project) =>
+              (projects = projects.filter((item) => item.id !== project.id))}
+            canManageProject={(project) =>
+              isPlatformAdmin ||
+              actorPermissionsAtScope(project.scope.id).includes(
+                'project:manage'
+              )}
+            onResourceCreated={(resource) => {
+              resources = [
+                resource,
+                ...resources.filter((item) => item.id !== resource.id)
+              ];
+            }}
+            onRequestResourceCreate={(request) => {
+              applicationResourceResult = null;
+              applicationResourceCancelledId = '';
+              applicationResourceRequest = request;
+              void loadPage('resource');
+            }}
+            resourceCreationResult={applicationResourceResult}
+            resourceCreationCancelledId={applicationResourceCancelledId}
+            onNotice={(message) => (notice = message)}
+            onError={(message) => (errorMessage = message)}
+            onOpenDiagnosis={(project) => {
+              selectedProjectId = project.id;
+              selectedScopeId = project.scope.id;
+              selectedApplicationId = '';
+              chooseView('diagnosis');
+            }}
+            onOpenApplicationDiagnosis={(project, application) => {
+              selectedProjectId = project.id;
+              selectedScopeId = project.scope.id;
+              selectedApplicationId = application.id;
+              chooseView('diagnosis');
+            }}
+            onOpenResource={(resource) => {
+              selectedResourceId = resource.id;
+              selectedScopeId = resource.scope_id;
+              const project = projects.find(
+                (item) => item.scope.id === resource.scope_id
+              );
+              const team = teams.find(
+                (item) => item.scope.id === resource.scope_id
+              );
+              selectedTeamId = project?.team_id ?? team?.id ?? '';
+              selectedProjectId = project?.id ?? '';
+              resourceNavigationToken += 1;
+              resourceNavigationTarget = {
+                id: resource.id,
+                name: resource.name,
+                token: resourceNavigationToken
+              };
+              chooseView('resource');
+            }}
+            onNavigateToProjectApplication={async (project, applicationRef) => {
+              selectedTeamId = project.team_id;
+              selectedProjectId = project.id;
+              selectedScopeId = project.scope.id;
+              projectAreaTab = 'applications';
+              projectApplicationFocusId = '';
+              try {
+                const projectWorkspace = await api.projectWorkspace(project.id);
+                const target =
+                  projectWorkspace.applications.find(
+                    (application) => application.id === applicationRef
+                  ) ??
+                  projectWorkspace.applications.find(
+                    (application) =>
+                      application.name === applicationRef ||
+                      application.id === applicationRef
+                  );
+                if (target) projectApplicationFocusId = target.id;
+              } catch (error) {
+                errorMessage = describeError(error, '读取项目应用失败');
+              }
+              chooseView('project');
+            }}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
         {#if applicationResourceRequest}
           {#if ResourcePage}<ResourcePage
+              {visibleResources}
+              bind:selectedResourceId
+              bind:childSurfaceActive={resourceChildSurfaceActive}
+              bind:busy
+              onSelectResourceScope={(scopeId) => {
+                selectedScopeId = scopeId;
+                const project = projects.find(
+                  (item) => item.scope.id === scopeId
+                );
+                const team = teams.find((item) => item.scope.id === scopeId);
+                selectedTeamId = project?.team_id ?? team?.id ?? '';
+                selectedProjectId = project?.id ?? '';
+              }}
+              onWorkspaceReload={loadWorkspace}
+              {resourceCanManage}
+              {resourcePermissionLabel}
+              {scopeType}
+              {resourceCreateScopeOptions}
+              {resourceUpdateScopeOptions}
+              {formatDate}
+              {resourceIcon}
+              {selectedScopeId}
+              {scopeName}
+              onNotice={(message) => (notice = message)}
+              onError={(message) => (errorMessage = message)}
+              bind:resources
+              {schemas}
+              {activeMessage}
+              {activeMessageTone}
+              workflowOnly
+              workflowPositionTarget={applicationResourceRequest.coverageTarget ??
+                ''}
+              workflowRequest={applicationResourceRequest}
+              onWorkflowComplete={(requestId, resource) => {
+                const request = applicationResourceRequest;
+                if (!request || request.id !== requestId) return;
+                applicationResourceResult = resource
+                  ? { requestId, instanceId: request.instanceId, resource }
+                  : null;
+                applicationResourceCancelledId = resource ? '' : requestId;
+                applicationResourceRequest = null;
+              }}
+            />{:else}<div class="page-loading" aria-busy="true">
+              正在加载资源配置…
+            </div>{/if}
+        {/if}
+      {:else if view === 'resource'}
+        {#if ResourcePage}<ResourcePage
             {visibleResources}
             bind:selectedResourceId
+            {resourceNavigationTarget}
+            bind:resourceConnectionChecks
             bind:childSurfaceActive={resourceChildSurfaceActive}
             bind:busy
+            bind:connectionBusy
             onSelectResourceScope={(scopeId) => {
               selectedScopeId = scopeId;
               const project = projects.find(
@@ -1387,7 +1456,11 @@
             {resourceUpdateScopeOptions}
             {formatDate}
             {resourceIcon}
+            {selectedResource}
+            {selectedResourceCanDelete}
+            {selectedResourceHasConnector}
             {selectedScopeId}
+            {selectedResourceCanUpdate}
             {scopeName}
             onNotice={(message) => (notice = message)}
             onError={(message) => (errorMessage = message)}
@@ -1395,173 +1468,138 @@
             {schemas}
             {activeMessage}
             {activeMessageTone}
-            workflowOnly
-            workflowPositionTarget={applicationResourceRequest.coverageTarget ??
-              ''}
-            workflowRequest={applicationResourceRequest}
-            onWorkflowComplete={(requestId, resource) => {
-              const request = applicationResourceRequest;
-              if (!request || request.id !== requestId) return;
-              applicationResourceResult = resource
-                ? { requestId, instanceId: request.instanceId, resource }
-                : null;
-              applicationResourceCancelledId = resource ? '' : requestId;
-              applicationResourceRequest = null;
-            }}
-          />{:else}<div class="page-loading" aria-busy="true">正在加载资源配置…</div>{/if}
-        {/if}
-      {:else if view === 'resource'}
-        {#if ResourcePage}<ResourcePage
-          {visibleResources}
-          bind:selectedResourceId
-          {resourceNavigationTarget}
-          bind:resourceConnectionChecks
-          bind:childSurfaceActive={resourceChildSurfaceActive}
-          bind:busy
-          bind:connectionBusy
-          onSelectResourceScope={(scopeId) => {
-            selectedScopeId = scopeId;
-            const project = projects.find((item) => item.scope.id === scopeId);
-            const team = teams.find((item) => item.scope.id === scopeId);
-            selectedTeamId = project?.team_id ?? team?.id ?? '';
-            selectedProjectId = project?.id ?? '';
-          }}
-          onWorkspaceReload={loadWorkspace}
-          {resourceCanManage}
-          {resourcePermissionLabel}
-          {scopeType}
-          {resourceCreateScopeOptions}
-          {resourceUpdateScopeOptions}
-          {formatDate}
-          {resourceIcon}
-          {selectedResource}
-          {selectedResourceCanDelete}
-          {selectedResourceHasConnector}
-          {selectedScopeId}
-          {selectedResourceCanUpdate}
-          {scopeName}
-          onNotice={(message) => (notice = message)}
-          onError={(message) => (errorMessage = message)}
-          bind:resources
-          {schemas}
-          {activeMessage}
-          {activeMessageTone}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'llm'}
         {#if LLMPage}<LLMPage
-          {providers}
-          scopeId={selectedScopeId}
-          {scopeName}
-          {scopeType}
-          {scopeChoices}
-          {providerManageScopeOptions}
-          canManageProvider={providerManage}
-          canManageEngine={aiEngineManage}
-          {providerPermissionLabel}
-          onProvidersChanged={(items) => (providers = items)}
-          onNotice={(message) => (notice = message)}
-          onError={(message) => (errorMessage = message)}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            {providers}
+            scopeId={selectedScopeId}
+            {scopeName}
+            {scopeType}
+            {scopeChoices}
+            {providerManageScopeOptions}
+            canManageProvider={providerManage}
+            canManageEngine={aiEngineManage}
+            {providerPermissionLabel}
+            onProvidersChanged={(items) => (providers = items)}
+            onNotice={(message) => (notice = message)}
+            onError={(message) => (errorMessage = message)}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'inspection'}
         {#if InspectionPage}<InspectionPage
-          scopeId={selectedScopeId}
-          {executableTargets}
-          {teams}
-          {projects}
-          {experts}
-          {expertGroups}
-          {skills}
-          {scopeName}
-          onNotice={(message) => (notice = message)}
-          onError={(message) => (errorMessage = message)}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            scopeId={selectedScopeId}
+            {executableTargets}
+            {teams}
+            {projects}
+            {experts}
+            {expertGroups}
+            {skills}
+            {scopeName}
+            onNotice={(message) => (notice = message)}
+            onError={(message) => (errorMessage = message)}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'notification'}
         {#if NotificationPage}<NotificationPage
-          scopeId={selectedScopeId}
-          onNotice={(message) => (notice = message)}
-          onError={(message) => (errorMessage = message)}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            scopeId={selectedScopeId}
+            onNotice={(message) => (notice = message)}
+            onError={(message) => (errorMessage = message)}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'diagnosis'}
         {#if DiagnosisPage}<DiagnosisPage
-          scopeId={selectedScopeId}
-          projectId={selectedProjectId}
-          applicationProjects={activeScope?.type === 'platform'
-            ? projects
-            : activeScope?.type === 'team'
-              ? selectedTeamProjects
-              : selectedProject
-                ? [selectedProject]
-                : []}
-          activeScopeType={activeScope?.type ?? ''}
-          platformScopeId={platform?.scope.id ?? ''}
-          applicationId={selectedApplicationId}
-          runAction={action}
-          {describeError}
-          onError={(message) => (errorMessage = message)}
-          {formatDate}
-          scopeLabel={activeScope?.name ?? '当前级别'}
-          {resources}
-          {contextResources}
-          {resourceInActiveWorkspace}
-          {busy}
-          onNotice={(message) => (notice = message)}
-          {resourceIcon}
-          {resourceSchemaName}
-          {scopeName}
-          {scopeType}
-          {skills}
-          {experts}
-          {expertGroups}
-          currentUserId={currentUser?.id ?? ''}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            scopeId={selectedScopeId}
+            projectId={selectedProjectId}
+            applicationProjects={activeScope?.type === 'platform'
+              ? projects
+              : activeScope?.type === 'team'
+                ? selectedTeamProjects
+                : selectedProject
+                  ? [selectedProject]
+                  : []}
+            activeScopeType={activeScope?.type ?? ''}
+            platformScopeId={platform?.scope.id ?? ''}
+            applicationId={selectedApplicationId}
+            runAction={action}
+            {describeError}
+            onError={(message) => (errorMessage = message)}
+            {formatDate}
+            scopeLabel={activeScope?.name ?? '当前级别'}
+            {resources}
+            {contextResources}
+            {resourceInActiveWorkspace}
+            {busy}
+            onNotice={(message) => (notice = message)}
+            {resourceIcon}
+            {resourceSchemaName}
+            {scopeName}
+            {scopeType}
+            {skills}
+            {experts}
+            {expertGroups}
+            currentUserId={currentUser?.id ?? ''}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'expert'}
         {#if ExpertsPage}<ExpertsPage
-          profiles={experts}
-          {resources}
-          {skills}
-          scopeId={selectedScopeId}
-          {scopeName}
-          {expertManageScopes}
-          {expertGroupManageScopes}
-          onReload={() => loadDomainCatalogs(selectedScopeId)}
-          onNotice={(message: string) => (notice = message)}
-          onError={(message: string) => (errorMessage = message)}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            profiles={experts}
+            {resources}
+            {skills}
+            scopeId={selectedScopeId}
+            {scopeName}
+            {expertManageScopes}
+            {expertGroupManageScopes}
+            onReload={() => loadDomainCatalogs(selectedScopeId)}
+            onNotice={(message: string) => (notice = message)}
+            onError={(message: string) => (errorMessage = message)}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'skill'}
         {#if SkillRegistryPage}<SkillRegistryPage
-          {skills}
-          {resources}
-          manageScopes={skillManageScopes}
-          scopeId={selectedScopeId}
-          {scopeName}
-          onReload={() => loadDomainCatalogs(selectedScopeId)}
-          onNotice={(message) => (notice = message)}
-          onError={(message) => (errorMessage = message)}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            {skills}
+            {resources}
+            manageScopes={skillManageScopes}
+            scopeId={selectedScopeId}
+            {scopeName}
+            onReload={() => loadDomainCatalogs(selectedScopeId)}
+            onNotice={(message) => (notice = message)}
+            onError={(message) => (errorMessage = message)}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'access'}
         {#if AccessPage}<AccessPage
-          bind:accessTab
-          {openCreateTeamRequest}
-          onCreateTeamRequestHandled={() => (openCreateTeamRequest = 0)}
-          bind:teams
-          {projects}
-          onTeamDeleted={(team) => {
-            projects = projects.filter(
-              (project) => project.team_id !== team.id
-            );
-            if (selectedTeamId === team.id) chooseTeam('');
-          }}
-          platformName={platform?.name ?? '平台'}
-          {resources}
-          {scopeChoices}
-          preferredScopeId={selectedScopeId}
-          {selectedTeamId}
-          {selectedProjectId}
-          {currentUser}
-          {isPlatformAdmin}
-          onNotice={(message) => (notice = message)}
-          onError={(message) => (errorMessage = message)}
-        />{:else}<div class="page-loading" aria-busy="true">正在加载页面…</div>{/if}
+            bind:accessTab
+            {openCreateTeamRequest}
+            onCreateTeamRequestHandled={() => (openCreateTeamRequest = 0)}
+            bind:teams
+            {projects}
+            onTeamDeleted={(team) => {
+              projects = projects.filter(
+                (project) => project.team_id !== team.id
+              );
+              if (selectedTeamId === team.id) chooseTeam('');
+            }}
+            platformName={platform?.name ?? '平台'}
+            {resources}
+            {scopeChoices}
+            preferredScopeId={selectedScopeId}
+            {selectedTeamId}
+            {selectedProjectId}
+            {currentUser}
+            {isPlatformAdmin}
+            onNotice={(message) => (notice = message)}
+            onError={(message) => (errorMessage = message)}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {/if}
     </main>
     {#if profileOpen}

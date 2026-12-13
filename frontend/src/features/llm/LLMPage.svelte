@@ -441,7 +441,8 @@
         const effectiveTags = tags.length ? tags : [...defaultModelTags];
         return {
           ...model,
-          status: model.status ?? (model.enabled === false ? 'disabled' : 'active'),
+          status:
+            model.status ?? (model.enabled === false ? 'disabled' : 'active'),
           tags: effectiveTags,
           capabilities: model.capabilities?.length
             ? model.capabilities
@@ -650,7 +651,8 @@
     providerDraft = {
       ...providerDraft,
       providerType: value,
-      protocol: value === 'anthropic' ? 'anthropic_messages' : 'chat_completions',
+      protocol:
+        value === 'anthropic' ? 'anthropic_messages' : 'chat_completions',
       baseUrl: option?.baseURL ?? ''
     };
   }
@@ -847,7 +849,9 @@
     const status = provider.status === 'active' ? 'disabled' : 'active';
     try {
       const updated = await api.updateProvider(provider.id, { status });
-      sourceProviders = sourceProviders.map((item) => item.id === updated.id ? updated : item);
+      sourceProviders = sourceProviders.map((item) =>
+        item.id === updated.id ? updated : item
+      );
       onProvidersChanged(sourceProviders);
       onNotice(status === 'active' ? 'AI 渠道已启用。' : 'AI 渠道已停用。');
     } catch (error) {
@@ -1216,7 +1220,8 @@
               tabindex="0"
               role="button"
               on:click={() => selectProvider(provider)}
-              on:keydown={(event) => event.key === 'Enter' && selectProvider(provider)}
+              on:keydown={(event) =>
+                event.key === 'Enter' && selectProvider(provider)}
             >
               <span class="provider-row-head">
                 <span class="provider-title">
@@ -1253,7 +1258,9 @@
                 <Switch
                   checked={provider.status === 'active'}
                   disabled={!canManageProvider}
-                  ariaLabel={provider.status === 'active' ? '停用 AI 渠道' : '启用 AI 渠道'}
+                  ariaLabel={provider.status === 'active'
+                    ? '停用 AI 渠道'
+                    : '启用 AI 渠道'}
                   on:change={() => void toggleProviderStatus(provider)}
                 />
               </span>
@@ -1293,12 +1300,9 @@
                   {@const isDefaultModel =
                     (provider.config.default_model ||
                       provider.config.models?.[0]?.name) === model.name}
-                  <span
-                    class:default-model={isDefaultModel}
-                    class="model-chip"
-                    ><span class="model-chip-name">{model.name}</span>{#if isDefaultModel}<em
-                        >默认</em
-                      >{/if}</span
+                  <span class:default-model={isDefaultModel} class="model-chip"
+                    ><span class="model-chip-name">{model.name}</span
+                    >{#if isDefaultModel}<em>默认</em>{/if}</span
                   >
                 {/each}
                 {#if modelSummary.hidden > 0}<span
@@ -1424,7 +1428,9 @@
                             bind:value={providerDraft.name}
                             invalid={Boolean(providerErrors.name)}
                             invalidMode="bubble"
-                            invalidMessage={validationMessage(providerErrors.name)}
+                            invalidMessage={validationMessage(
+                              providerErrors.name
+                            )}
                             required
                             placeholder="名称"
                           /></label
@@ -1497,11 +1503,16 @@
                   <div class="provider-runtime-grid">
                     <label
                       class:invalid={Boolean(providerErrors.timeoutSeconds)}
-                      ><FieldLabel text="超时（秒）" invalid={Boolean(providerErrors.timeoutSeconds)} /><TextInput
+                      ><FieldLabel
+                        text="超时（秒）"
+                        invalid={Boolean(providerErrors.timeoutSeconds)}
+                      /><TextInput
                         bind:value={providerDraft.timeoutSeconds}
                         invalid={Boolean(providerErrors.timeoutSeconds)}
                         invalidMode="bubble"
-                        invalidMessage={validationMessage(providerErrors.timeoutSeconds)}
+                        invalidMessage={validationMessage(
+                          providerErrors.timeoutSeconds
+                        )}
                         type="number"
                         min="1"
                         max="300"
@@ -1509,22 +1520,32 @@
                     >
                     <label
                       class:invalid={Boolean(providerErrors.maxConcurrency)}
-                      ><FieldLabel text="最大并发" invalid={Boolean(providerErrors.maxConcurrency)} /><TextInput
+                      ><FieldLabel
+                        text="最大并发"
+                        invalid={Boolean(providerErrors.maxConcurrency)}
+                      /><TextInput
                         bind:value={providerDraft.maxConcurrency}
                         invalid={Boolean(providerErrors.maxConcurrency)}
                         invalidMode="bubble"
-                        invalidMessage={validationMessage(providerErrors.maxConcurrency)}
+                        invalidMessage={validationMessage(
+                          providerErrors.maxConcurrency
+                        )}
                         type="number"
                         min="1"
                       /></label
                     >
                     <label
                       class:invalid={Boolean(providerErrors.rateLimitPerMinute)}
-                      ><FieldLabel text="限流（请求 / 分钟）" invalid={Boolean(providerErrors.rateLimitPerMinute)} /><TextInput
+                      ><FieldLabel
+                        text="限流（请求 / 分钟）"
+                        invalid={Boolean(providerErrors.rateLimitPerMinute)}
+                      /><TextInput
                         bind:value={providerDraft.rateLimitPerMinute}
                         invalid={Boolean(providerErrors.rateLimitPerMinute)}
                         invalidMode="bubble"
-                        invalidMessage={validationMessage(providerErrors.rateLimitPerMinute)}
+                        invalidMessage={validationMessage(
+                          providerErrors.rateLimitPerMinute
+                        )}
                         type="number"
                         min="0"
                       /></label
@@ -1537,7 +1558,11 @@
                   </div>
                   <div class="provider-connection-row">
                     <label class:invalid={Boolean(providerErrors.providerType)}
-                      ><FieldLabel text="类型" required invalid={Boolean(providerErrors.providerType)} />
+                      ><FieldLabel
+                        text="类型"
+                        required
+                        invalid={Boolean(providerErrors.providerType)}
+                      />
                       <DropdownSelect
                         options={providerSelectOptions}
                         value={providerDraft.providerType}
@@ -1545,18 +1570,26 @@
                         searchable
                         invalid={Boolean(providerErrors.providerType)}
                         invalidMode="bubble"
-                        invalidMessage={validationMessage(providerErrors.providerType)}
+                        invalidMessage={validationMessage(
+                          providerErrors.providerType
+                        )}
                         ariaLabel="连接凭据类型"
                         on:change={(event) =>
                           selectProviderType(String(event.detail))}
                       />
                     </label><label
                       class:invalid={Boolean(providerErrors.baseUrl)}
-                      ><FieldLabel text="Base URL" required invalid={Boolean(providerErrors.baseUrl)} /><TextInput
+                      ><FieldLabel
+                        text="Base URL"
+                        required
+                        invalid={Boolean(providerErrors.baseUrl)}
+                      /><TextInput
                         bind:value={providerDraft.baseUrl}
                         invalid={Boolean(providerErrors.baseUrl)}
                         invalidMode="bubble"
-                        invalidMessage={validationMessage(providerErrors.baseUrl)}
+                        invalidMessage={validationMessage(
+                          providerErrors.baseUrl
+                        )}
                         required
                         placeholder="https://api.example.com/v1"
                       /></label
@@ -1566,8 +1599,18 @@
                     <label
                       ><FieldLabel text="协议" /><DropdownSelect
                         options={providerDraft.providerType === 'anthropic'
-                          ? [{ value: 'anthropic_messages', label: 'Anthropic Messages API' }]
-                          : [{ value: 'chat_completions', label: 'Chat Completions' }]}
+                          ? [
+                              {
+                                value: 'anthropic_messages',
+                                label: 'Anthropic Messages API'
+                              }
+                            ]
+                          : [
+                              {
+                                value: 'chat_completions',
+                                label: 'Chat Completions'
+                              }
+                            ]}
                         bind:value={providerDraft.protocol}
                         ariaLabel="协议"
                       /></label
@@ -1617,15 +1660,26 @@
                             class:invalid={Boolean(
                               providerErrors[`models.${index}.name`]
                             )}
-                            ><FieldLabel text="模型" required invalid={Boolean(providerErrors[`models.${index}.name`])} /><TextInput
+                            ><FieldLabel
+                              text="模型"
+                              required
+                              invalid={Boolean(
+                                providerErrors[`models.${index}.name`]
+                              )}
+                            /><TextInput
                               value={model.name}
                               on:value={(event) =>
-                                renameDraftModel(model, String(event.detail ?? ''))}
+                                renameDraftModel(
+                                  model,
+                                  String(event.detail ?? '')
+                                )}
                               invalid={Boolean(
                                 providerErrors[`models.${index}.name`]
                               )}
                               invalidMode="bubble"
-                              invalidMessage={validationMessage(providerErrors[`models.${index}.name`])}
+                              invalidMessage={validationMessage(
+                                providerErrors[`models.${index}.name`]
+                              )}
                               required
                             /></label
                           >
@@ -1647,13 +1701,21 @@
                             class:invalid={Boolean(
                               providerErrors[`models.${index}.context`]
                             )}
-                            ><FieldLabel text="上下文" required invalid={Boolean(providerErrors[`models.${index}.context`])} /><TextInput
+                            ><FieldLabel
+                              text="上下文"
+                              required
+                              invalid={Boolean(
+                                providerErrors[`models.${index}.context`]
+                              )}
+                            /><TextInput
                               bind:value={model.context_window_tokens}
                               invalid={Boolean(
                                 providerErrors[`models.${index}.context`]
                               )}
                               invalidMode="bubble"
-                              invalidMessage={validationMessage(providerErrors[`models.${index}.context`])}
+                              invalidMessage={validationMessage(
+                                providerErrors[`models.${index}.context`]
+                              )}
                               required
                               type="number"
                               min="1"
@@ -1663,13 +1725,20 @@
                             class:invalid={Boolean(
                               providerErrors[`models.${index}.maxOutput`]
                             )}
-                            ><FieldLabel text="最大输出" invalid={Boolean(providerErrors[`models.${index}.maxOutput`])} /><TextInput
+                            ><FieldLabel
+                              text="最大输出"
+                              invalid={Boolean(
+                                providerErrors[`models.${index}.maxOutput`]
+                              )}
+                            /><TextInput
                               bind:value={model.max_output_tokens}
                               invalid={Boolean(
                                 providerErrors[`models.${index}.maxOutput`]
                               )}
                               invalidMode="bubble"
-                              invalidMessage={validationMessage(providerErrors[`models.${index}.maxOutput`])}
+                              invalidMessage={validationMessage(
+                                providerErrors[`models.${index}.maxOutput`]
+                              )}
                               type="number"
                               min="1"
                             /></label
@@ -1678,13 +1747,20 @@
                             class:invalid={Boolean(
                               providerErrors[`models.${index}.temperature`]
                             )}
-                            ><FieldLabel text="温度" invalid={Boolean(providerErrors[`models.${index}.temperature`])} /><TextInput
+                            ><FieldLabel
+                              text="温度"
+                              invalid={Boolean(
+                                providerErrors[`models.${index}.temperature`]
+                              )}
+                            /><TextInput
                               bind:value={model.temperature}
                               invalid={Boolean(
                                 providerErrors[`models.${index}.temperature`]
                               )}
                               invalidMode="bubble"
-                              invalidMessage={validationMessage(providerErrors[`models.${index}.temperature`])}
+                              invalidMessage={validationMessage(
+                                providerErrors[`models.${index}.temperature`]
+                              )}
                               type="number"
                               min="0"
                               max="2"
@@ -1700,11 +1776,14 @@
                             /></label
                           ><label class="model-enabled-control"
                             ><FieldLabel text="状态" /><Switch
-                              checked={model.status !== 'disabled' && model.enabled !== false}
+                              checked={model.status !== 'disabled' &&
+                                model.enabled !== false}
                               ariaLabel="启用模型"
                               on:change={(event) => {
                                 model.enabled = event.detail;
-                                model.status = event.detail ? 'active' : 'disabled';
+                                model.status = event.detail
+                                  ? 'active'
+                                  : 'disabled';
                                 providerDraft.models = providerDraft.models;
                               }}
                             /></label
@@ -1953,7 +2032,8 @@
                         </div>
                         <div class="model-enabled-control">
                           <FieldLabel text="状态" /><Switch
-                            checked={model.status !== 'disabled' && model.enabled !== false}
+                            checked={model.status !== 'disabled' &&
+                              model.enabled !== false}
                             disabled
                             ariaLabel="模型状态"
                           />

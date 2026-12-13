@@ -16,12 +16,36 @@
   export let timeoutSeconds = 60;
   export let isRequired: (key: string) => boolean = () => false;
   export let configurationAttempted = false;
+
+  $: visibleProperties = Object.entries(schema?.schema.properties ?? {}).filter(
+    ([key]) => {
+      if (schema?.kind !== 'KnowledgeBase') return true;
+      const source = values.source_type || 'local';
+      return (
+        key === 'source_type' ||
+        (source === 'local' &&
+          ['embedding_provider_id', 'embedding_model', 'documents'].includes(
+            key
+          )) ||
+        (source === 'dify' &&
+          [
+            'base_url',
+            'dataset_id',
+            'api_key',
+            'search_method',
+            'top_k',
+            'score_threshold_enabled',
+            'score_threshold'
+          ].includes(key))
+      );
+    }
+  );
 </script>
 
 {#if schema?.schema.properties && Object.keys(schema.schema.properties).length > 0}
   <div class="schema-inputs">
     <p class="eyebrow">SCHEMA FIELDS</p>
-    {#each Object.entries(schema.schema.properties).filter(([key]) => key !== 'timeout_seconds') as [key, field]}
+    {#each visibleProperties.filter(([key]) => key !== 'timeout_seconds') as [key, field]}
       {@const fieldInvalid =
         configurationAttempted &&
         isRequired(key) &&

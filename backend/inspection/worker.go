@@ -38,19 +38,37 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if err != nil || !claimed {
 		return claimed, err
 	}
-	runErr := w.run(ctx, job)
+	result, runErr := w.run(ctx, job)
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return true, w.store.FinishJob(finishCtx, job.ID, w.owner, runErr)
+	return true, w.store.CompleteRun(finishCtx, job, result, runErr)
 }
 
-func (w *Worker) run(ctx context.Context, job Job) error {
+func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
+	if job.Attempt > job.MaxAttempts {
+		return ExecutionResult{}, errors.New("inspection retry budget exhausted after lease expiration")
+	}
 	run, task, targets, err := w.store.GetRun(ctx, job.RunID)
 	if err != nil {
-		return err
+		return ExecutionResult{}, err
 	}
-	if err := w.store.StartRun(ctx, run.ID); err != nil {
-		return err
+	if err := w.store.StartRun(ctx, job); err != nil {
+		return ExecutionResult{}, err
+	}
+	completed := make(map[string]struct{}, len(run.TargetStates))
+	for _, target := range run.TargetStates {
+		if target.Status == "succeeded" {
+			completed[target.ResourceID] = struct{}{}
+		}
+	}
+	remaining := make([]string, 0, len(targets))
+	for _, targetID := range targets {
+		if _, done := completed[targetID]; !done {
+			remaining = append(remaining, targetID)
+		}
+	}
+	if len(targets) > 0 && len(remaining) == 0 {
+		return ExecutionResult{}, nil
 	}
 	run.Attempt = job.Attempt
 	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
@@ -74,7 +92,7 @@ func (w *Worker) run(ctx context.Context, job Job) error {
 				return
 			case <-ticker.C:
 				heartbeatCtx, heartbeatCancel := context.WithTimeout(ctx, minDuration(heartbeatInterval, 5*time.Second))
-				ok, heartbeatErr := w.store.Heartbeat(heartbeatCtx, job.ID, w.owner, w.lease)
+				ok, heartbeatErr := w.store.Heartbeat(heartbeatCtx, job, w.lease)
 				heartbeatCancel()
 				if heartbeatErr != nil || !ok {
 					cancel()
@@ -85,7 +103,7 @@ func (w *Worker) run(ctx context.Context, job Job) error {
 		}
 	}()
 
-	result, runErr := w.runner.Run(ctx, run, task, targets)
+	result, runErr := w.runner.Run(ctx, run, task, remaining)
 	once.Do(func() { close(stop) })
 	<-heartbeatDone
 	if ctx.Err() != nil {
@@ -98,12 +116,7 @@ func (w *Worker) run(ctx context.Context, job Job) error {
 			}
 		}
 	}
-	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer saveCancel()
-	if saveErr := w.store.CompleteRun(saveCtx, run.ID, job.ID, w.owner, result, runErr); saveErr != nil {
-		return saveErr
-	}
-	return runErr
+	return result, runErr
 }
 
 func minDuration(left, right time.Duration) time.Duration {

@@ -16,6 +16,7 @@ type Store interface {
 	UpsertImported(context.Context, ImportedInput) (Resource, error)
 	List(context.Context, Pagination, string, map[string]string) (Page[Resource], error)
 	Get(context.Context, string) (Resource, error)
+	GetMetadataMany(context.Context, []string) ([]Resource, error)
 	IsReferenced(context.Context, string) (bool, error)
 	ListApplicationReferences(context.Context, string) ([]ApplicationReference, error)
 	Secret(context.Context, string) ([]byte, string, error)
@@ -51,6 +52,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Resource, erro
 	input, err := s.prepareCreateInput(ctx, input, false)
 	if err != nil {
 		return Resource{}, err
+	}
+	if requiresDifyCredential(input.Kind, input.Subtype, input.Config) && (input.Credential == nil || strings.TrimSpace(input.Credential.Secret) == "") {
+		return Resource{}, invalid("Direct Dify KnowledgeBase requires a Dataset API key")
 	}
 	if input.Kind == "Workflow" {
 		if err := validateWorkflowConfig(input.Config); err != nil {
@@ -143,6 +147,23 @@ func (s *Service) Get(ctx context.Context, id string) (Resource, error) {
 		return Resource{}, invalid("resource_id is required")
 	}
 	return s.store.Get(ctx, id)
+}
+
+func (s *Service) GetMetadataMany(ctx context.Context, ids []string) ([]Resource, error) {
+	return s.store.GetMetadataMany(ctx, ids)
+}
+
+func (s *Service) GetKnowledgeBaseSource(ctx context.Context, id string) (KnowledgeBaseSource, error) {
+	if strings.TrimSpace(id) == "" {
+		return KnowledgeBaseSource{}, invalid("resource_id is required")
+	}
+	reader, ok := s.store.(interface {
+		GetKnowledgeBaseSource(context.Context, string) (KnowledgeBaseSource, error)
+	})
+	if !ok {
+		return KnowledgeBaseSource{}, fmt.Errorf("knowledge base source metadata reader is unavailable")
+	}
+	return reader.GetKnowledgeBaseSource(ctx, id)
 }
 
 func (s *Service) ListApplicationReferences(ctx context.Context, id string) ([]ApplicationReference, error) {
@@ -323,6 +344,13 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	if err := validateAccessConfig(current.Kind, accessMode, effectiveConfig); err != nil {
 		return Resource{}, UpdateInput{}, err
 	}
+	credentialAvailable := current.CredentialConfigured && !input.ClearCredential
+	if input.Credential != nil && input.Credential.Secret != nil && strings.TrimSpace(*input.Credential.Secret) != "" {
+		credentialAvailable = true
+	}
+	if requiresDifyCredential(current.Kind, accessMode, effectiveConfig) && !credentialAvailable {
+		return Resource{}, UpdateInput{}, invalid("Direct Dify KnowledgeBase requires a Dataset API key")
+	}
 	if current.Kind == "Docker" && accessMode == AccessModeAgent {
 		// Agent resources use the linked MCP transport and must never
 		// retain Direct TLS credentials.
@@ -342,6 +370,30 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 }
 
 func validateAccessConfig(kind, accessMode string, config map[string]any) error {
+	if kind == "KnowledgeBase" {
+		sourceType, _ := config["source_type"].(string)
+		switch strings.ToLower(strings.TrimSpace(sourceType)) {
+		case "local":
+			provider, _ := config["embedding_provider_id"].(string)
+			model, _ := config["embedding_model"].(string)
+			documents, ok := config["documents"].([]any)
+			if strings.TrimSpace(provider) == "" || strings.TrimSpace(model) == "" || !ok || len(documents) == 0 {
+				return invalid("local KnowledgeBase requires an embedding Provider, model, and at least one document")
+			}
+		case "dify":
+			baseURL, _ := config["base_url"].(string)
+			datasetID, _ := config["dataset_id"].(string)
+			parsed, err := url.Parse(strings.TrimSpace(baseURL))
+			if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.User != nil {
+				return invalid("Dify KnowledgeBase base_url must be an absolute HTTP(S) URL without user information")
+			}
+			if strings.TrimSpace(datasetID) == "" {
+				return invalid("Dify KnowledgeBase dataset_id is required")
+			}
+		default:
+			return invalid("KnowledgeBase source_type must be local or dify")
+		}
+	}
 	if accessMode != AccessModeDirect {
 		return nil
 	}
@@ -353,6 +405,11 @@ func validateAccessConfig(kind, accessMode string, config map[string]any) error 
 		return invalid(fmt.Sprintf("%s Direct resources require config.url", kind))
 	}
 	return nil
+}
+
+func requiresDifyCredential(kind, accessMode string, config map[string]any) bool {
+	sourceType, _ := config["source_type"].(string)
+	return kind == "KnowledgeBase" && accessMode == AccessModeDirect && strings.EqualFold(sourceType, "dify")
 }
 
 func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, subtype string, agentRef *string) (string, *string, error) {
@@ -675,7 +732,8 @@ var directAgentKinds = map[string]struct{}{
 	"Kafka": {}, "RocketMQ": {}, "RabbitMQ": {}, "NATS": {}, "Elasticsearch": {}, "OceanBase": {},
 	"Oracle": {}, "MySQL": {}, "PostgreSQL": {}, "Prometheus": {}, "Loki": {},
 	"Tempo": {}, "Jaeger": {}, "Skywalking": {}, "Alertmanager": {},
-	"MinIO": {},
+	"MinIO":         {},
+	"KnowledgeBase": {},
 }
 
 func supportsAccessMode(kind string) bool {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { Plus, RefreshCw, Trash2 } from 'lucide-svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
@@ -54,6 +54,15 @@
     type RepositoryBranchRevision,
     type RepositoryPreviewEntry
   } from './repositoryPreview';
+  import {
+    createRepositoryPreviewController,
+    type RepositoryPreviewPayload
+  } from './repositoryPreviewController';
+  import {
+    buildDatabaseResourceBody,
+    databaseConfigurationComplete as databaseDraftComplete,
+    type DatabaseResourceDraft
+  } from './databaseResourceWorkflow';
   import ResourceSchemaFields from './ResourceSchemaFields.svelte';
   import ResourceDetailPanel from './ResourceDetailPanel.svelte';
   import {
@@ -109,7 +118,6 @@
     mcpConfigForSave as buildMCPConfig,
     mcpConfigurationValid as validateMCPConfiguration,
     mcpTransportForSubtype,
-    databaseCredentialComplete,
     parseMCPHeaders,
     dockerConfigForSave,
     dockerConnectionConfigurationValid,
@@ -195,19 +203,22 @@
     };
   };
 
-  type BundlePreviewPayload = {
-    entries?: RepositoryPreviewEntry[];
-    branches?: RepositoryBranchRevision[];
-    default_branch?: string;
-    commit_id?: string;
-  };
-
   type BundleUploadPayload = {
     commit_id?: string;
     default_branch?: string;
     storage_key?: string;
     storage_backend?: string;
-    preview?: BundlePreviewPayload;
+    preview?: RepositoryPreviewPayload;
+  };
+
+  type ResourceDraftTestState = {
+    busy?: boolean;
+    status?: string;
+    message?: string;
+    latency?: number;
+    error?: string;
+    signature?: string;
+    result?: MCPSnapshot;
   };
 
   export let visibleResources: Resource[] = [];
@@ -278,6 +289,8 @@
   let resourceLabels = '';
   let resourceConfig = '{}';
   let resourceConfigValues: Record<string, string> = {};
+  let knowledgeMCPResourceID = '';
+  let editKnowledgeSubtype = 'Direct';
   let resourceSensitiveValues: Record<string, string> = {};
   let editResourceName = '';
   let editResourceLabels = '';
@@ -300,7 +313,7 @@
   let mcpTLSCert = '';
   let mcpTLSKey = '';
   let mcpTLSSkipVerify = false;
-  let mcpDraftTest: any = null;
+  let mcpDraftTest: ResourceDraftTestState | null = null;
   let mcpDraftTestBusy = false;
   let mcpConfigurationAttempted = false;
   let resourceTypeSelectionAttempted = false;
@@ -339,7 +352,7 @@
   let kubernetesConfigurationAttempted = false;
   let kubernetesCredentialLoading = false;
   let kubernetesDraftTestBusy = false;
-  let kubernetesDraftTest: any = null;
+  let kubernetesDraftTest: ResourceDraftTestState | null = null;
   let hostAccessMode: HostAccessMode = 'direct';
   let hostHost = '';
   let hostPort = 22;
@@ -355,7 +368,7 @@
   let hostConfigurationAttempted = false;
   let hostCredentialLoading = false;
   let hostDraftTestBusy = false;
-  let hostDraftTest: any = null;
+  let hostDraftTest: ResourceDraftTestState | null = null;
   let postgresqlAccessMode: 'direct' | 'agent' = 'direct';
   let postgresqlHost = '';
   let postgresqlPort = 5432;
@@ -365,7 +378,7 @@
   let postgresqlTimeoutSeconds = 10;
   let postgresqlMCPResourceId = '';
   let postgresqlConfigurationAttempted = false;
-  let postgresqlDraftTest: any = null;
+  let postgresqlDraftTest: ResourceDraftTestState | null = null;
   let editingPostgreSQLResourceId = '';
   let mysqlAccessMode: 'direct' | 'agent' = 'direct';
   let mysqlHost = '';
@@ -376,7 +389,7 @@
   let mysqlTimeoutSeconds = 10;
   let mysqlMCPResourceId = '';
   let mysqlConfigurationAttempted = false;
-  let mysqlDraftTest: any = null;
+  let mysqlDraftTest: ResourceDraftTestState | null = null;
   let editingMySQLResourceId = '';
   let oracleAccessMode: 'direct' | 'agent' = 'direct';
   let oracleHost = '';
@@ -389,7 +402,7 @@
   let oracleTLS = false;
   let oracleMCPResourceId = '';
   let oracleConfigurationAttempted = false;
-  let oracleDraftTest: any = null;
+  let oracleDraftTest: ResourceDraftTestState | null = null;
   let editingOracleResourceId = '';
   let oceanBaseAccessMode: 'direct' | 'agent' = 'direct';
   let oceanBaseMode: 'mysql' | 'oracle' = 'mysql';
@@ -402,7 +415,7 @@
   let oceanBaseTimeoutSeconds = 10;
   let oceanBaseMCPResourceId = '';
   let oceanBaseConfigurationAttempted = false;
-  let oceanBaseDraftTest: any = null;
+  let oceanBaseDraftTest: ResourceDraftTestState | null = null;
   let editingOceanBaseResourceId = '';
   let redisAccessMode: 'direct' | 'agent' = 'direct';
   let redisHost = '';
@@ -413,7 +426,7 @@
   let redisTimeoutSeconds = 10;
   let redisMCPResourceId = '';
   let redisConfigurationAttempted = false;
-  let redisDraftTest: any = null;
+  let redisDraftTest: ResourceDraftTestState | null = null;
   let editingRedisResourceId = '';
   let nacosAccessMode: 'direct' | 'agent' = 'direct';
   let nacosHost = '';
@@ -426,7 +439,7 @@
   let nacosTimeoutSeconds = 10;
   let nacosMCPResourceId = '';
   let nacosConfigurationAttempted = false;
-  let nacosDraftTest: any = null;
+  let nacosDraftTest: ResourceDraftTestState | null = null;
   let editingNacosResourceId = '';
   let kafkaAccessMode: 'direct' | 'agent' = 'direct';
   let kafkaBrokers = '';
@@ -437,7 +450,7 @@
   let kafkaTimeoutSeconds = 10;
   let kafkaMCPResourceId = '';
   let kafkaConfigurationAttempted = false;
-  let kafkaDraftTest: any = null;
+  let kafkaDraftTest: ResourceDraftTestState | null = null;
   let editingKafkaResourceId = '';
   let rocketMQAccessMode: 'direct' | 'agent' = 'direct';
   let rocketMQNameServers = '';
@@ -448,7 +461,7 @@
   let rocketMQTimeoutSeconds = 10;
   let rocketMQMCPResourceId = '';
   let rocketMQConfigurationAttempted = false;
-  let rocketMQDraftTest: any = null;
+  let rocketMQDraftTest: ResourceDraftTestState | null = null;
   let editingRocketMQResourceId = '';
   let elasticsearchAccessMode: 'direct' | 'agent' = 'direct';
   let elasticsearchURL = '';
@@ -458,7 +471,7 @@
   let elasticsearchTimeoutSeconds = 10;
   let elasticsearchMCPResourceId = '';
   let elasticsearchConfigurationAttempted = false;
-  let elasticsearchDraftTest: any = null;
+  let elasticsearchDraftTest: ResourceDraftTestState | null = null;
   let editingElasticsearchResourceId = '';
   let rabbitMQAccessMode: 'direct' | 'agent' = 'direct';
   let rabbitMQURL = '';
@@ -468,7 +481,7 @@
   let rabbitMQTLSInsecure = false;
   let rabbitMQMCPResourceId = '';
   let rabbitMQConfigurationAttempted = false;
-  let rabbitMQDraftTest: any = null;
+  let rabbitMQDraftTest: ResourceDraftTestState | null = null;
   let editingRabbitMQResourceId = '';
   let natsAccessMode: 'direct' | 'agent' = 'direct';
   let natsURL = '';
@@ -480,7 +493,7 @@
   let natsTimeoutSeconds = 10;
   let natsMCPResourceId = '';
   let natsConfigurationAttempted = false;
-  let natsDraftTest: any = null;
+  let natsDraftTest: ResourceDraftTestState | null = null;
   let editingNATSResourceId = '';
   let minIOAccessMode: 'direct' | 'agent' = 'direct';
   let minIOEndpoint = '';
@@ -492,7 +505,7 @@
   let minIOTimeoutSeconds = 10;
   let minIOMCPResourceId = '';
   let minIOConfigurationAttempted = false;
-  let minIODraftTest: any = null;
+  let minIODraftTest: ResourceDraftTestState | null = null;
   let editingMinIOResourceId = '';
   let repositoryURL = '';
   let repositoryUsername = '';
@@ -513,8 +526,7 @@
   }> = [];
   let repositoryPreviewBranches: RepositoryBranchRevision[] = [];
   let repositoryPreviewDirectories: string[] = [];
-  let repositoryRevisionFetchTimer: ReturnType<typeof setTimeout> | null = null;
-  let repositoryRevisionFetchID = 0;
+  const repositoryPreviewController = createRepositoryPreviewController();
   let repositoryRevisionLoading = false;
   let repositorySelectedBranch = '';
   let repositorySelectedCommit = '';
@@ -555,6 +567,12 @@
     schemas.find((schema) => schema.kind === selectedResource?.kind) ?? null;
   $: createSchema =
     schemas.find((schema) => schema.kind === resourceKind) ?? null;
+  $: if (
+    resourceKind === 'KnowledgeBase' &&
+    !resourceConfigValues.source_type
+  ) {
+    resourceConfigValues = { ...resourceConfigValues, source_type: 'local' };
+  }
   $: resourceAddSubtypeOptions = resourceAddCategory
     ? (resourceCategoryOptions[resourceAddCategory] ?? [])
     : [];
@@ -587,6 +605,11 @@
     ? (resourceConnectionChecks[repositoryActiveResourceId] ?? null)
     : null;
   $: childSurfaceActive = resourceAddMenuOpen || resourceEditorOpen;
+  $: if (!resourceAddMenuOpen || resourceKind !== 'Repository') {
+    repositoryPreviewController.cancel();
+    repositoryRevisionLoading = false;
+    repositoryPreviewBusy = false;
+  }
   $: if (workflowRequest && workflowRequest.id !== handledWorkflowRequestId) {
     handledWorkflowRequestId = workflowRequest.id;
     openRequestedResourceWorkflow(workflowRequest);
@@ -608,7 +631,7 @@
       (resourceKind === 'Nacos' && resourceAddStep === 3) ||
       (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
       (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
-	  (resourceKind === 'NATS' && resourceAddStep === 3) ||
+      (resourceKind === 'NATS' && resourceAddStep === 3) ||
       (resourceKind === 'MinIO' && resourceAddStep === 3)
     )
   )
@@ -630,7 +653,7 @@
       (resourceKind === 'Nacos' && resourceAddStep === 3) ||
       (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
       (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
-	  (resourceKind === 'NATS' && resourceAddStep === 3) ||
+      (resourceKind === 'NATS' && resourceAddStep === 3) ||
       (resourceKind === 'MinIO' && resourceAddStep === 3))
   ) {
     const key = `${resourceKind}:${resourceAddStep}:${
@@ -685,41 +708,40 @@
                             })
                           : resourceKind === 'RocketMQ'
                             ? JSON.stringify(rocketMQDraft())
-                          : resourceKind === 'Elasticsearch'
-                            ? JSON.stringify({
-                                accessMode: elasticsearchAccessMode,
-                                url: elasticsearchURL,
-                                username: elasticsearchUsername,
-                                password: elasticsearchPassword,
-                                tlsInsecure: elasticsearchTLSInsecure,
-                                timeoutSeconds: elasticsearchTimeoutSeconds,
-                                mcpServerResourceId:
-                                  elasticsearchMCPResourceId
-                              })
-                            : resourceKind === 'RabbitMQ'
+                            : resourceKind === 'Elasticsearch'
                               ? JSON.stringify({
-                                  accessMode: rabbitMQAccessMode,
-                                  url: rabbitMQURL,
-                                  username: rabbitMQUsername,
-                                  password: rabbitMQPassword,
-                                  timeoutSeconds: rabbitMQTimeoutSeconds,
-                                  tlsInsecure: rabbitMQTLSInsecure,
+                                  accessMode: elasticsearchAccessMode,
+                                  url: elasticsearchURL,
+                                  username: elasticsearchUsername,
+                                  password: elasticsearchPassword,
+                                  tlsInsecure: elasticsearchTLSInsecure,
+                                  timeoutSeconds: elasticsearchTimeoutSeconds,
                                   mcpServerResourceId:
-                                    rabbitMQMCPResourceId
+                                    elasticsearchMCPResourceId
                                 })
-								: resourceKind === 'NATS'
-								  ? JSON.stringify({
-								      accessMode: natsAccessMode,
-								      url: natsURL,
-								      monitoringURL: natsMonitoringURL,
-								      username: natsUsername,
-								      password: natsPassword,
-								      token: natsToken,
-								      tlsInsecure: natsTLSInsecure,
-								      timeoutSeconds: natsTimeoutSeconds,
-								      mcpServerResourceId: natsMCPResourceId
-								    })
-                              : JSON.stringify(nacosDraft())
+                              : resourceKind === 'RabbitMQ'
+                                ? JSON.stringify({
+                                    accessMode: rabbitMQAccessMode,
+                                    url: rabbitMQURL,
+                                    username: rabbitMQUsername,
+                                    password: rabbitMQPassword,
+                                    timeoutSeconds: rabbitMQTimeoutSeconds,
+                                    tlsInsecure: rabbitMQTLSInsecure,
+                                    mcpServerResourceId: rabbitMQMCPResourceId
+                                  })
+                                : resourceKind === 'NATS'
+                                  ? JSON.stringify({
+                                      accessMode: natsAccessMode,
+                                      url: natsURL,
+                                      monitoringURL: natsMonitoringURL,
+                                      username: natsUsername,
+                                      password: natsPassword,
+                                      token: natsToken,
+                                      tlsInsecure: natsTLSInsecure,
+                                      timeoutSeconds: natsTimeoutSeconds,
+                                      mcpServerResourceId: natsMCPResourceId
+                                    })
+                                  : JSON.stringify(nacosDraft())
     }`;
     if (autoSummaryTestKey !== key) {
       autoSummaryTestKey = key;
@@ -745,13 +767,13 @@
                           ? testKafkaDraftConnection()
                           : resourceKind === 'RocketMQ'
                             ? testRocketMQDraftConnection()
-                          : resourceKind === 'Elasticsearch'
-                            ? testElasticsearchDraftConnection()
-                            : resourceKind === 'RabbitMQ'
-                              ? testRabbitMQDraftConnection()
-								: resourceKind === 'NATS'
-								  ? testNATSDraftConnection()
-                              : testNacosDraftConnection());
+                            : resourceKind === 'Elasticsearch'
+                              ? testElasticsearchDraftConnection()
+                              : resourceKind === 'RabbitMQ'
+                                ? testRabbitMQDraftConnection()
+                                : resourceKind === 'NATS'
+                                  ? testNATSDraftConnection()
+                                  : testNacosDraftConnection());
     }
   }
 
@@ -766,6 +788,8 @@
   onMount(() => {
     if (selectedResourceId) void loadResourceDetails(selectedResourceId);
   });
+
+  onDestroy(() => repositoryPreviewController.cancel());
 
   function resourceKindForSelection(category: string, subtype = '') {
     const schema = resourceSchemaForSelection(category, subtype);
@@ -912,7 +936,8 @@
       String(resource.subtype ?? 'direct').toLowerCase() === 'agent'
         ? 'agent'
         : 'direct';
-    dockerDaemonType = config.daemon_type === 'containerd' ? 'containerd' : 'dockerd';
+    dockerDaemonType =
+      config.daemon_type === 'containerd' ? 'containerd' : 'dockerd';
     dockerNamespace = String(config.namespace ?? 'k8s.io');
     dockerHost = String(config.host ?? '');
     dockerTimeoutSeconds = Number(config.timeout ?? 10);
@@ -988,10 +1013,14 @@
       .map(([key, value]) => `${key}=${value}`)
       .join(', ');
     editResourceConfig = JSON.stringify(resource.config ?? {}, null, 2);
+    if (resource.kind === 'KnowledgeBase') {
+      editKnowledgeSubtype = String(resource.subtype ?? 'Direct');
+      knowledgeMCPResourceID = resource.agent_ref ?? '';
+    }
     resourceConfigValues = Object.fromEntries(
       Object.entries(resource.config ?? {}).map(([key, value]) => [
         key,
-        String(value)
+        Array.isArray(value) ? JSON.stringify(value, null, 2) : String(value)
       ])
     );
     editResourceSensitiveValues = {};
@@ -1075,6 +1104,7 @@
   }
 
   function openRepositoryWorkflowForEdit(resource: Resource) {
+    resetRepositoryDraft();
     onSelectResourceScope(resource.scope_id);
     selectedScopeId = resource.scope_id;
     resourceCreateScopeId = resource.scope_id;
@@ -1417,8 +1447,7 @@
       dockerCertBase64 = context.docker.certBase64;
       dockerKeyBase64 = context.docker.keyBase64;
       dockerSkipTLSVerify = context.docker.skipTLSVerify;
-      dockerMCPResourceId =
-        serverId || context.docker.mcpServerResourceId;
+      dockerMCPResourceId = serverId || context.docker.mcpServerResourceId;
       dockerAgentConnectionOverride = context.docker.connectionOverride;
       dockerConfigurationAttempted = false;
       dockerCredentialLoading = false;
@@ -1768,8 +1797,7 @@
     resourceAddSubtype = subtype;
     resourceAddSubtypeOptions = resourceCategoryOptions[category] ?? [];
     resourceKind = schema?.kind ?? '';
-    if (resourceKind === 'MCP')
-      mcpTransport = mcpTransportForSubtype(subtype);
+    if (resourceKind === 'MCP') mcpTransport = mcpTransportForSubtype(subtype);
     resourceCategory = category;
     resourceSubtype = subtype;
     if (resetDraft) {
@@ -2067,10 +2095,7 @@
     editingMinIOResourceId = '';
   }
   function resetRepositoryDraft() {
-    if (repositoryRevisionFetchTimer)
-      clearTimeout(repositoryRevisionFetchTimer);
-    repositoryRevisionFetchTimer = null;
-    repositoryRevisionFetchID++;
+    repositoryPreviewController.cancel();
     repositoryRevisionLoading = false;
     repositoryURL = '';
     repositoryUsername = '';
@@ -2235,6 +2260,24 @@
   }
 
   function resourceSchemaConfigurationComplete() {
+    if (resourceKind === 'KnowledgeBase') {
+      const sourceType = resourceConfigValues.source_type || 'local';
+      if (resourceAddSubtype === 'Agent' && !knowledgeMCPResourceID)
+        return false;
+      if (sourceType === 'local')
+        return Boolean(
+          resourceConfigValues.embedding_provider_id?.trim() &&
+          resourceConfigValues.embedding_model?.trim() &&
+          resourceConfigValues.documents?.trim()
+        );
+      if (sourceType === 'dify')
+        return Boolean(
+          resourceConfigValues.base_url?.trim() &&
+          resourceConfigValues.dataset_id?.trim() &&
+          (resourceAddSubtype === 'Agent' ||
+            resourceSensitiveValues.api_key?.trim())
+        );
+    }
     if (!createSchema?.schema.required?.length) return true;
     return createSchema.schema.required.every((key) => {
       const field = createSchema?.schema.properties?.[key];
@@ -2267,8 +2310,13 @@
   }
 
   function kubernetesDraft() {
-    const existing = resources.find((item) => item.id === editingKubernetesResourceId);
-    const configuredMode = String(existing?.config?.connection_mode ?? (existing?.config?.server ? 'endpoint' : 'kubeconfig'));
+    const existing = resources.find(
+      (item) => item.id === editingKubernetesResourceId
+    );
+    const configuredMode = String(
+      existing?.config?.connection_mode ??
+        (existing?.config?.server ? 'endpoint' : 'kubeconfig')
+    );
     return {
       isAgent: kubernetesIsAgent(),
       connectionOverride: kubernetesConnectionOverride,
@@ -2280,11 +2328,17 @@
       keyBase64: kubernetesKeyBase64,
       kubeconfig: kubernetesKubeconfig,
       skipTLSVerify: kubernetesSkipTLSVerify,
-      credentialConfigured: Boolean(existing?.credential_configured && configuredMode === 'kubeconfig' && kubernetesConnectionMode === 'kubeconfig')
+      credentialConfigured: Boolean(
+        existing?.credential_configured &&
+        configuredMode === 'kubeconfig' &&
+        kubernetesConnectionMode === 'kubeconfig'
+      )
     } as const;
   }
   function hostDraft() {
-    const existing = resources.find((item) => item.id === editingHostResourceId);
+    const existing = resources.find(
+      (item) => item.id === editingHostResourceId
+    );
     return {
       accessMode: hostAccessMode,
       host: hostHost,
@@ -2298,11 +2352,15 @@
       timeoutSeconds: hostTimeoutSeconds,
       mcpServerResourceId: hostMCPResourceId,
       connectionOverride: hostConnectionOverride,
-      credentialConfigured: Boolean(existing?.credential_configured && String(existing.config?.auth_method ?? 'password') === hostAuthMethod)
+      credentialConfigured: Boolean(
+        existing?.credential_configured &&
+        String(existing.config?.auth_method ?? 'password') === hostAuthMethod
+      )
     } as const;
   }
-  function postgresqlDraft() {
+  function postgresqlDraft(): DatabaseResourceDraft {
     return {
+      kind: 'PostgreSQL',
       accessMode: postgresqlAccessMode,
       host: postgresqlHost,
       port: postgresqlPort,
@@ -2311,6 +2369,34 @@
       password: postgresqlPassword,
       timeoutSeconds: postgresqlTimeoutSeconds,
       mcpServerResourceId: postgresqlMCPResourceId
+    };
+  }
+  function mysqlDraft(): DatabaseResourceDraft {
+    return {
+      kind: 'MySQL',
+      accessMode: mysqlAccessMode,
+      host: mysqlHost,
+      port: mysqlPort,
+      database: mysqlDatabase,
+      username: mysqlUsername,
+      password: mysqlPassword,
+      timeoutSeconds: mysqlTimeoutSeconds,
+      mcpServerResourceId: mysqlMCPResourceId
+    };
+  }
+  function oracleDraft(): DatabaseResourceDraft {
+    return {
+      kind: 'Oracle',
+      accessMode: oracleAccessMode,
+      host: oracleHost,
+      port: oraclePort,
+      serviceName: oracleServiceName,
+      sid: oracleSID,
+      tls: oracleTLS,
+      username: oracleUsername,
+      password: oraclePassword,
+      timeoutSeconds: oracleTimeoutSeconds,
+      mcpServerResourceId: oracleMCPResourceId
     };
   }
   function hasSavedResourceCredential(resourceId: string) {
@@ -2363,37 +2449,46 @@
   }
   function agentHealthDraftResourceID(kind: string) {
     switch (kind) {
-      case 'Host': return editingHostResourceId;
-      case 'Docker': return editingDockerResourceId;
-      case 'Kubernetes': return editingKubernetesResourceId;
-      case 'PostgreSQL': return editingPostgreSQLResourceId;
-      case 'MySQL': return editingMySQLResourceId;
-      case 'Oracle': return editingOracleResourceId;
-      case 'OceanBase': return editingOceanBaseResourceId;
+      case 'Host':
+        return editingHostResourceId;
+      case 'Docker':
+        return editingDockerResourceId;
+      case 'Kubernetes':
+        return editingKubernetesResourceId;
+      case 'PostgreSQL':
+        return editingPostgreSQLResourceId;
+      case 'MySQL':
+        return editingMySQLResourceId;
+      case 'Oracle':
+        return editingOracleResourceId;
+      case 'OceanBase':
+        return editingOceanBaseResourceId;
       case 'Redis':
-      case 'TongRDS': return editingRedisResourceId;
-      case 'Nacos': return editingNacosResourceId;
-      case 'Kafka': return editingKafkaResourceId;
-      case 'RocketMQ': return editingRocketMQResourceId;
-      case 'Elasticsearch': return editingElasticsearchResourceId;
-      case 'RabbitMQ': return editingRabbitMQResourceId;
-      case 'NATS': return editingNATSResourceId;
-      case 'MinIO': return editingMinIOResourceId;
-      default: return '';
+      case 'TongRDS':
+        return editingRedisResourceId;
+      case 'Nacos':
+        return editingNacosResourceId;
+      case 'Kafka':
+        return editingKafkaResourceId;
+      case 'RocketMQ':
+        return editingRocketMQResourceId;
+      case 'Elasticsearch':
+        return editingElasticsearchResourceId;
+      case 'RabbitMQ':
+        return editingRabbitMQResourceId;
+      case 'NATS':
+        return editingNATSResourceId;
+      case 'MinIO':
+        return editingMinIOResourceId;
+      default:
+        return '';
     }
   }
   function postgresqlConfigurationComplete() {
-	if (postgresqlAccessMode === 'agent' && !postgresqlMCPResourceId) return false;
-	if (postgresqlAccessMode === 'agent' && !postgresqlHost.trim()) return true;
-    return Boolean(
-      postgresqlHost.trim() &&
-        postgresqlDatabase.trim() &&
-        databaseCredentialComplete(
-          postgresqlUsername,
-          postgresqlPassword,
-          hasSavedResourceCredential(editingPostgreSQLResourceId),
-          Boolean(editingPostgreSQLResourceId)
-        )
+    return databaseDraftComplete(
+      postgresqlDraft(),
+      hasSavedResourceCredential(editingPostgreSQLResourceId),
+      Boolean(editingPostgreSQLResourceId)
     );
   }
   function resetPostgreSQLDraftTest() {
@@ -2406,7 +2501,12 @@
         'PostgreSQL',
         postgresqlMCPResourceId,
         'PostgreSQL 连接测试失败',
-        agentTargetConfig(Boolean(postgresqlHost.trim()), { host: postgresqlHost.trim(), port: Number(postgresqlPort), database: postgresqlDatabase.trim(), timeout_seconds: Number(postgresqlTimeoutSeconds) }),
+        agentTargetConfig(Boolean(postgresqlHost.trim()), {
+          host: postgresqlHost.trim(),
+          port: Number(postgresqlPort),
+          database: postgresqlDatabase.trim(),
+          timeout_seconds: Number(postgresqlTimeoutSeconds)
+        }),
         { username: postgresqlUsername.trim(), password: postgresqlPassword }
       );
       return;
@@ -2443,17 +2543,10 @@
     }
   }
   function mysqlConfigurationComplete() {
-	if (mysqlAccessMode === 'agent' && !mysqlMCPResourceId) return false;
-	if (mysqlAccessMode === 'agent' && !mysqlHost.trim()) return true;
-    return Boolean(
-      mysqlHost.trim() &&
-        mysqlDatabase.trim() &&
-        databaseCredentialComplete(
-          mysqlUsername,
-          mysqlPassword,
-          hasSavedResourceCredential(editingMySQLResourceId),
-          Boolean(editingMySQLResourceId)
-        )
+    return databaseDraftComplete(
+      mysqlDraft(),
+      hasSavedResourceCredential(editingMySQLResourceId),
+      Boolean(editingMySQLResourceId)
     );
   }
   function resetMySQLDraftTest() {
@@ -2466,7 +2559,12 @@
         'MySQL',
         mysqlMCPResourceId,
         'MySQL 连接测试失败',
-        agentTargetConfig(Boolean(mysqlHost.trim()), { host: mysqlHost.trim(), port: Number(mysqlPort), database: mysqlDatabase.trim(), timeout_seconds: Number(mysqlTimeoutSeconds) }),
+        agentTargetConfig(Boolean(mysqlHost.trim()), {
+          host: mysqlHost.trim(),
+          port: Number(mysqlPort),
+          database: mysqlDatabase.trim(),
+          timeout_seconds: Number(mysqlTimeoutSeconds)
+        }),
         { username: mysqlUsername.trim(), password: mysqlPassword }
       );
       return;
@@ -2499,18 +2597,10 @@
     }
   }
   function oracleConfigurationComplete() {
-	if (oracleAccessMode === 'agent' && !oracleMCPResourceId) return false;
-	if (oracleAccessMode === 'agent' && !oracleHost.trim()) return true;
-    return Boolean(
-      oracleHost.trim() &&
-        (oracleServiceName.trim() || oracleSID.trim()) &&
-        !(oracleServiceName.trim() && oracleSID.trim()) &&
-        databaseCredentialComplete(
-          oracleUsername,
-          oraclePassword,
-          hasSavedResourceCredential(editingOracleResourceId),
-          Boolean(editingOracleResourceId)
-        )
+    return databaseDraftComplete(
+      oracleDraft(),
+      hasSavedResourceCredential(editingOracleResourceId),
+      Boolean(editingOracleResourceId)
     );
   }
   function resetOracleDraftTest() {
@@ -2523,7 +2613,14 @@
         'Oracle',
         oracleMCPResourceId,
         'Oracle 连接测试失败',
-        agentTargetConfig(Boolean(oracleHost.trim()), { host: oracleHost.trim(), port: Number(oraclePort), service_name: oracleServiceName.trim(), sid: oracleSID.trim(), tls: oracleTLS, timeout_seconds: Number(oracleTimeoutSeconds) }),
+        agentTargetConfig(Boolean(oracleHost.trim()), {
+          host: oracleHost.trim(),
+          port: Number(oraclePort),
+          service_name: oracleServiceName.trim(),
+          sid: oracleSID.trim(),
+          tls: oracleTLS,
+          timeout_seconds: Number(oracleTimeoutSeconds)
+        }),
         { username: oracleUsername.trim(), password: oraclePassword }
       );
       return;
@@ -2564,8 +2661,9 @@
     autoSummaryTestKey = '';
     resourceAddStep = 3;
   }
-  function oceanBaseDraft() {
+  function oceanBaseDraft(): DatabaseResourceDraft {
     return {
+      kind: 'OceanBase',
       accessMode: oceanBaseAccessMode,
       mode: oceanBaseMode,
       host: oceanBaseHost,
@@ -2579,17 +2677,10 @@
     };
   }
   function oceanBaseConfigurationComplete() {
-	if (oceanBaseAccessMode === 'agent' && !oceanBaseMCPResourceId) return false;
-	if (oceanBaseAccessMode === 'agent' && !oceanBaseHost.trim()) return true;
-    return Boolean(
-      oceanBaseHost.trim() &&
-        databaseCredentialComplete(
-          oceanBaseUsername,
-          oceanBasePassword,
-          hasSavedResourceCredential(editingOceanBaseResourceId),
-          Boolean(editingOceanBaseResourceId)
-        ) &&
-        (oceanBaseMode !== 'mysql' || oceanBaseDatabase.trim())
+    return databaseDraftComplete(
+      oceanBaseDraft(),
+      hasSavedResourceCredential(editingOceanBaseResourceId),
+      Boolean(editingOceanBaseResourceId)
     );
   }
   function resetOceanBaseDraftTest() {
@@ -2602,7 +2693,14 @@
         'OceanBase',
         oceanBaseMCPResourceId,
         'OceanBase 连接测试失败',
-        agentTargetConfig(Boolean(oceanBaseHost.trim()), { host: oceanBaseHost.trim(), port: Number(oceanBasePort), mode: oceanBaseMode, database: oceanBaseDatabase.trim(), service_name: oceanBaseServiceName.trim(), timeout_seconds: Number(oceanBaseTimeoutSeconds) }),
+        agentTargetConfig(Boolean(oceanBaseHost.trim()), {
+          host: oceanBaseHost.trim(),
+          port: Number(oceanBasePort),
+          mode: oceanBaseMode,
+          database: oceanBaseDatabase.trim(),
+          service_name: oceanBaseServiceName.trim(),
+          timeout_seconds: Number(oceanBaseTimeoutSeconds)
+        }),
         { username: oceanBaseUsername.trim(), password: oceanBasePassword }
       );
       return;
@@ -2669,11 +2767,9 @@
     redisDraftTest = null;
   }
   function redisConfigurationComplete() {
-	if (redisAccessMode === 'agent' && !redisMCPResourceId) return false;
-	if (redisAccessMode === 'agent' && !redisHost.trim()) return true;
-    return Boolean(
-      redisHost.trim()
-    );
+    if (redisAccessMode === 'agent' && !redisMCPResourceId) return false;
+    if (redisAccessMode === 'agent' && !redisHost.trim()) return true;
+    return Boolean(redisHost.trim());
   }
   async function testRedisDraftConnection() {
     redisDraftTest = { busy: true };
@@ -2682,13 +2778,19 @@
         resourceKind,
         redisMCPResourceId,
         `${redisCompatibleResourceLabel()} 连接测试失败`,
-        agentTargetConfig(Boolean(redisHost.trim()), { host: redisHost.trim(), port: Number(redisPort), database: Number(redisDatabase), timeout_seconds: Number(redisTimeoutSeconds) }),
+        agentTargetConfig(Boolean(redisHost.trim()), {
+          host: redisHost.trim(),
+          port: Number(redisPort),
+          database: Number(redisDatabase),
+          timeout_seconds: Number(redisTimeoutSeconds)
+        }),
         { username: redisUsername.trim(), password: redisPassword }
       );
       return;
     }
     try {
-      const test = resourceKind === 'TongRDS' ? testDraftTongRDS : testDraftRedis;
+      const test =
+        resourceKind === 'TongRDS' ? testDraftTongRDS : testDraftRedis;
       const result = await test({
         host: redisHost.trim(),
         port: Number(redisPort),
@@ -2705,7 +2807,10 @@
       };
     } catch (error) {
       redisDraftTest = {
-        error: describeError(error, `${redisCompatibleResourceLabel()} 连接测试失败`)
+        error: describeError(
+          error,
+          `${redisCompatibleResourceLabel()} 连接测试失败`
+        )
       };
     }
   }
@@ -2724,11 +2829,9 @@
     };
   }
   function nacosConfigurationComplete() {
-	if (nacosAccessMode === 'agent' && !nacosMCPResourceId) return false;
-	if (nacosAccessMode === 'agent' && !nacosHost.trim()) return true;
-    return Boolean(
-      nacosHost.trim()
-    );
+    if (nacosAccessMode === 'agent' && !nacosMCPResourceId) return false;
+    if (nacosAccessMode === 'agent' && !nacosHost.trim()) return true;
+    return Boolean(nacosHost.trim());
   }
   function repositoryConfigurationComplete() {
     return resourceAddSubtype === 'Git'
@@ -2744,13 +2847,20 @@
           (!repositoryBundleFile || repositoryBundleUploaded)
         );
   }
-  function applyRepositoryPreview(data: any, directory = '') {
+  function applyRepositoryPreview(
+    data: RepositoryPreviewPayload,
+    directory = ''
+  ) {
     const entries = Array.isArray(data.entries) ? data.entries : [];
     if (directory) {
-      const existing = new Set(repositoryPreviewEntries.map((entry) => entry.path));
+      const existing = new Set(
+        repositoryPreviewEntries.map((entry) => entry.path)
+      );
       repositoryPreviewEntries = [
         ...repositoryPreviewEntries,
-        ...entries.filter((entry: RepositoryPreviewEntry) => !existing.has(entry.path))
+        ...entries.filter(
+          (entry: RepositoryPreviewEntry) => !existing.has(entry.path)
+        )
       ];
       repositoryPreviewDirectories = [
         ...repositoryPreviewDirectories,
@@ -2769,61 +2879,113 @@
       repositoryDefaultBranch = repositorySelectedBranch;
     repositoryPreviewVisible = true;
   }
+  function invalidateRepositoryPreview() {
+    repositoryPreviewController.cancelPreview();
+    repositoryPreviewBusy = false;
+    repositoryPreviewVisible = false;
+    repositoryPreviewMessage = '';
+    repositoryPreviewEntries = [];
+    repositoryPreviewDirectories = [];
+    repositoryDraftTest = null;
+  }
+
   function queueRepositoryRevisions() {
-    if (repositoryRevisionFetchTimer)
-      clearTimeout(repositoryRevisionFetchTimer);
-    const requestID = ++repositoryRevisionFetchID;
+    repositoryPreviewController.cancelRevisions();
     repositoryPreviewBranches = [];
-    if (!repositoryURL.trim()) {
+    const url = repositoryURL.trim();
+    if (!url) {
       repositoryRevisionLoading = false;
       return;
     }
-    repositoryRevisionLoading = true;
-    repositoryRevisionFetchTimer = setTimeout(async () => {
-      repositoryRevisionFetchTimer = null;
-      try {
-        const savedResource =
-          editingRepositoryResourceId &&
-          repositoryExistingResource?.config?.url === repositoryURL.trim() &&
-          !repositoryUsername.trim() &&
-          !repositoryPassword;
-        const revisions = savedResource
-          ? await request<RepositoryBranchRevision[]>(
-              `api/v1/resources/${editingRepositoryResourceId}/repository/revisions`
+    const savedResourceID =
+      editingRepositoryResourceId &&
+      repositoryExistingResource?.config?.url === url &&
+      !repositoryUsername.trim() &&
+      !repositoryPassword
+        ? editingRepositoryResourceId
+        : '';
+    const body = JSON.stringify({
+      subtype: 'Git',
+      url,
+      username: repositoryUsername.trim(),
+      password: repositoryPassword
+    });
+    repositoryPreviewController.scheduleRevisions(
+      (signal) =>
+        savedResourceID
+          ? request<RepositoryBranchRevision[]>(
+              `api/v1/resources/${savedResourceID}/repository/revisions`,
+              { signal }
             )
-          : await request<RepositoryBranchRevision[]>(
-              'api/v1/repository/revisions',
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  subtype: 'Git',
-                  url: repositoryURL.trim(),
-                  username: repositoryUsername.trim(),
-                  password: repositoryPassword
-                })
-              }
-            );
-        if (requestID !== repositoryRevisionFetchID) return;
-        repositoryPreviewBranches = revisions;
-        const branch =
-          revisions.find((item) => item.branch === repositorySelectedBranch) ??
-          revisions.find((item) => item.is_default) ??
-          revisions[0];
-        if (branch) {
-          repositorySelectedBranch = branch.branch;
-          if (!branch.commits.includes(repositorySelectedCommit))
-            repositorySelectedCommit = branch.commits[0] ?? '';
-          repositoryDefaultBranch = branch.branch;
-        }
-      } catch {
-        if (requestID === repositoryRevisionFetchID)
+          : request<RepositoryBranchRevision[]>('api/v1/repository/revisions', {
+              method: 'POST',
+              body,
+              signal
+            }),
+      {
+        onStart: () => {
+          repositoryRevisionLoading = true;
+        },
+        onSuccess: (revisions) => {
+          repositoryPreviewBranches = revisions;
+          const branch =
+            revisions.find(
+              (item) => item.branch === repositorySelectedBranch
+            ) ??
+            revisions.find((item) => item.is_default) ??
+            revisions[0];
+          if (branch) {
+            repositorySelectedBranch = branch.branch;
+            if (!branch.commits.includes(repositorySelectedCommit))
+              repositorySelectedCommit = branch.commits[0] ?? '';
+            repositoryDefaultBranch = branch.branch;
+          }
+        },
+        onError: () => {
           repositoryPreviewBranches = [];
-      } finally {
-        if (requestID === repositoryRevisionFetchID)
+        },
+        onFinish: () => {
           repositoryRevisionLoading = false;
+        }
       }
-    }, 400);
+    );
   }
+
+  function runRepositoryPreview(
+    load: (signal: AbortSignal) => Promise<RepositoryPreviewPayload>,
+    directory: string
+  ) {
+    return repositoryPreviewController.preview(load, directory, {
+      onStart: (path) => {
+        repositoryPreviewBusy = true;
+        repositoryPreviewMessage = '';
+        if (!path) {
+          repositoryPreviewVisible = false;
+          repositoryPreviewEntries = [];
+          repositoryPreviewDirectories = [];
+        }
+        repositoryDraftTest = { busy: true };
+      },
+      onSuccess: (preview, path) => {
+        applyRepositoryPreview(preview, path);
+        repositoryDraftTest = {
+          status: 'succeeded',
+          message: '仓库内容读取通过'
+        };
+      },
+      onError: (error) => {
+        repositoryPreviewMessage = describeError(error, '仓库预览失败');
+        repositoryDraftTest = {
+          status: 'failed',
+          error: repositoryPreviewMessage
+        };
+      },
+      onFinish: () => {
+        repositoryPreviewBusy = false;
+      }
+    });
+  }
+
   async function previewRepositoryDraft(
     branch = repositorySelectedBranch || repositoryDefaultBranch,
     commitID = repositorySelectedCommit,
@@ -2835,50 +2997,32 @@
       !repositoryUsername.trim() &&
       !repositoryPassword
     ) {
-      await previewRepository(editingRepositoryResourceId, branch, commitID, directory);
+      await previewRepository(
+        editingRepositoryResourceId,
+        branch,
+        commitID,
+        directory
+      );
       return;
     }
-    repositoryPreviewBusy = true;
-    if (!directory) {
-      repositoryPreviewVisible = false;
-      repositoryPreviewMessage = '';
-      repositoryPreviewEntries = [];
-      repositoryPreviewDirectories = [];
-    }
-    repositoryDraftTest = { busy: true };
-    try {
-      const data = await request<{
-        entries?: RepositoryPreviewEntry[];
-        branches?: RepositoryBranchRevision[];
-        default_branch?: string;
-        commit_id?: string;
-      }>('api/v1/repository/preview', {
-        method: 'POST',
-        body: JSON.stringify({
-          subtype: resourceAddSubtype,
-          url: repositoryURL.trim(),
-          branch: branch.trim() || 'main',
-          commit_id: commitID,
-          username: repositoryUsername.trim(),
-          password: repositoryPassword,
-          directory
-        })
-      });
-      applyRepositoryPreview(data, directory);
-      repositoryDraftTest = {
-        status: 'succeeded',
-        message: '仓库内容读取通过'
-      };
-    } catch (error) {
-      repositoryPreviewMessage =
-        error instanceof Error ? error.message : '仓库预览失败';
-      repositoryDraftTest = {
-        status: 'failed',
-        error: repositoryPreviewMessage
-      };
-    } finally {
-      repositoryPreviewBusy = false;
-    }
+    const body = JSON.stringify({
+      subtype: resourceAddSubtype,
+      url: repositoryURL.trim(),
+      branch: branch.trim() || 'main',
+      commit_id: commitID,
+      username: repositoryUsername.trim(),
+      password: repositoryPassword,
+      directory
+    });
+    await runRepositoryPreview(
+      (signal) =>
+        request<RepositoryPreviewPayload>('api/v1/repository/preview', {
+          method: 'POST',
+          body,
+          signal
+        }),
+      directory
+    );
   }
   function resetNacosDraftTest() {
     nacosDraftTest = null;
@@ -2890,8 +3034,18 @@
         'Nacos',
         nacosMCPResourceId,
         'Nacos 连接测试失败',
-        agentTargetConfig(Boolean(nacosHost.trim()), { host: nacosHost.trim(), port: Number(nacosPort), scheme: nacosScheme, context_path: nacosContextPath, timeout_seconds: Number(nacosTimeoutSeconds) }),
-        { username: nacosUsername.trim(), password: nacosPassword, access_token: nacosAccessToken }
+        agentTargetConfig(Boolean(nacosHost.trim()), {
+          host: nacosHost.trim(),
+          port: Number(nacosPort),
+          scheme: nacosScheme,
+          context_path: nacosContextPath,
+          timeout_seconds: Number(nacosTimeoutSeconds)
+        }),
+        {
+          username: nacosUsername.trim(),
+          password: nacosPassword,
+          access_token: nacosAccessToken
+        }
       );
       return;
     }
@@ -2917,13 +3071,13 @@
     }
   }
   function kafkaConfigurationComplete() {
-	if (kafkaAccessMode === 'agent' && !kafkaMCPResourceId) return false;
-	if (kafkaAccessMode === 'agent' && !kafkaBrokers.trim()) return true;
+    if (kafkaAccessMode === 'agent' && !kafkaMCPResourceId) return false;
+    if (kafkaAccessMode === 'agent' && !kafkaBrokers.trim()) return true;
     return Boolean(
       kafkaBrokers
-          .split(/[\n,]+/)
-          .map((v) => v.trim())
-          .filter(Boolean).length
+        .split(/[\n,]+/)
+        .map((v) => v.trim())
+        .filter(Boolean).length
     );
   }
   function resetKafkaDraftTest() {
@@ -2936,7 +3090,15 @@
         'Kafka',
         kafkaMCPResourceId,
         'Kafka 连接测试失败',
-        agentTargetConfig(Boolean(kafkaBrokers.trim()), { brokers: kafkaBrokers.split(/[\n,]+/).map((value) => value.trim()).filter(Boolean), tls: kafkaTLS, tls_server_name: kafkaTLSServerName.trim(), timeout_seconds: Number(kafkaTimeoutSeconds) }),
+        agentTargetConfig(Boolean(kafkaBrokers.trim()), {
+          brokers: kafkaBrokers
+            .split(/[\n,]+/)
+            .map((value) => value.trim())
+            .filter(Boolean),
+          tls: kafkaTLS,
+          tls_server_name: kafkaTLSServerName.trim(),
+          timeout_seconds: Number(kafkaTimeoutSeconds)
+        }),
         { username: kafkaUsername.trim(), password: kafkaPassword }
       );
       return;
@@ -2977,7 +3139,8 @@
   }
   function rocketMQConfigurationComplete() {
     if (rocketMQAccessMode === 'agent' && !rocketMQMCPResourceId) return false;
-    if (rocketMQAccessMode === 'agent' && !rocketMQNameServers.trim()) return true;
+    if (rocketMQAccessMode === 'agent' && !rocketMQNameServers.trim())
+      return true;
     return parseRocketMQNameServers(rocketMQNameServers).length > 0;
   }
   function resetRocketMQDraftTest() {
@@ -3017,36 +3180,32 @@
         error: result.status === 'succeeded' ? '' : result.message
       };
     } catch (error) {
-      rocketMQDraftTest = { error: describeError(error, 'RocketMQ 连接测试失败') };
+      rocketMQDraftTest = {
+        error: describeError(error, 'RocketMQ 连接测试失败')
+      };
     }
   }
   function elasticsearchConfigurationComplete() {
-	if (elasticsearchAccessMode === 'agent' && !elasticsearchMCPResourceId) return false;
-	if (elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim()) return true;
-    return Boolean(
-      elasticsearchURL.trim()
-    );
+    if (elasticsearchAccessMode === 'agent' && !elasticsearchMCPResourceId)
+      return false;
+    if (elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim())
+      return true;
+    return Boolean(elasticsearchURL.trim());
   }
   function rabbitMQConfigurationComplete() {
-	if (rabbitMQAccessMode === 'agent' && !rabbitMQMCPResourceId) return false;
-	if (rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim()) return true;
-    return Boolean(
-      rabbitMQURL.trim()
-    );
+    if (rabbitMQAccessMode === 'agent' && !rabbitMQMCPResourceId) return false;
+    if (rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim()) return true;
+    return Boolean(rabbitMQURL.trim());
   }
   function natsConfigurationComplete() {
-	if (natsAccessMode === 'agent' && !natsMCPResourceId) return false;
-	if (natsAccessMode === 'agent' && !natsURL.trim()) return true;
-    return Boolean(
-      natsURL.trim()
-    );
+    if (natsAccessMode === 'agent' && !natsMCPResourceId) return false;
+    if (natsAccessMode === 'agent' && !natsURL.trim()) return true;
+    return Boolean(natsURL.trim());
   }
   function minIOConfigurationComplete() {
-	if (minIOAccessMode === 'agent' && !minIOMCPResourceId) return false;
-	if (minIOAccessMode === 'agent' && !minIOEndpoint.trim()) return true;
-    return Boolean(
-      minIOEndpoint.trim()
-    );
+    if (minIOAccessMode === 'agent' && !minIOMCPResourceId) return false;
+    if (minIOAccessMode === 'agent' && !minIOEndpoint.trim()) return true;
+    return Boolean(minIOEndpoint.trim());
   }
   function resetElasticsearchDraftTest() {
     elasticsearchDraftTest = null;
@@ -3058,8 +3217,15 @@
         'Elasticsearch',
         elasticsearchMCPResourceId,
         'Elasticsearch 连接测试失败',
-        agentTargetConfig(Boolean(elasticsearchURL.trim()), { url: elasticsearchURL.trim(), tls_insecure: elasticsearchTLSInsecure, timeout_seconds: Number(elasticsearchTimeoutSeconds) }),
-        { username: elasticsearchUsername.trim(), password: elasticsearchPassword }
+        agentTargetConfig(Boolean(elasticsearchURL.trim()), {
+          url: elasticsearchURL.trim(),
+          tls_insecure: elasticsearchTLSInsecure,
+          timeout_seconds: Number(elasticsearchTimeoutSeconds)
+        }),
+        {
+          username: elasticsearchUsername.trim(),
+          password: elasticsearchPassword
+        }
       );
       return;
     }
@@ -3093,7 +3259,11 @@
         'RabbitMQ',
         rabbitMQMCPResourceId,
         'RabbitMQ 连接测试失败',
-        agentTargetConfig(Boolean(rabbitMQURL.trim()), { url: rabbitMQURL.trim(), tls_insecure: rabbitMQTLSInsecure, timeout_seconds: Number(rabbitMQTimeoutSeconds) }),
+        agentTargetConfig(Boolean(rabbitMQURL.trim()), {
+          url: rabbitMQURL.trim(),
+          tls_insecure: rabbitMQTLSInsecure,
+          timeout_seconds: Number(rabbitMQTimeoutSeconds)
+        }),
         { username: rabbitMQUsername.trim(), password: rabbitMQPassword }
       );
       return;
@@ -3128,8 +3298,17 @@
         'NATS',
         natsMCPResourceId,
         'NATS 连接测试失败',
-        agentTargetConfig(Boolean(natsURL.trim()), { url: natsURL.trim(), monitoring_url: natsMonitoringURL.trim(), tls_insecure: natsTLSInsecure, timeout_seconds: Number(natsTimeoutSeconds) }),
-        { username: natsUsername.trim(), password: natsPassword, token: natsToken }
+        agentTargetConfig(Boolean(natsURL.trim()), {
+          url: natsURL.trim(),
+          monitoring_url: natsMonitoringURL.trim(),
+          tls_insecure: natsTLSInsecure,
+          timeout_seconds: Number(natsTimeoutSeconds)
+        }),
+        {
+          username: natsUsername.trim(),
+          password: natsPassword,
+          token: natsToken
+        }
       );
       return;
     }
@@ -3143,7 +3322,12 @@
         tls_insecure: natsTLSInsecure,
         timeout_seconds: Number(natsTimeoutSeconds)
       });
-      natsDraftTest = { status: result.status, message: result.message, latency: result.latency_ms, error: result.status === 'succeeded' ? '' : result.message };
+      natsDraftTest = {
+        status: result.status,
+        message: result.message,
+        latency: result.latency_ms,
+        error: result.status === 'succeeded' ? '' : result.message
+      };
     } catch (error) {
       natsDraftTest = { error: describeError(error, 'NATS 连接测试失败') };
     }
@@ -3158,8 +3342,17 @@
         'MinIO',
         minIOMCPResourceId,
         'MinIO 连接测试失败',
-        agentTargetConfig(Boolean(minIOEndpoint.trim()), { endpoint: minIOEndpoint.trim(), region: minIORegion.trim(), secure: minIOSecure, timeout_seconds: Number(minIOTimeoutSeconds) }),
-        { access_key: minIOAccessKey.trim(), secret_key: minIOSecretKey, session_token: minIOSessionToken }
+        agentTargetConfig(Boolean(minIOEndpoint.trim()), {
+          endpoint: minIOEndpoint.trim(),
+          region: minIORegion.trim(),
+          secure: minIOSecure,
+          timeout_seconds: Number(minIOTimeoutSeconds)
+        }),
+        {
+          access_key: minIOAccessKey.trim(),
+          secret_key: minIOSecretKey,
+          session_token: minIOSessionToken
+        }
       );
       return;
     }
@@ -3264,7 +3457,10 @@
     resourceLabels = Object.entries(resource.labels ?? {})
       .map(([key, value]) => `${key}=${value}`)
       .join(', ');
-    natsAccessMode = String(resource.subtype ?? '').toLowerCase() === 'agent' ? 'agent' : 'direct';
+    natsAccessMode =
+      String(resource.subtype ?? '').toLowerCase() === 'agent'
+        ? 'agent'
+        : 'direct';
     natsURL = String(resource.config?.url ?? '');
     natsMonitoringURL = String(resource.config?.monitoring_url ?? '');
     natsTLSInsecure = Boolean(resource.config?.tls_insecure);
@@ -3360,8 +3556,13 @@
     resourceLabels = Object.entries(resource.labels ?? {})
       .map(([key, value]) => `${key}=${value}`)
       .join(', ');
-    rocketMQAccessMode = String(resource.subtype ?? '').toLowerCase() === 'agent' ? 'agent' : 'direct';
-    rocketMQNameServers = Array.isArray(resource.config?.namesrv_addrs) ? resource.config.namesrv_addrs.join(', ') : '';
+    rocketMQAccessMode =
+      String(resource.subtype ?? '').toLowerCase() === 'agent'
+        ? 'agent'
+        : 'direct';
+    rocketMQNameServers = Array.isArray(resource.config?.namesrv_addrs)
+      ? resource.config.namesrv_addrs.join(', ')
+      : '';
     rocketMQBrokerAddress = String(resource.config?.broker_addr ?? '');
     rocketMQNamespace = String(resource.config?.namespace ?? '');
     rocketMQTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
@@ -3507,7 +3708,12 @@
       !hostDraft().credentialConfigured
     )
       issues.push('SSH 密码');
-    if (hostHost.trim() && hostAuthMethod === 'key' && !hostPrivateKey.trim() && !hostDraft().credentialConfigured)
+    if (
+      hostHost.trim() &&
+      hostAuthMethod === 'key' &&
+      !hostPrivateKey.trim() &&
+      !hostDraft().credentialConfigured
+    )
       issues.push('SSH 私钥');
     if (!Number.isFinite(hostPort) || hostPort < 1 || hostPort > 65535)
       issues.push('SSH 端口');
@@ -3533,8 +3739,8 @@
   }
   function hostMCPName() {
     return (
-      resources.find((resource) => resource.id === hostMCPResourceId)
-        ?.name ?? ''
+      resources.find((resource) => resource.id === hostMCPResourceId)?.name ??
+      ''
     );
   }
   function resetHostDraftTest() {
@@ -3549,13 +3755,13 @@
           `请检查：${hostConfigurationIssues().join('、') || 'Host 配置'}。`
         );
       if (hostAccessMode === 'agent') {
-		const draft = hostDraft();
+        const draft = hostDraft();
         hostDraftTest = await testAgentDraftConnection(
           'Host',
           hostMCPResourceId,
           'Host 连接测试失败',
-		  hostConfigForSave(draft),
-		  hostCredentialForSave(draft)
+          hostConfigForSave(draft),
+          hostCredentialForSave(draft)
         );
         return;
       }
@@ -3591,8 +3797,7 @@
       kubernetesIsAgent() &&
       !kubernetesMCPs.some(
         (server) =>
-          server.id === kubernetesMCPResourceId &&
-          server.kind === 'MCP'
+          server.id === kubernetesMCPResourceId && server.kind === 'MCP'
       )
     )
       return ['活动的 MCP'];
@@ -3635,8 +3840,8 @@
           'Kubernetes',
           kubernetesMCPResourceId,
           'Kubernetes 连接测试失败',
-		  kubernetesConfigForSave(draft),
-		  kubernetesCredentialForSave(draft)
+          kubernetesConfigForSave(draft),
+          kubernetesCredentialForSave(draft)
         );
         return;
       }
@@ -3683,9 +3888,7 @@
       if (!dockerMCPResourceId) issues.push('关联 MCP');
       else if (
         !dockerMCPs.some(
-          (server) =>
-            server.id === dockerMCPResourceId &&
-            server.kind === 'MCP'
+          (server) => server.id === dockerMCPResourceId && server.kind === 'MCP'
         )
       )
         issues.push('活动的 MCP');
@@ -3735,8 +3938,8 @@
 
   function dockerMCPName() {
     return (
-      resources.find((resource) => resource.id === dockerMCPResourceId)
-        ?.name ?? ''
+      resources.find((resource) => resource.id === dockerMCPResourceId)?.name ??
+      ''
     );
   }
 
@@ -3756,13 +3959,13 @@
         );
       }
       if (dockerAccessMode === 'agent') {
-		const draft = dockerDraft();
+        const draft = dockerDraft();
         dockerDraftTest = await testAgentDraftConnection(
           'Docker',
           dockerMCPResourceId,
           'Docker 连接测试失败',
-		  dockerConfigForSave(draft),
-		  dockerCredentialForSave(draft)
+          dockerConfigForSave(draft),
+          dockerCredentialForSave(draft)
         );
         return;
       }
@@ -3909,7 +4112,16 @@
       const updated = await updateResourceRecord(selectedResource.id, {
         scope_id: editResourceScopeId,
         name: editResourceName,
-        subtype: resourceSubtypeFor({ kind: selectedResource.kind, config }),
+        subtype:
+          selectedResource.kind === 'KnowledgeBase'
+            ? editKnowledgeSubtype
+            : resourceSubtypeFor({ kind: selectedResource.kind, config }),
+        ...(selectedResource.kind === 'KnowledgeBase'
+          ? {
+              agent_ref:
+                editKnowledgeSubtype === 'Agent' ? knowledgeMCPResourceID : null
+            }
+          : {}),
         labels: parseLabels(editResourceLabels),
         config,
         ...(credentialDraft ? { credential: credentialDraft } : {})
@@ -4024,6 +4236,12 @@
         subtype:
           resourceAddSubtype ||
           resourceSubtypeFor({ kind: resourceKind, config }),
+        ...(resourceKind === 'KnowledgeBase'
+          ? {
+              agent_ref:
+                resourceAddSubtype === 'Agent' ? knowledgeMCPResourceID : null
+            }
+          : {}),
         name: resourceName.trim(),
         labels: parseLabels(resourceLabels),
         config,
@@ -4036,6 +4254,7 @@
       resourceConfig = '{}';
       resourceConfigValues = {};
       resourceSensitiveValues = {};
+      knowledgeMCPResourceID = '';
       resourceEditorOpen = false;
       resourceAddMenuOpen = false;
       resourceAddStep = 1;
@@ -4400,205 +4619,111 @@
     });
   }
 
-  async function savePostgreSQLWorkflow() {
-    if (!postgresqlConfigurationComplete()) {
-      postgresqlConfigurationAttempted = true;
-      throw new Error('请检查 PostgreSQL 配置。');
+  function editingDatabaseResourceID(kind: DatabaseResourceDraft['kind']) {
+    switch (kind) {
+      case 'PostgreSQL':
+        return editingPostgreSQLResourceId;
+      case 'MySQL':
+        return editingMySQLResourceId;
+      case 'Oracle':
+        return editingOracleResourceId;
+      case 'OceanBase':
+        return editingOceanBaseResourceId;
     }
-    const existing = resources.find(
-      (r) => r.id === editingPostgreSQLResourceId
+  }
+
+  function markDatabaseConfigurationAttempted(
+    kind: DatabaseResourceDraft['kind']
+  ) {
+    switch (kind) {
+      case 'PostgreSQL':
+        postgresqlConfigurationAttempted = true;
+        break;
+      case 'MySQL':
+        mysqlConfigurationAttempted = true;
+        break;
+      case 'Oracle':
+        oracleConfigurationAttempted = true;
+        break;
+      case 'OceanBase':
+        oceanBaseConfigurationAttempted = true;
+        break;
+    }
+  }
+
+  function clearEditingDatabaseResource(kind: DatabaseResourceDraft['kind']) {
+    switch (kind) {
+      case 'PostgreSQL':
+        editingPostgreSQLResourceId = '';
+        break;
+      case 'MySQL':
+        editingMySQLResourceId = '';
+        break;
+      case 'Oracle':
+        editingOracleResourceId = '';
+        break;
+      case 'OceanBase':
+        editingOceanBaseResourceId = '';
+        break;
+    }
+  }
+
+  async function saveDatabaseWorkflow(draft: DatabaseResourceDraft) {
+    const editingResourceID = editingDatabaseResourceID(draft.kind);
+    if (
+      !databaseDraftComplete(
+        draft,
+        hasSavedResourceCredential(editingResourceID),
+        Boolean(editingResourceID)
+      )
+    ) {
+      markDatabaseConfigurationAttempted(draft.kind);
+      throw new Error(`请检查 ${draft.kind} 配置。`);
+    }
+
+    const existing = resources.find((item) => item.id === editingResourceID);
+    const body = buildDatabaseResourceBody(
+      draft,
+      resourceName.trim(),
+      parseLabels(resourceLabels),
+      stageCredential
     );
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (postgresqlUsername.trim() && postgresqlPassword) {
-      const secret = JSON.stringify({
-        username: postgresqlUsername.trim(),
-        password: postgresqlPassword
-      });
-      credentialDraft = stageCredential('PostgreSQL 数据库凭据', secret);
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: postgresqlAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref:
-        postgresqlAccessMode === 'agent' ? postgresqlMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config: postgresqlAccessMode === 'agent' && !postgresqlHost.trim() ? {} : {
-        host: postgresqlHost.trim(), port: Number(postgresqlPort), database: postgresqlDatabase.trim(), timeout_seconds: Number(postgresqlTimeoutSeconds)
-      }
-    };
-    if (!existing) {
-      const created = await createResourceRecord({
-        scope_id: resourceCreateScopeId,
-        kind: 'PostgreSQL',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [created, ...resources];
-      selectedResourceId = created.id;
-      onNotice(`PostgreSQL 资源“${created.name}”已创建`);
-    } else {
-      const updated = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === updated.id ? updated : r));
-      selectedResourceId = updated.id;
-      onNotice(`PostgreSQL 资源“${updated.name}”已更新`);
-    }
+    const saved = existing
+      ? await updateWorkflowResourceRecord(existing.id, body)
+      : await createResourceRecord({
+          scope_id: resourceCreateScopeId,
+          kind: draft.kind,
+          ...body
+        });
+
+    resources = existing
+      ? resources.map((item) => (item.id === saved.id ? saved : item))
+      : [saved, ...resources];
+    selectedResourceId = saved.id;
     resourceAddMenuOpen = false;
-    editingPostgreSQLResourceId = '';
     resourceAddStep = 1;
+    clearEditingDatabaseResource(draft.kind);
+    onNotice(
+      `${draft.kind} 资源“${saved.name}”${existing ? '已更新' : '已创建'}`
+    );
   }
-  async function saveOracleWorkflow() {
-    if (!oracleConfigurationComplete()) {
-      oracleConfigurationAttempted = true;
-      throw new Error('请检查 Oracle 配置。');
-    }
-    const existing = resources.find((r) => r.id === editingOracleResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (oracleUsername.trim() && oraclePassword) {
-      const secret = JSON.stringify({
-        username: oracleUsername.trim(),
-        password: oraclePassword
-      });
-      credentialDraft = stageCredential('Oracle 数据库凭据', secret);
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: oracleAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref:
-        oracleAccessMode === 'agent' ? oracleMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config: oracleAccessMode === 'agent' && !oracleHost.trim() ? {} : {
-        host: oracleHost.trim(), port: Number(oraclePort), service_name: oracleServiceName.trim(), sid: oracleSID.trim(), tls: oracleTLS, timeout_seconds: Number(oracleTimeoutSeconds)
-      }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'Oracle',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`Oracle 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`Oracle 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingOracleResourceId = '';
-    resourceAddStep = 1;
+
+  async function savePostgreSQLWorkflow() {
+    await saveDatabaseWorkflow(postgresqlDraft());
   }
-  async function saveOceanBaseWorkflow() {
-    if (!oceanBaseConfigurationComplete()) {
-      oceanBaseConfigurationAttempted = true;
-      throw new Error('请检查 OceanBase 配置。');
-    }
-    const existing = resources.find((r) => r.id === editingOceanBaseResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (oceanBaseUsername.trim() && oceanBasePassword) {
-      credentialDraft = stageCredential(
-        'OceanBase 数据库凭据',
-        JSON.stringify({
-          username: oceanBaseUsername.trim(),
-          password: oceanBasePassword
-        })
-      );
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: oceanBaseAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref:
-        oceanBaseAccessMode === 'agent' ? oceanBaseMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config: oceanBaseAccessMode === 'agent' && !oceanBaseHost.trim() ? {} : {
-        host: oceanBaseHost.trim(), port: Number(oceanBasePort), mode: oceanBaseMode, database: oceanBaseDatabase.trim(), service_name: oceanBaseServiceName.trim(), timeout_seconds: Number(oceanBaseTimeoutSeconds)
-      }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'OceanBase',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`OceanBase 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`OceanBase 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingOceanBaseResourceId = '';
-    resourceAddStep = 1;
-  }
+
   async function saveMySQLWorkflow() {
-    if (!mysqlConfigurationComplete()) {
-      mysqlConfigurationAttempted = true;
-      throw new Error('请检查 MySQL 配置。');
-    }
-    const existing = resources.find((r) => r.id === editingMySQLResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (mysqlUsername.trim() && mysqlPassword) {
-      const secret = JSON.stringify({
-        username: mysqlUsername.trim(),
-        password: mysqlPassword
-      });
-      credentialDraft = stageCredential('MySQL 数据库凭据', secret);
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: mysqlAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: mysqlAccessMode === 'agent' ? mysqlMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config: mysqlAccessMode === 'agent' && !mysqlHost.trim() ? {} : {
-        host: mysqlHost.trim(), port: Number(mysqlPort), database: mysqlDatabase.trim(), timeout_seconds: Number(mysqlTimeoutSeconds)
-      }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'MySQL',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`MySQL 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`MySQL 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingMySQLResourceId = '';
-    resourceAddStep = 1;
+    await saveDatabaseWorkflow(mysqlDraft());
   }
+
+  async function saveOracleWorkflow() {
+    await saveDatabaseWorkflow(oracleDraft());
+  }
+
+  async function saveOceanBaseWorkflow() {
+    await saveDatabaseWorkflow(oceanBaseDraft());
+  }
+
   async function saveKafkaWorkflow() {
     if (!kafkaConfigurationComplete()) {
       kafkaConfigurationAttempted = true;
@@ -4623,9 +4748,15 @@
       agent_ref: kafkaAccessMode === 'agent' ? kafkaMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config: kafkaAccessMode === 'agent' && brokers.length === 0 ? {} : {
-        brokers, tls: kafkaTLS, tls_server_name: kafkaTLSServerName.trim(), timeout_seconds: Number(kafkaTimeoutSeconds)
-      }
+      config:
+        kafkaAccessMode === 'agent' && brokers.length === 0
+          ? {}
+          : {
+              brokers,
+              tls: kafkaTLS,
+              tls_server_name: kafkaTLSServerName.trim(),
+              timeout_seconds: Number(kafkaTimeoutSeconds)
+            }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4656,18 +4787,29 @@
       rocketMQConfigurationAttempted = true;
       throw new Error('请检查 RocketMQ 配置。');
     }
-    const existing = resources.find((resource) => resource.id === editingRocketMQResourceId);
+    const existing = resources.find(
+      (resource) => resource.id === editingRocketMQResourceId
+    );
     const draft = rocketMQDraft();
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
     if (draft.accessKey || draft.secretKey) {
-      credentialDraft = stageCredential('RocketMQ 凭据', JSON.stringify({ access_key: draft.accessKey, secret_key: draft.secretKey }));
+      credentialDraft = stageCredential(
+        'RocketMQ 凭据',
+        JSON.stringify({
+          access_key: draft.accessKey,
+          secret_key: draft.secretKey
+        })
+      );
     }
-    const config = draft.namesrvAddrs.length === 0 && rocketMQAccessMode === 'agent' ? {} : {
-      namesrv_addrs: draft.namesrvAddrs,
-      broker_addr: draft.brokerAddr,
-      namespace: draft.namespace,
-      timeout_seconds: draft.timeoutSeconds
-    };
+    const config =
+      draft.namesrvAddrs.length === 0 && rocketMQAccessMode === 'agent'
+        ? {}
+        : {
+            namesrv_addrs: draft.namesrvAddrs,
+            broker_addr: draft.brokerAddr,
+            namespace: draft.namespace,
+            timeout_seconds: draft.timeoutSeconds
+          };
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: rocketMQAccessMode === 'agent' ? 'Agent' : 'Direct',
@@ -4692,7 +4834,9 @@
       onNotice(`RocketMQ 资源“${created.name}”已创建`);
     } else {
       const updated = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((resource) => resource.id === updated.id ? updated : resource);
+      resources = resources.map((resource) =>
+        resource.id === updated.id ? updated : resource
+      );
       selectedResourceId = updated.id;
       onNotice(`RocketMQ 资源“${updated.name}”已更新`);
     }
@@ -4720,14 +4864,17 @@
       name: resourceName.trim(),
       subtype: elasticsearchAccessMode === 'agent' ? 'Agent' : 'Direct',
       agent_ref:
-        elasticsearchAccessMode === 'agent'
-          ? elasticsearchMCPResourceId
-          : null,
+        elasticsearchAccessMode === 'agent' ? elasticsearchMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config: elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim() ? {} : {
-        url: elasticsearchURL.trim(), tls_insecure: elasticsearchTLSInsecure, timeout_seconds: Number(elasticsearchTimeoutSeconds)
-      }
+      config:
+        elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim()
+          ? {}
+          : {
+              url: elasticsearchURL.trim(),
+              tls_insecure: elasticsearchTLSInsecure,
+              timeout_seconds: Number(elasticsearchTimeoutSeconds)
+            }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4770,13 +4917,17 @@
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
       subtype: rabbitMQAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref:
-        rabbitMQAccessMode === 'agent' ? rabbitMQMCPResourceId : null,
+      agent_ref: rabbitMQAccessMode === 'agent' ? rabbitMQMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config: rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim() ? {} : {
-        url: rabbitMQURL.trim(), timeout_seconds: Number(rabbitMQTimeoutSeconds), tls_insecure: rabbitMQTLSInsecure
-      }
+      config:
+        rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim()
+          ? {}
+          : {
+              url: rabbitMQURL.trim(),
+              timeout_seconds: Number(rabbitMQTimeoutSeconds),
+              tls_insecure: rabbitMQTLSInsecure
+            }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4807,10 +4958,19 @@
       natsConfigurationAttempted = true;
       throw new Error('请检查 NATS 配置。');
     }
-    const existing = resources.find((resource) => resource.id === editingNATSResourceId);
+    const existing = resources.find(
+      (resource) => resource.id === editingNATSResourceId
+    );
     let credentialDraft: Record<string, unknown> | null | undefined = undefined;
     if (natsUsername.trim() || natsPassword || natsToken) {
-      credentialDraft = stageCredential('NATS 凭据', JSON.stringify({ username: natsUsername.trim(), password: natsPassword, token: natsToken }));
+      credentialDraft = stageCredential(
+        'NATS 凭据',
+        JSON.stringify({
+          username: natsUsername.trim(),
+          password: natsPassword,
+          token: natsToken
+        })
+      );
     }
     const body: Record<string, unknown> = {
       name: resourceName.trim(),
@@ -4818,18 +4978,35 @@
       agent_ref: natsAccessMode === 'agent' ? natsMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config: natsAccessMode === 'agent' && !natsURL.trim() ? {} : {
-        url: natsURL.trim(), monitoring_url: natsMonitoringURL.trim(), tls_insecure: natsTLSInsecure, timeout_seconds: Number(natsTimeoutSeconds)
-      }
+      config:
+        natsAccessMode === 'agent' && !natsURL.trim()
+          ? {}
+          : {
+              url: natsURL.trim(),
+              monitoring_url: natsMonitoringURL.trim(),
+              tls_insecure: natsTLSInsecure,
+              timeout_seconds: Number(natsTimeoutSeconds)
+            }
     };
     if (!existing) {
-      const created = await createResourceRecord({ scope_id: selectedScopeId, kind: 'NATS', subtype: body.subtype as string, agent_ref: body.agent_ref as string | null, credential: credentialDraft, name: body.name as string, labels: body.labels as Record<string, string>, config: body.config as Record<string, unknown> });
+      const created = await createResourceRecord({
+        scope_id: selectedScopeId,
+        kind: 'NATS',
+        subtype: body.subtype as string,
+        agent_ref: body.agent_ref as string | null,
+        credential: credentialDraft,
+        name: body.name as string,
+        labels: body.labels as Record<string, string>,
+        config: body.config as Record<string, unknown>
+      });
       resources = [created, ...resources];
       selectedResourceId = created.id;
       onNotice(`NATS 资源“${created.name}”已创建`);
     } else {
       const updated = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((resource) => (resource.id === updated.id ? updated : resource));
+      resources = resources.map((resource) =>
+        resource.id === updated.id ? updated : resource
+      );
       selectedResourceId = updated.id;
       onNotice(`NATS 资源“${updated.name}”已更新`);
     }
@@ -4858,9 +5035,15 @@
       agent_ref: minIOAccessMode === 'agent' ? minIOMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config: minIOAccessMode === 'agent' && !minIOEndpoint.trim() ? {} : {
-        endpoint: minIOEndpoint.trim(), region: minIORegion.trim(), secure: minIOSecure, timeout_seconds: Number(minIOTimeoutSeconds)
-      }
+      config:
+        minIOAccessMode === 'agent' && !minIOEndpoint.trim()
+          ? {}
+          : {
+              endpoint: minIOEndpoint.trim(),
+              region: minIORegion.trim(),
+              secure: minIOSecure,
+              timeout_seconds: Number(minIOTimeoutSeconds)
+            }
     };
     if (!existing) {
       const created = await createResourceRecord({
@@ -4909,9 +5092,15 @@
       agent_ref: redisAccessMode === 'agent' ? redisMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config: redisAccessMode === 'agent' && !redisHost.trim() ? {} : {
-        host: redisHost.trim(), port: Number(redisPort), database: Number(redisDatabase), timeout_seconds: Number(redisTimeoutSeconds)
-      }
+      config:
+        redisAccessMode === 'agent' && !redisHost.trim()
+          ? {}
+          : {
+              host: redisHost.trim(),
+              port: Number(redisPort),
+              database: Number(redisDatabase),
+              timeout_seconds: Number(redisTimeoutSeconds)
+            }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -4958,9 +5147,16 @@
       agent_ref: nacosAccessMode === 'agent' ? nacosMCPResourceId : null,
       labels: parseLabels(resourceLabels),
       credential: credentialDraft,
-      config: nacosAccessMode === 'agent' && !nacosHost.trim() ? {} : {
-        host: nacosHost.trim(), port: Number(nacosPort), scheme: nacosScheme, context_path: nacosContextPath, timeout_seconds: Number(nacosTimeoutSeconds)
-      }
+      config:
+        nacosAccessMode === 'agent' && !nacosHost.trim()
+          ? {}
+          : {
+              host: nacosHost.trim(),
+              port: Number(nacosPort),
+              scheme: nacosScheme,
+              context_path: nacosContextPath,
+              timeout_seconds: Number(nacosTimeoutSeconds)
+            }
     };
     if (!existing) {
       const c = await createResourceRecord({
@@ -5211,38 +5407,14 @@
     commitID = '',
     directory = ''
   ) {
-    repositoryPreviewBusy = true;
-    if (!directory) {
-      repositoryPreviewVisible = false;
-      repositoryPreviewMessage = '';
-      repositoryPreviewEntries = [];
-      repositoryPreviewDirectories = [];
-    }
-    repositoryDraftTest = { busy: true };
-    try {
-      const data = await request<{
-        entries?: RepositoryPreviewEntry[];
-        branches?: RepositoryBranchRevision[];
-        default_branch?: string;
-        commit_id?: string;
-      }>(
-        `api/v1/resources/${resourceID}/repository/tree?${new URLSearchParams({ branch, commit_id: commitID, directory })}`
-      );
-      applyRepositoryPreview(data, directory);
-      repositoryDraftTest = {
-        status: 'succeeded',
-        message: '仓库内容读取通过'
-      };
-    } catch (error) {
-      repositoryPreviewMessage =
-        error instanceof Error ? error.message : '仓库预览失败';
-      repositoryDraftTest = {
-        status: 'failed',
-        error: repositoryPreviewMessage
-      };
-    } finally {
-      repositoryPreviewBusy = false;
-    }
+    await runRepositoryPreview(
+      (signal) =>
+        request<RepositoryPreviewPayload>(
+          `api/v1/resources/${resourceID}/repository/tree?${new URLSearchParams({ branch, commit_id: commitID, directory })}`,
+          { signal }
+        ),
+      directory
+    );
   }
 
   async function uploadRepositoryFromWorkflow() {
@@ -5262,7 +5434,7 @@
       let uploaded: {
         branch: string;
         commitID: string;
-        preview?: BundlePreviewPayload;
+        preview?: RepositoryPreviewPayload;
       };
       if (!workflow.existing) {
         const created = await createAndUploadRepositoryBundle({
@@ -5283,7 +5455,12 @@
         name = workflow.existing.name;
         uploaded = await uploadRepositoryBundle(resourceID);
         bundleUploaded = true;
-        const saved = await persistRepositoryWorkflow(false, false, false, false);
+        const saved = await persistRepositoryWorkflow(
+          false,
+          false,
+          false,
+          false
+        );
         name = saved.name;
       }
       repositoryBundleUploadedResourceId = resourceID;
@@ -5318,6 +5495,7 @@
     const { branch, commitID } = event.detail;
     if (!branch || !commitID || repositoryPreviewBusy) return;
     if (resourceAddSubtype === 'Git') {
+      invalidateRepositoryPreview();
       repositorySelectedBranch = branch;
       repositorySelectedCommit = commitID;
       repositoryDefaultBranch = branch;
@@ -5337,7 +5515,11 @@
     )
       return;
     if (resourceAddSubtype === 'Git') {
-      await previewRepositoryDraft(repositorySelectedBranch, repositorySelectedCommit, path);
+      await previewRepositoryDraft(
+        repositorySelectedBranch,
+        repositorySelectedCommit,
+        path
+      );
       return;
     }
     const resourceID =
@@ -6111,7 +6293,10 @@
               allowAddMCP={!editingDockerResourceId}
               configurationAttempted={dockerConfigurationAttempted}
               credentialLoading={dockerCredentialLoading}
-              credentialConfigured={Boolean(resources.find((item) => item.id === editingDockerResourceId)?.credential_configured)}
+              credentialConfigured={Boolean(
+                resources.find((item) => item.id === editingDockerResourceId)
+                  ?.credential_configured
+              )}
               onConfigurationChange={resetDockerDraftTest}
               onAddMCP={openMCPWorkflowFromConnection}
             />
@@ -6157,7 +6342,11 @@
               allowAddMCP={!editingKubernetesResourceId}
               configurationAttempted={kubernetesConfigurationAttempted}
               credentialLoading={kubernetesCredentialLoading}
-              credentialConfigured={Boolean(resources.find((item) => item.id === editingKubernetesResourceId)?.credential_configured)}
+              credentialConfigured={Boolean(
+                resources.find(
+                  (item) => item.id === editingKubernetesResourceId
+                )?.credential_configured
+              )}
               onConfigurationChange={() => (kubernetesDraftTest = null)}
               onAddMCP={openMCPWorkflowFromConnection}
             />
@@ -6208,7 +6397,10 @@
               allowAddMCP={!editingHostResourceId}
               configurationAttempted={hostConfigurationAttempted}
               credentialLoading={hostCredentialLoading}
-              credentialConfigured={Boolean(resources.find((item) => item.id === editingHostResourceId)?.credential_configured)}
+              credentialConfigured={Boolean(
+                resources.find((item) => item.id === editingHostResourceId)
+                  ?.credential_configured
+              )}
               onConfigurationChange={resetHostDraftTest}
               onAddMCP={openMCPWorkflowFromConnection}
             />
@@ -6298,9 +6490,8 @@
               accessMode={mysqlAccessMode}
               host={mysqlHost}
               database={mysqlDatabase}
-              mcpServerName={resources.find(
-                (r) => r.id === mysqlMCPResourceId
-              )?.name ?? ''}
+              mcpServerName={resources.find((r) => r.id === mysqlMCPResourceId)
+                ?.name ?? ''}
               credentialConfigured={Boolean(
                 mysqlUsername.trim() && mysqlPassword
               ) || hasSavedResourceCredential(editingMySQLResourceId)}
@@ -6338,9 +6529,8 @@
               host={oracleHost}
               serviceName={oracleServiceName}
               sid={oracleSID}
-              mcpServerName={resources.find(
-                (r) => r.id === oracleMCPResourceId
-              )?.name ?? ''}
+              mcpServerName={resources.find((r) => r.id === oracleMCPResourceId)
+                ?.name ?? ''}
               credentialConfigured={Boolean(
                 oracleUsername.trim() && oraclePassword
               ) || hasSavedResourceCredential(editingOracleResourceId)}
@@ -6413,9 +6603,8 @@
               accessMode={redisAccessMode}
               host={redisHost}
               database={redisDatabase}
-              mcpServerName={resources.find(
-                (r) => r.id === redisMCPResourceId
-              )?.name ?? ''}
+              mcpServerName={resources.find((r) => r.id === redisMCPResourceId)
+                ?.name ?? ''}
               credentialConfigured={Boolean(
                 redisUsername.trim() && redisPassword.trim()
               )}
@@ -6449,9 +6638,8 @@
               accessMode={nacosAccessMode}
               host={nacosHost}
               port={nacosPort}
-              mcpServerName={resources.find(
-                (r) => r.id === nacosMCPResourceId
-              )?.name ?? ''}
+              mcpServerName={resources.find((r) => r.id === nacosMCPResourceId)
+                ?.name ?? ''}
               credentialConfigured={Boolean(
                 nacosUsername.trim() || nacosPassword || nacosAccessToken
               )}
@@ -6481,9 +6669,8 @@
               {resourceName}
               accessMode={kafkaAccessMode}
               brokers={kafkaBrokers}
-              mcpServerName={resources.find(
-                (r) => r.id === kafkaMCPResourceId
-              )?.name ?? ''}
+              mcpServerName={resources.find((r) => r.id === kafkaMCPResourceId)
+                ?.name ?? ''}
               testBusy={Boolean(kafkaDraftTest?.busy)}
               testStatus={kafkaDraftTest?.status ?? ''}
               testMessage={kafkaDraftTest?.message ?? ''}
@@ -6508,7 +6695,9 @@
             <RocketMQReviewStep
               {resourceName}
               accessMode={rocketMQAccessMode}
-              nameServers={parseRocketMQNameServers(rocketMQNameServers).join(', ')}
+              nameServers={parseRocketMQNameServers(rocketMQNameServers).join(
+                ', '
+              )}
               mcpServerName={resources.find(
                 (r) => r.id === rocketMQMCPResourceId
               )?.name ?? ''}
@@ -6592,7 +6781,9 @@
               {resourceName}
               accessMode={natsAccessMode}
               url={natsURL}
-              mcpServerName={resources.find((resource) => resource.id === natsMCPResourceId)?.name ?? ''}
+              mcpServerName={resources.find(
+                (resource) => resource.id === natsMCPResourceId
+              )?.name ?? ''}
               testBusy={Boolean(natsDraftTest?.busy)}
               testStatus={natsDraftTest?.status ?? ''}
               testMessage={natsDraftTest?.message ?? ''}
@@ -6619,9 +6810,8 @@
               {resourceName}
               accessMode={minIOAccessMode}
               endpoint={minIOEndpoint}
-              mcpServerName={resources.find(
-                (r) => r.id === minIOMCPResourceId
-              )?.name ?? ''}
+              mcpServerName={resources.find((r) => r.id === minIOMCPResourceId)
+                ?.name ?? ''}
               testBusy={Boolean(minIODraftTest?.busy)}
               testStatus={minIODraftTest?.status ?? ''}
               testMessage={minIODraftTest?.message ?? ''}
@@ -6650,13 +6840,14 @@
               configurationAttempted={repositoryConfigurationAttempted}
               on:revisionsneeded={queueRepositoryRevisions}
               on:revisionchange={(event) => {
+                invalidateRepositoryPreview();
                 repositorySelectedBranch = event.detail.branch;
                 repositorySelectedCommit = event.detail.commitID;
                 repositoryDefaultBranch = event.detail.branch;
               }}
               on:preview={() => void previewRepositoryDraft()}
               on:input={() => {
-                repositoryPreviewVisible = false;
+                invalidateRepositoryPreview();
                 repositorySelectedBranch = '';
                 repositorySelectedCommit = '';
                 queueRepositoryRevisions();
@@ -6665,8 +6856,14 @@
             {#if resourceAddSubtype === 'Bundle'}
               <section
                 class="repository-upload-section"
-                class:invalid={repositoryConfigurationAttempted && !repositoryBundleConfigured && !repositoryBundleUploaded}
-                data-error={repositoryConfigurationAttempted && !repositoryBundleConfigured && !repositoryBundleUploaded ? '请上传 Bundle 文件。' : undefined}
+                class:invalid={repositoryConfigurationAttempted &&
+                  !repositoryBundleConfigured &&
+                  !repositoryBundleUploaded}
+                data-error={repositoryConfigurationAttempted &&
+                !repositoryBundleConfigured &&
+                !repositoryBundleUploaded
+                  ? '请上传 Bundle 文件。'
+                  : undefined}
               >
                 <header>
                   <strong
@@ -6680,10 +6877,10 @@
                       : repositoryPreviewBusy
                         ? '正在预览仓库内容。'
                         : repositoryBundleConfigured && !repositoryBundleFile
-                      ? '已有 Bundle，可上传新文件替换。'
-                      : repositoryBundleUploaded
-                        ? 'Bundle 已上传。'
-                        : '选择或拖入 Bundle 文件。'}
+                          ? '已有 Bundle，可上传新文件替换。'
+                          : repositoryBundleUploaded
+                            ? 'Bundle 已上传。'
+                            : '选择或拖入 Bundle 文件。'}
                     <RepositoryBundleGuide /></span
                   >
                 </header>
@@ -6835,6 +7032,20 @@
                 isRequired={resourceSchemaFieldRequired}
                 configurationAttempted={resourceBasicConfigurationAttempted}
               />
+              {#if resourceKind === 'KnowledgeBase' && resourceAddSubtype === 'Agent'}
+                <FormField label="知识检索 MCP 服务" required>
+                  <DropdownSelect
+                    bind:value={knowledgeMCPResourceID}
+                    options={dockerMCPs.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                      icon: 'lucide:Waypoints'
+                    }))}
+                    placeholder="选择 MCP 服务"
+                    ariaLabel="知识检索 MCP 服务"
+                  />
+                </FormField>
+              {/if}
             </form>
           {/if}
         </ResourceWorkflowPanel>
@@ -6857,6 +7068,8 @@
       {resources}
       bind:relationTarget
       bind:relationType
+      bind:knowledgeSubtype={editKnowledgeSubtype}
+      bind:knowledgeMCPResourceID
       bind:mcpURL
       bind:mcpToken
       bind:mcpRequestHeaders

@@ -163,9 +163,7 @@ const toolsByKind: Record<string, ResourceTool[]> = {
   ],
   Tempo: [tool('tempo_health', '检查 Tempo 服务是否可连接')],
   Jaeger: [tool('jaeger_health', '检查 Jaeger 服务是否可连接')],
-  Skywalking: [
-    tool('skywalking_health', '检查 SkyWalking 服务是否可连接')
-  ],
+  Skywalking: [tool('skywalking_health', '检查 SkyWalking 服务是否可连接')],
   Alertmanager: [
     tool('alertmanager_health', '检查 Alertmanager 服务是否可连接')
   ],

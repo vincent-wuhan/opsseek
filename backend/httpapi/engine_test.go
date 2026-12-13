@@ -2,19 +2,16 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"opsseek/backend/authorization"
 	enginepkg "opsseek/backend/engine"
-	"opsseek/backend/identity"
 )
-
-type fakeEngine struct{ request enginepkg.Request }
 
 type fakeExecutionAccess struct {
 	allowed bool
@@ -25,52 +22,6 @@ func (f fakeExecutionAccess) EnsureExecution(context.Context, enginepkg.Request)
 func (f fakeExecutionAccess) CanAccessExecution(context.Context, string, authorization.ScopeFilter) (bool, error) {
 	return f.allowed, f.err
 }
-
-func (f *fakeEngine) Name() string { return "fake" }
-func (f *fakeEngine) Execute(_ context.Context, request enginepkg.Request) (enginepkg.Result, error) {
-	f.request = request
-	return enginepkg.Result{ExecutionID: "exec-1", Status: enginepkg.StatusSucceeded, Output: "ok"}, nil
-}
-func (f *fakeEngine) Stream(context.Context, enginepkg.Request) (<-chan enginepkg.Event, error) {
-	return nil, nil
-}
-func (f *fakeEngine) Cancel(context.Context, string) error { return nil }
-
-func TestEngineHandlerUsesAuthenticatedActorAndStructuredInput(t *testing.T) {
-	fake := &fakeEngine{}
-	handler := engineHandler{engine: fake}
-	body := `{"scope_id":"scope-1","profile":"diagnosis","input":{"question":"status"}}`
-	request := httptest.NewRequest(http.MethodPost, "/ai-executions", strings.NewReader(body))
-	request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, identity.User{ID: "user-1"}))
-	response := httptest.NewRecorder()
-	handler.execute(response, request)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
-	}
-	if fake.request.ActorID != "user-1" || fake.request.ScopeID != "scope-1" || fake.request.Input["question"] != "status" {
-		t.Fatalf("request=%+v", fake.request)
-	}
-	var result enginepkg.Result
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Output != "ok" {
-		t.Fatalf("response=%s err=%v", response.Body.String(), err)
-	}
-}
-
-func TestEngineHandlerPassesSkillAndExpertSelection(t *testing.T) {
-	fake := &fakeEngine{}
-	handler := engineHandler{engine: fake}
-	request := httptest.NewRequest(http.MethodPost, "/ai-executions", strings.NewReader(`{"scope_id":"scope-1","purpose":"diagnosis","skill_id":"skill-1","skill_version_id":"version-2","expert_id":"agent-1","task":"inspect"}`))
-	request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, identity.User{ID: "user-1"}))
-	response := httptest.NewRecorder()
-	handler.execute(response, request)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
-	}
-	if fake.request.Purpose != enginepkg.PurposeDiagnosis || fake.request.SkillID != "skill-1" || fake.request.SkillVersionID != "version-2" || fake.request.ExpertID != "agent-1" {
-		t.Fatalf("request selection=%+v", fake.request)
-	}
-}
-
 func TestAllowExecutionAccessRequiresScopeAndHonorsStore(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/ai-executions/run/events", nil).WithContext(
 		authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope-1"}}),
@@ -165,5 +116,53 @@ func TestEngineErrorResponseUsesTerminalContextMessages(t *testing.T) {
 				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 			}
 		})
+	}
+}
+
+type inspectionEvidenceStore struct{ enginepkg.EvidenceStore }
+
+func (inspectionEvidenceStore) CanReadInspectionEvidence(_ context.Context, _ string, filter authorization.ScopeFilter) (bool, error) {
+	return filter.Allows("scope-1"), nil
+}
+
+func (inspectionEvidenceStore) ListExecutionEvidence(ctx context.Context, executionID, _ string, _, _ int) ([]enginepkg.StoredEvidence, error) {
+	filter, ok := authorization.ResourceReadFilterFromContext(ctx)
+	if !ok || !filter.Allows("scope-2", "source") {
+		return nil, authorization.ErrForbidden
+	}
+	return []enginepkg.StoredEvidence{{ID: "evidence-1", ExecutionID: executionID}}, nil
+}
+
+func TestInspectionEvidenceUsesInspectionScopeAndSourcePermissions(t *testing.T) {
+	router := chi.NewRouter()
+	registerEngineEvidenceRoutes(router, inspectionEvidenceStore{}, func(permission authorization.Permission) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := authorization.WithResourceFilter(r.Context(), authorization.ResourceFilter{
+					Permission: permission, ScopeIDs: []string{r.Header.Get("X-Test-Scope")},
+				})
+				ctx = authorization.WithResourceReadFilter(ctx, authorization.ResourceFilter{
+					ResourceIDs: []string{r.Header.Get("X-Test-Resource")},
+				})
+				next.ServeHTTP(w, r.WithContext(ctx))
+			})
+		}
+	})
+	for _, test := range []struct {
+		scope, resource string
+		status          int
+	}{
+		{"scope-1", "source", http.StatusOK},
+		{"scope-2", "source", http.StatusForbidden},
+		{"scope-1", "other", http.StatusForbidden},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/ai-executions/run/evidence?id=evidence-1", nil)
+		request.Header.Set("X-Test-Scope", test.scope)
+		request.Header.Set("X-Test-Resource", test.resource)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != test.status {
+			t.Fatalf("scope=%q resource=%q status=%d body=%s", test.scope, test.resource, response.Code, response.Body.String())
+		}
 	}
 }

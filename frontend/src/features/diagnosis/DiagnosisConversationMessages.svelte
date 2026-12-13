@@ -1,7 +1,8 @@
 <script lang="ts">
-import { afterUpdate, onDestroy, onMount } from 'svelte';
+  import { afterUpdate, onDestroy, onMount } from 'svelte';
   import {
     Bot,
+    BookOpen,
     Check,
     Copy,
     Pencil,
@@ -53,7 +54,10 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
   export let formatDate: (value: string) => string;
   export let renderMarkdown: (
     text: string,
-    options?: { renderMermaid?: boolean }
+    options?: {
+      renderMermaid?: boolean;
+      citations?: Record<string, { title: string; href?: string }>;
+    }
   ) => string;
   export let diagnosisLiveTimeline: (
     snapshot: DiagnosisSnapshot | null
@@ -236,7 +240,10 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
+        theme:
+          document.documentElement.dataset.theme === 'dark'
+            ? 'dark'
+            : 'default',
         flowchart: { htmlLabels: false }
       });
       return mermaid;
@@ -247,9 +254,9 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
   async function renderMermaidDiagrams() {
     const root = diagnosisMessageListElement;
     if (!root) return;
-    const holders = [...root.querySelectorAll<HTMLElement>('[data-mermaid-source]')].filter(
-      (holder) => !holder.dataset.mermaidRendered
-    );
+    const holders = [
+      ...root.querySelectorAll<HTMLElement>('[data-mermaid-source]')
+    ].filter((holder) => !holder.dataset.mermaidRendered);
     if (!holders.length) return;
     for (const holder of holders) holder.dataset.mermaidRendered = 'pending';
     let mermaid: (typeof import('mermaid'))['default'];
@@ -282,7 +289,8 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
   onMount(() => {
     const handleClick = (event: MouseEvent) => toggleMermaidZoom(event);
     diagnosisMessageListElement?.addEventListener('click', handleClick);
-    return () => diagnosisMessageListElement?.removeEventListener('click', handleClick);
+    return () =>
+      diagnosisMessageListElement?.removeEventListener('click', handleClick);
   });
 
   onDestroy(() => {
@@ -290,10 +298,7 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
   });
 </script>
 
-<div
-  class="diagnosis-message-list-f"
-  bind:this={diagnosisMessageListElement}
->
+<div class="diagnosis-message-list-f" bind:this={diagnosisMessageListElement}>
   {#if !diagnosisSnapshot && !displayMessages.length}
     <div class="diagnosis-welcome">
       <span class="diagnosis-welcome-icon"><Stethoscope size={23} /></span>
@@ -453,7 +458,8 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                   : '›'}</span
                               ><span
                                 class="diagnosis-live-action-icon"
-                                aria-hidden="true"><SearchCheck size={13} /></span
+                                aria-hidden="true"
+                                ><SearchCheck size={13} /></span
                               ><span class="diagnosis-investigation-kind"
                                 >子智能体</span
                               ><span class="diagnosis-live-action-label"
@@ -473,7 +479,9 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                               </p>
                             {/if}
                             {#if diagnosisActionExpanded[investigationKey]}
-                              <div class="diagnosis-live-action-detail investigation-detail">
+                              <div
+                                class="diagnosis-live-action-detail investigation-detail"
+                              >
                                 <div>
                                   <small>任务范围</small>
                                   <div class="diagnosis-live-action-value">
@@ -482,9 +490,12 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                       type="button"
                                       aria-label="复制任务范围"
                                       data-tooltip="复制任务范围"
-                                      on:click|stopPropagation={() => copyDiagnosisAction(item.input ?? '暂无任务范围')}
-                                      ><Copy size={13} /></button
-                                    ><pre>{item.input ?? '暂无任务范围'}</pre>
+                                      on:click|stopPropagation={() =>
+                                        copyDiagnosisAction(
+                                          item.input ?? '暂无任务范围'
+                                        )}><Copy size={13} /></button
+                                    >
+                                    <pre>{item.input ?? '暂无任务范围'}</pre>
                                   </div>
                                 </div>
                                 <div>
@@ -495,9 +506,12 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                       type="button"
                                       aria-label="复制调查结果"
                                       data-tooltip="复制调查结果"
-                                      on:click|stopPropagation={() => copyDiagnosisAction(item.output ?? '暂无调查结果')}
-                                      ><Copy size={13} /></button
-                                    ><pre>{item.output ?? '暂无调查结果'}</pre>
+                                      on:click|stopPropagation={() =>
+                                        copyDiagnosisAction(
+                                          item.output ?? '暂无调查结果'
+                                        )}><Copy size={13} /></button
+                                    >
+                                    <pre>{item.output ?? '暂无调查结果'}</pre>
                                   </div>
                                 </div>
                               </div>
@@ -506,7 +520,9 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                   <small>内部执行</small>
                                   {#each item.actions as progress (progress.id)}
                                     {#if progress.kind === 'analysis'}
-                                      <div class="diagnosis-investigation-progress-note">
+                                      <div
+                                        class="diagnosis-investigation-progress-note"
+                                      >
                                         {progress.text}
                                       </div>
                                     {:else}
@@ -517,19 +533,30 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                           aria-expanded={Boolean(
                                             diagnosisActionExpanded[progressKey]
                                           )}
-                                          on:click={() => toggleExpanded(progressKey)}
+                                          on:click={() =>
+                                            toggleExpanded(progressKey)}
                                         >
                                           <span
                                             class="diagnosis-live-action-chevron"
                                             aria-hidden="true"
-                                            >{diagnosisActionExpanded[progressKey]
+                                            >{diagnosisActionExpanded[
+                                              progressKey
+                                            ]
                                               ? '⌄'
                                               : '›'}</span
                                           ><span
                                             class="diagnosis-live-action-icon"
-                                            aria-hidden="true"><Wrench size={12} /></span
-                                          ><span class="diagnosis-live-action-label"
-                                            >{diagnosisActionLabel(progress)}</span
+                                            aria-hidden="true"
+                                            >{#if progress.label === '检索知识'}<BookOpen
+                                                size={12}
+                                              />{:else}<Wrench
+                                                size={12}
+                                              />{/if}</span
+                                          ><span
+                                            class="diagnosis-live-action-label"
+                                            >{diagnosisActionLabel(
+                                              progress
+                                            )}</span
                                           ><span
                                             class="diagnosis-live-action-status"
                                             class:error={progress.status !==
@@ -537,31 +564,49 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                           ><small>{progress.duration}</small>
                                         </button>
                                         {#if diagnosisActionExpanded[progressKey]}
-                                          <div class="diagnosis-live-action-detail child-detail">
+                                          <div
+                                            class="diagnosis-live-action-detail child-detail"
+                                          >
                                             <div>
                                               <small>入参</small>
-                                              <div class="diagnosis-live-action-value">
+                                              <div
+                                                class="diagnosis-live-action-value"
+                                              >
                                                 <button
                                                   class="diagnosis-live-action-copy"
                                                   type="button"
                                                   aria-label="复制入参"
                                                   data-tooltip="复制入参"
-                                                  on:click|stopPropagation={() => copyDiagnosisAction(progress.input ?? '暂无入参')}
+                                                  on:click|stopPropagation={() =>
+                                                    copyDiagnosisAction(
+                                                      progress.input ??
+                                                        '暂无入参'
+                                                    )}
                                                   ><Copy size={13} /></button
-                                                ><pre>{progress.input ?? '暂无入参'}</pre>
+                                                >
+                                                <pre>{progress.input ??
+                                                    '暂无入参'}</pre>
                                               </div>
                                             </div>
                                             <div>
                                               <small>出参</small>
-                                              <div class="diagnosis-live-action-value">
+                                              <div
+                                                class="diagnosis-live-action-value"
+                                              >
                                                 <button
                                                   class="diagnosis-live-action-copy"
                                                   type="button"
                                                   aria-label="复制出参"
                                                   data-tooltip="复制出参"
-                                                  on:click|stopPropagation={() => copyDiagnosisAction(progress.output ?? '暂无出参')}
+                                                  on:click|stopPropagation={() =>
+                                                    copyDiagnosisAction(
+                                                      progress.output ??
+                                                        '暂无出参'
+                                                    )}
                                                   ><Copy size={13} /></button
-                                                ><pre>{progress.output ?? '暂无出参'}</pre>
+                                                >
+                                                <pre>{progress.output ??
+                                                    '暂无出参'}</pre>
                                               </div>
                                             </div>
                                           </div>
@@ -597,9 +642,12 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                     : '›'}</span
                                 ><span
                                   class="diagnosis-live-action-icon"
-                                  aria-hidden="true"><Wrench size={13} /></span
+                                  aria-hidden="true"
+                                  >{#if item.label === '知识检索'}<BookOpen
+                                      size={13}
+                                    />{:else}<Wrench size={13} />{/if}</span
                                 ><span class="diagnosis-live-action-label"
-                                  >调用工具 · {actions.length} 个动作</span
+                                  >{item.label ?? '调用工具'} · {actions.length} 个动作</span
                                 ><span
                                   class="diagnosis-live-action-status"
                                   class:error={item.status !== '已完成'}
@@ -632,7 +680,11 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                         ><span
                                           class="diagnosis-live-action-icon"
                                           aria-hidden="true"
-                                          ><Wrench size={12} /></span
+                                          >{#if action.label === '检索知识'}<BookOpen
+                                              size={12}
+                                            />{:else}<Wrench
+                                              size={12}
+                                            />{/if}</span
                                         ><span
                                           class="diagnosis-live-action-label"
                                           >{diagnosisActionLabel(action)}</span
@@ -647,28 +699,40 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                         >
                                           <div>
                                             <small>入参</small>
-                                            <div class="diagnosis-live-action-value">
+                                            <div
+                                              class="diagnosis-live-action-value"
+                                            >
                                               <button
                                                 class="diagnosis-live-action-copy"
                                                 type="button"
                                                 aria-label="复制入参"
                                                 data-tooltip="复制入参"
-                                                on:click|stopPropagation={() => copyDiagnosisAction(action.input ?? '暂无入参')}
-                                                ><Copy size={13} /></button
-                                              ><pre>{action.input ?? '暂无入参'}</pre>
+                                                on:click|stopPropagation={() =>
+                                                  copyDiagnosisAction(
+                                                    action.input ?? '暂无入参'
+                                                  )}><Copy size={13} /></button
+                                              >
+                                              <pre>{action.input ??
+                                                  '暂无入参'}</pre>
                                             </div>
                                           </div>
                                           <div>
                                             <small>出参</small>
-                                            <div class="diagnosis-live-action-value">
+                                            <div
+                                              class="diagnosis-live-action-value"
+                                            >
                                               <button
                                                 class="diagnosis-live-action-copy"
                                                 type="button"
                                                 aria-label="复制出参"
                                                 data-tooltip="复制出参"
-                                                on:click|stopPropagation={() => copyDiagnosisAction(action.output ?? '暂无出参')}
-                                                ><Copy size={13} /></button
-                                              ><pre>{action.output ?? '暂无出参'}</pre>
+                                                on:click|stopPropagation={() =>
+                                                  copyDiagnosisAction(
+                                                    action.output ?? '暂无出参'
+                                                  )}><Copy size={13} /></button
+                                              >
+                                              <pre>{action.output ??
+                                                  '暂无出参'}</pre>
                                             </div>
                                           </div>
                                         </div>{/if}
@@ -696,7 +760,9 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                   ><span
                                     class="diagnosis-live-action-icon"
                                     aria-hidden="true"
-                                    ><Wrench size={13} /></span
+                                    >{#if action.label === '检索知识'}<BookOpen
+                                        size={13}
+                                      />{:else}<Wrench size={13} />{/if}</span
                                   ><span class="diagnosis-live-action-label"
                                     >{diagnosisActionLabel(action)}</span
                                   ><span
@@ -718,9 +784,12 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                           type="button"
                                           aria-label="复制入参"
                                           data-tooltip="复制入参"
-                                          on:click|stopPropagation={() => copyDiagnosisAction(action.input ?? '暂无入参')}
-                                          ><Copy size={13} /></button
-                                        ><pre>{action.input ?? '暂无入参'}</pre>
+                                          on:click|stopPropagation={() =>
+                                            copyDiagnosisAction(
+                                              action.input ?? '暂无入参'
+                                            )}><Copy size={13} /></button
+                                        >
+                                        <pre>{action.input ?? '暂无入参'}</pre>
                                       </div>
                                     </div>
                                     <div>
@@ -731,9 +800,12 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                                           type="button"
                                           aria-label="复制出参"
                                           data-tooltip="复制出参"
-                                          on:click|stopPropagation={() => copyDiagnosisAction(action.output ?? '暂无出参')}
-                                          ><Copy size={13} /></button
-                                        ><pre>{action.output ?? '暂无出参'}</pre>
+                                          on:click|stopPropagation={() =>
+                                            copyDiagnosisAction(
+                                              action.output ?? '暂无出参'
+                                            )}><Copy size={13} /></button
+                                        >
+                                        <pre>{action.output ?? '暂无出参'}</pre>
                                       </div>
                                     </div>
                                   </div>{/if}
@@ -803,8 +875,8 @@ import { afterUpdate, onDestroy, onMount } from 'svelte';
                             message,
                             diagnosisProcessExpanded[message.id] ?? false,
                             () => markMessageCopied(`answer-${message.id}`)
-                          )}>{#if copiedMessageKey ===
-                      (isStreaming ? 'streaming-answer' : `answer-${message.id}`)}<Check
+                          )}
+                    >{#if copiedMessageKey === (isStreaming ? 'streaming-answer' : `answer-${message.id}`)}<Check
                         size={14}
                       />{:else}<Copy size={14} />{/if}</button
                   >

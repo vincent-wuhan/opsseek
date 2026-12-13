@@ -5,16 +5,47 @@ import (
 	"testing"
 )
 
-func TestLoadSingleInitialMigration(t *testing.T) {
+func TestLoadOrderedMigrations(t *testing.T) {
 	items, err := load()
 	if err != nil {
 		t.Fatalf("load() error = %v", err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("load() returned %d migrations, want one initial migration", len(items))
+	if len(items) != 8 {
+		t.Fatalf("load() returned %d migrations, want baseline and seven forward migrations", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
 		t.Fatalf("loaded migrations = %#v, want initial baseline", items)
+	}
+	if items[1].version != 2 || items[1].name != "inspection_target_states" {
+		t.Fatalf("second migration = %#v, want inspection target states", items[1])
+	}
+	if items[2].version != 3 || items[2].name != "engine_execution_evidence" {
+		t.Fatalf("third migration = %#v, want Engine execution evidence", items[2])
+	}
+	if items[3].version != 4 || items[3].name != "knowledge_index" {
+		t.Fatalf("fourth migration = %#v, want knowledge index", items[3])
+	}
+	if items[4].version != 5 || items[4].name != "knowledge_source_metadata" {
+		t.Fatalf("fifth migration = %#v, want knowledge source metadata", items[4])
+	}
+	if items[5].version != 6 || items[5].name != "knowledge_document_title" {
+		t.Fatalf("sixth migration = %#v, want knowledge document title", items[5])
+	}
+	if items[6].version != 7 || items[6].name != "knowledge_source_types" {
+		t.Fatalf("seventh migration = %#v, want knowledge source types", items[6])
+	}
+	if items[7].version != 8 || items[7].name != "knowledge_source_version" {
+		t.Fatalf("eighth migration = %#v, want knowledge source version", items[7])
+	}
+	for _, expected := range []string{"knowledge_source_hash", "knowledge_embedding_provider_id", "knowledge_embedding_model", "knowledge_document_count", "resources_knowledge_source_metadata"} {
+		if !strings.Contains(items[4].sql, expected) {
+			t.Errorf("knowledge source metadata migration missing %q", expected)
+		}
+	}
+	for _, expected := range []string{"CREATE TABLE knowledge_indexes", "CREATE TABLE knowledge_index_jobs", "CREATE TABLE knowledge_chunks", "public.vector(1536)", "USING hnsw", "USING gin"} {
+		if !strings.Contains(items[3].sql, expected) {
+			t.Errorf("knowledge index migration missing %q", expected)
+		}
 	}
 	for _, item := range items {
 		if item.sql == "" || item.checksum == "" {

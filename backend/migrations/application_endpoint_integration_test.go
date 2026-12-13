@@ -29,7 +29,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := resource.NewStore(pool).Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Subtype: "Direct", SchemaVersion: 1, Name: "host", Labels: map[string]string{}, Config: map[string]any{}})
+	host, err := resource.NewStore(pool).Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "host", Labels: map[string]string{}, Config: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,5 +130,64 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	read, err = store.Get(ctx, project.ID, app.ID)
 	if err != nil || !reflect.DeepEqual(read.Instances[0].Endpoints, values[read.Instances[0].ID]) || len(read.Instances[1].Endpoints) != 0 {
 		t.Fatalf("partial refresh did not preserve/clear instance independently: %+v %v", read, err)
+	}
+}
+
+func TestApplicationDetailsHideResourcesOutsideResourceFilter(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	organizations := organization.NewStore(pool)
+	team, err := organizations.CreateTeam(ctx, organization.CreateTeamInput{Name: "visibility-team", Icon: "team", Labels: map[string]string{}, OwnerIDs: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := organizations.CreateProject(ctx, organization.CreateProjectInput{TeamID: team.ID, Name: "Visibility", ID: "visibility", Icon: "project", Labels: map[string]string{}, ImportanceLevel: "ITP4", TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := resource.NewStore(pool)
+	visible, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "visible-host", Labels: map[string]string{}, Config: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Redis", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "hidden-cache", Labels: map[string]string{}, Config: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applications := application.NewStore(pool)
+	created, err := applications.Create(ctx, application.CreateInput{
+		ProjectID: project.ID, Name: "Scoped Application", ID: "scoped-application", Icon: "AppWindow", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost,
+		TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{},
+		Instances: []application.CreateInstanceInput{
+			{Name: "visible-instance", RuntimeKind: application.RuntimeHost, TargetResourceID: visible.ID, Selector: map[string]any{"process_command_line": "public"}},
+			{Name: "hidden-instance", RuntimeKind: application.RuntimeHost, TargetResourceID: hidden.ID, Selector: map[string]any{"process_command_line": "secret-selector"}},
+		},
+		Dependencies: []application.CreateDependencyInput{{TargetResourceID: hidden.ID, DependencyKind: "cache", Binding: map[string]any{}, Status: "active"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readContext := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{project.Scope.ID}})
+	readContext = authorization.WithResourceUseFilter(readContext, authorization.ResourceFilter{ResourceIDs: []string{visible.ID}})
+	item, err := applications.Get(readContext, project.ID, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(item.Instances) != 1 || item.Instances[0].TargetResourceID != visible.ID {
+		t.Fatalf("visible application instances = %+v; hidden resource leaked or visible instance missing", item.Instances)
+	}
+	if len(item.Dependencies) != 0 {
+		t.Fatalf("hidden dependencies leaked through application details: %+v", item.Dependencies)
+	}
+	listed, err := applications.List(readContext, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || len(listed[0].Instances) != 1 || len(listed[0].Dependencies) != 0 {
+		t.Fatalf("visible application list details = %+v", listed)
 	}
 }

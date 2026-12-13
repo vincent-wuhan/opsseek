@@ -47,6 +47,10 @@ func NewAnthropicMessagesModel(config AnthropicMessagesConfig) (*AnthropicMessag
 }
 func (m *AnthropicMessagesModel) Name() string { return m.name }
 
+func (m *AnthropicMessagesModel) Capabilities() model.Capabilities {
+	return model.Capabilities{AcceptsOutputSchemaAndTools: true}
+}
+
 type anthropicRequest struct {
 	Model       string             `json:"model"`
 	MaxTokens   int32              `json:"max_tokens"`
